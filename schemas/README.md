@@ -1,16 +1,16 @@
-# Dataset & Pipeline Schemas (`schemas`)
+# Thư mục Schema Dữ liệu (`schemas`)
 
-**Status:** Planned — Data Contracts for Phases 02, 05, 06, and 08
+**Trạng thái:** Đã lên kế hoạch — Hợp đồng Dữ liệu cho các Giai đoạn 02, 05, 06 và 08
 
-## Overview
+## Tổng quan
 
-`schemas/` will hold machine-readable JSON Schema definitions (and/or Pydantic schema specs) defining structural contracts across pipeline boundaries:
+`schemas/` sẽ lưu trữ các định nghĩa JSON Schema (và/hoặc đặc tả Pydantic) quy định cấu trúc dữ liệu chuẩn giữa các bước trong pipeline:
 
-- **Preprocessed Record Schema**: Normalized transcript text, file availability flags, `local_key`, `duplicate_cluster_id`, and quality indicators.
-- **Human Annotation Schema**: Annotator ID (anonymized), `primary_topic`, `secondary_topics`, `content_type`, uncertainty flag, and adjudication status.
-- **Teacher Output Schema**: Structured JSON response with `primary_topic`, `secondary_topics`, confidence/rationale fields, model identifier, and `prompt_version`.
-- **Dataset Split Manifest Schema**: Dataset version, split membership counts, class distribution, and leakage-check checksums.
+- **Schema Bản ghi Tiền xử lý**: Văn bản transcript đã chuẩn hóa, cờ hiện diện tệp, `local_key`, `duplicate_cluster_id` và chỉ số chất lượng.
+- **Schema Gán nhãn Thủ công**: Mã người gán nhãn (ẩn danh), `primary_topic`, `secondary_topics`, `content_type`, cờ không chắc chắn và trạng thái phân xử.
+- **Schema Đầu ra Teacher**: Phản hồi JSON có cấu trúc gồm `primary_topic`, `secondary_topics`, độ tin cậy/giải thích, tên mô hình và `prompt_version`.
+- **Schema Manifest Chia tập**: Phiên bản tập dữ liệu, số lượng mẫu từng phân vùng, phân bố lớp và checksum xác minh không rò rỉ.
 
-Only synthetic examples may appear in schema documentation and test fixtures.
+Tài liệu schema và fixture kiểm thử chỉ được phép dùng ví dụ tổng hợp (synthetic).
 
-[Back to VOV-TopicLens Root README](../README.md)
+[Quay lại README gốc của VOV-TopicLens](../README.md)

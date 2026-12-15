@@ -1,24 +1,24 @@
 # VOV Data Preprocessing (`vov_data_preprocessing`)
 
-**Status:** Planned — Phase 02 of [VOV-TopicLens](../README.md)
+**Trạng thái:** Đã lên kế hoạch — Giai đoạn 02 của [VOV-TopicLens](../README.md)
 
-## Overview
+## Tổng quan
 
-`vov_data_preprocessing` will transform raw downloaded artifacts from `vov_data_collector/data/` (read-only) into validated, normalized, deduplicated, and schema-compliant JSONL records under `data/interim/` and `data/processed/`.
+`vov_data_preprocessing` sẽ chuyển đổi dữ liệu thô đã tải trong `vov_data_collector/data/` (truy cập chỉ đọc) thành các bản ghi JSONL đã kiểm định, chuẩn hóa, khử trùng lặp và đúng schema tại `data/interim/` và `data/processed/`.
 
-## Planned Responsibilities
+## Trách nhiệm Dự kiến
 
-1. **DOCX Text Extraction**: Extract paragraph and table text cleanly from `original` (ASR) and `edited` DOCX files without altering source files.
-2. **Unicode Normalization**: Standardize text to Unicode NFC encoding to eliminate mixed composed/decomposed Vietnamese diacritic representations.
-3. **Vietnamese Text Normalization**: Clean whitespace, control characters, punctuation spacing, and non-content boilerplate while preserving meaningful broadcast cues.
-4. **Empty and Corrupted Document Detection**: Flag empty transcripts, unreadable XML/ZIP structures, encoding artifacts, or unusually short documents.
-5. **Exact and Near-Duplicate Detection**: Compute content hashes (exact duplicates) and fuzzy/MinHash similarity clusters (near-duplicates) to assign `duplicate_cluster_id` before any dataset splitting.
-6. **Original and Edited Transcript Alignment**: Pair `original` ASR transcripts with `edited` transcripts sharing the same recording `local_key` and compute text-edit divergence metrics.
-7. **Transcript Quality Assessment**: Compute heuristic quality indicators (character length, token count, repetition ratio, non-Vietnamese token ratio, edit distance when edited version exists).
-8. **Metadata Validation**: Validate manifest metadata fields, SHA-256 integrity, and paired file existence.
-9. **JSONL Dataset Generation**: Emit versioned, privacy-safe local JSONL datasets into `data/interim/` and `data/processed/`.
+1. **Trích xuất văn bản DOCX**: Đọc sạch nội dung đoạn văn và bảng từ các tệp DOCX `original` (ASR) và `edited` mà không làm thay đổi tệp gốc.
+2. **Chuẩn hóa Unicode**: Chuẩn hóa toàn bộ văn bản về chuẩn Unicode NFC nhằm loại bỏ tình trạng lẫn lộn dấu tiếng Việt tổ hợp (NFD) và dựng sẵn (NFC).
+3. **Chuẩn hóa văn bản tiếng Việt**: Làm sạch khoảng trắng thừa, ký tự điều khiển, dấu câu và đoạn văn bản mẫu không mang nội dung chủ đề, đồng thời giữ nguyên tín hiệu ngữ nghĩa phát thanh.
+4. **Phát hiện tài liệu rỗng và hỏng**: Đánh dấu các transcript rỗng, lỗi cấu trúc XML/ZIP, lỗi mã hóa ký tự hoặc tài liệu quá ngắn.
+5. **Phát hiện trùng lặp chính xác và gần đúng**: Tính mã băm nội dung (trùng lặp chính xác) và phân cụm độ tương đồng mờ / MinHash (trùng lặp gần đúng) để gán `duplicate_cluster_id` trước mọi bước chia tập dữ liệu.
+6. **Căn chỉnh bản gốc và bản đã sửa**: Ghép cặp transcript ASR `original` với transcript `edited` có cùng `local_key` và tính chỉ số sai khác văn bản.
+7. **Đánh giá chất lượng transcript**: Tính các chỉ số chất lượng heuristic (số ký tự, số từ, tỷ lệ lặp từ, tỷ lệ token không thuộc tiếng Việt, khoảng cách chỉnh sửa khi có bản đã sửa).
+8. **Kiểm tra hợp lệ metadata**: Đối chiếu trường metadata từ manifest, kiểm tra SHA-256 và sự tồn tại của các tệp theo cặp.
+9. **Sinh tập dữ liệu JSONL**: Xuất tập dữ liệu JSONL có phiên bản và an toàn bảo mật ra `data/interim/` và `data/processed/`.
 
-## Synthetic Output Schema Preview (Illustrative Only)
+## Minh họa Schema Đầu ra (Dữ liệu Tổng hợp)
 
 ```json
 {
@@ -35,8 +35,8 @@
 }
 ```
 
-> **Note:** No preprocessing scripts have been implemented yet. All datasets produced by this phase must remain local and git-ignored.
+> **Lưu ý:** Chưa có mã nguồn tiền xử lý nào được triển khai ở giai đoạn khởi tạo. Mọi tệp dữ liệu đầu ra phải giữ cục bộ và bị loại trừ khỏi Git.
 
 ---
 
-[Back to VOV-TopicLens Root README](../README.md)
+[Quay lại README gốc của VOV-TopicLens](../README.md)

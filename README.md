@@ -1,162 +1,162 @@
-# VOV TopicLens — AI-Powered Vietnamese Broadcast Topic Classification
+# VOV TopicLens — Phân loại Chủ đề Phát thanh Tiếng Việt bằng AI
 
-**VOV-TopicLens** is an applied AI research repository investigating **LLM-assisted data annotation, quality-controlled pseudo-labeling, and knowledge distillation** for resource-efficient Vietnamese broadcast topic classification.
+**VOV-TopicLens** là kho lưu trữ (repository) nghiên cứu AI ứng dụng, tập trung vào **gán nhãn dữ liệu hỗ trợ bởi LLM, tạo nhãn giả (pseudo-labeling) có kiểm soát chất lượng, và chưng cất tri thức (knowledge distillation)** cho bài toán phân loại chủ đề phát thanh tiếng Việt tối ưu tài nguyên.
 
-> **Project Status:** Research Initialization & Phase 01 Data Collection (**In Progress**). All downstream modules (`Phase 02`–`Phase 09`) are **Planned** (or **Draft** for taxonomy). This repository is **not** an official production system and contains no fabricated benchmark metrics, finalized taxonomy labels, or internal organizational data.
+> **Trạng thái dự án:** Đang khởi tạo nền tảng nghiên cứu & Thu thập dữ liệu Giai đoạn 01 (**Đang tiến hành**). Tất cả các module phía sau (`Phase 02`–`Phase 09`) đang ở trạng thái **Đã lên kế hoạch** (hoặc **Bản nháp** đối với bộ phân loại chủ đề/taxonomy). Đây **không** phải hệ thống vận hành chính thức (production) và không chứa số liệu thực nghiệm bịa đặt, danh mục chủ đề chốt trước hay dữ liệu nội bộ của cơ quan.
 
 ---
 
-## 1. Research Background and Motivation
+## 1. Bối cảnh và Động lực Nghiên cứu
 
-Broadcast media archives accumulate thousands of spoken-audio recordings and automatic speech recognition (ASR) transcripts. In the target internal speech-to-text system (~2,620 broadcast recordings):
+Hệ thống lưu trữ phát thanh và chuyển giọng nói thành văn bản (ASR) nội bộ hiện có khoảng **2.620 bản ghi âm thanh phát thanh** cùng văn bản transcript tương ứng:
 
-- Most records lack verified topic labels, and legacy category assignments may be incomplete or inaccurate.
-- Each record may include up to three file modalities: an MP3/audio recording, an original ASR-generated DOCX transcript, and (when available) a human-edited DOCX transcript.
-- Real broadcast audio frequently contains environmental noise, reverberation, overlapping speech, and ASR transcription errors (including named-entity distortion and missing punctuation).
+- Phần lớn bản ghi chưa có nhãn chủ đề được kiểm chứng, và một số phân loại danh mục hiện có trên hệ thống có thể chưa chính xác hoặc không đồng nhất.
+- Hệ thống cung cấp tối đa ba loại tệp cho mỗi bản ghi: tệp âm thanh MP3, tệp DOCX transcript gốc do ASR sinh ra (`original`), và tệp DOCX đã chỉnh sửa (`edited`) khi có sẵn.
+- Bản ghi thực tế thường chứa tạp âm môi trường, tiếng vang (reverberation), giọng nói chồng lấn và lỗi nhận dạng ASR (sai tên riêng, thiếu dấu câu, nhiễu âm tiết).
 
-Manual editorial labeling of the entire archive is expensive, while deploying large language models directly in production is often impractical on CPU-only organizational infrastructure.
+Việc gán nhãn thủ công toàn bộ kho dữ liệu tốn nhiều công sức chuyên gia, trong khi triển khai trực tiếp các mô hình ngôn ngữ lớn (LLM) trên hạ tầng máy chủ chỉ có CPU lại không khả thi về chi phí và độ trễ.
 
-## 2. Problem Statement
+## 2. Phát biểu Bài toán
 
-Given noisy, variable-length Vietnamese broadcast transcripts from a mostly unlabeled corpus (~2,620 recordings), how can we:
+Với kho dữ liệu transcript phát thanh tiếng Việt có độ dài biến thiên, chứa nhiễu ASR và phần lớn chưa được gán nhãn (~2.620 bản ghi), dự án đặt ra ba bài toán cốt lõi:
 
-1. Construct a reliable topic taxonomy and leakage-free evaluation benchmark without leaking test samples or separating paired transcripts?
-2. Leverage a high-capacity **Teacher LLM** to annotate an unlabeled training pool into a quality-controlled **Silver Dataset**?
-3. Distill that capability into compact **Student Models** that remain accurate under noisy ASR transcripts while meeting lightweight **CPU inference** constraints?
+1. Làm thế nào xây dựng được bộ taxonomy chủ đề phù hợp và tập chuẩn đánh giá không rò rỉ dữ liệu (không tách rời cặp transcript gốc/đã sửa và không lộ mẫu kiểm thử)?
+2. Làm thế nào tận dụng **Teacher LLM** để gán nhãn giả cho tập dữ liệu chưa có nhãn thành tập **Silver Dataset** có kiểm soát chất lượng?
+3. Làm thế nào chưng cất năng lực đó sang các **Student Model** gọn nhẹ, giữ được độ bền vững trước lỗi ASR và đáp ứng yêu cầu suy luận nhanh trên **CPU**?
 
-## 3. Research Objectives
+## 3. Mục tiêu Nghiên cứu
 
-- Collect and inventory raw recordings and transcripts safely via authorized local collection ([`vov_data_collector/`](vov_data_collector/README.md)).
-- Preprocess, normalize, align (`original` vs. `edited`), and deduplicate transcripts into versioned local datasets ([`vov_data_preprocessing/`](vov_data_preprocessing/README.md)).
-- Conduct empirical exploratory data analysis (EDA) before designing any taxonomy ([`vov_data_analysis/`](vov_data_analysis/README.md)).
-- Design a grounded Vietnamese broadcast topic taxonomy and annotation guideline ([`vov_taxonomy/`](vov_taxonomy/README.md)).
-- Establish a human-verified **Gold Dataset** (Train, Validation, and strictly isolated Test) alongside a quality-controlled **Silver Train** dataset ([`vov_dataset/`](vov_dataset/README.md)).
-- Benchmark Teacher LLM zero-shot/few-shot structured pseudo-labeling ([`vov_teacher/`](vov_teacher/README.md)).
-- Train and compare traditional ML models, encoder language models, and small generative LLMs under Gold-only, Silver-only, and Gold+Silver distillation regimes ([`vov_student/`](vov_student/README.md)).
-- Evaluate classification quality, Teacher–Student retention, CPU efficiency, and robustness under noisy ASR transcripts ([`vov_evaluation/`](vov_evaluation/README.md)).
-- Prototype a lightweight CPU inference API and demonstration interface ([`vov_deployment/`](vov_deployment/README.md)).
+- Thu thập và lập danh mục an toàn các bản ghi âm thanh và transcript thông qua công cụ chạy cục bộ được cấp phép ([`vov_data_collector/`](vov_data_collector/README.md)).
+- Tiền xử lý, chuẩn hóa tiếng Việt, căn chỉnh cặp (`original` vs. `edited`) và khử trùng lặp transcript thành các tập dữ liệu nội bộ có phiên bản ([`vov_data_preprocessing/`](vov_data_preprocessing/README.md)).
+- Thực hiện phân tích dữ liệu khám phá (EDA) thực nghiệm trước khi thiết kế bộ taxonomy ([`vov_data_analysis/`](vov_data_analysis/README.md)).
+- Thiết kế bộ taxonomy chủ đề phát thanh tiếng Việt và tài liệu hướng dẫn gán nhãn có căn cứ dữ liệu ([`vov_taxonomy/`](vov_taxonomy/README.md)).
+- Xây dựng tập **Gold Dataset** do con người kiểm chứng (Train, Validation và Test cách ly tuyệt đối) cùng tập **Silver Train** đã lọc chất lượng ([`vov_dataset/`](vov_dataset/README.md)).
+- Đánh giá chuẩn (benchmark) khả năng gán nhãn cấu trúc JSON dạng zero-shot / few-shot của Teacher LLM ([`vov_teacher/`](vov_teacher/README.md)).
+- Huấn luyện và so sánh các mô hình Machine Learning truyền thống, mô hình Encoder và Small Language Model (SLM) dưới các chế độ Gold-only, Silver-only và Gold+Silver ([`vov_student/`](vov_student/README.md)).
+- Đánh giá chất lượng phân loại, mức giữ hiệu năng Teacher–Student, hiệu suất CPU và độ bền vững trước nhiễu ASR ([`vov_evaluation/`](vov_evaluation/README.md)).
+- Xây dựng nguyên mẫu API suy luận nhẹ trên CPU và giao diện minh họa nội bộ ([`vov_deployment/`](vov_deployment/README.md)).
 
-## 4. Proposed Teacher–Student Approach
+## 4. Hướng tiếp cận Teacher–Student Đề xuất
 
-VOV-TopicLens separates **annotation capability** from **deployment efficiency**:
+VOV-TopicLens tách biệt **năng lực gán nhãn** (chạy offline) và **tính gọn nhẹ khi triển khai** (chạy CPU):
 
-1. **Teacher Stage (Offline Annotation):** A large Teacher LLM (local runtime or organization-approved provider, not yet selected) labels the deduplicated **Unlabeled Training Pool** using versioned, structured-JSON prompts tuned exclusively on **Gold Validation**.
-2. **Quality Control:** Raw pseudo-labels undergo schema validation, consistency/confidence filtering, and targeted human spot-checking to produce **Silver Train**.
-3. **Student Stage (Distillation & Compact Training):** Lightweight Student models train on Gold-only, Silver-only, and Gold+Silver datasets via hard-label knowledge distillation (and optionally soft-label or rationale-based distillation where supported).
-4. **Deployment Target:** The winning Student model targets low-latency CPU serving without external LLM API dependencies at inference time.
+1. **Giai đoạn Teacher (Gán nhãn Offline):** Một Teacher LLM dung lượng lớn (chạy cục bộ hoặc qua nhà cung cấp được tổ chức phê duyệt — chưa chốt mô hình) gán nhãn cho **Unlabeled Training Pool** đã khử trùng lặp bằng prompt có phiên bản xuất JSON có cấu trúc, chỉ tinh chỉnh prompt trên **Gold Validation**.
+2. **Kiểm soát Chất lượng:** Nhãn giả thô được kiểm tra tính hợp lệ schema, lọc theo độ tin cậy / tính nhất quán và kiểm tra mẫu thủ công để tạo **Silver Train**.
+3. **Giai đoạn Student (Chưng cất & Huấn luyện Gọn nhẹ):** Các Student Model nhỏ gọn được huấn luyện trên Gold-only, Silver-only và Gold+Silver thông qua hard-label knowledge distillation (và tùy chọn soft-label hoặc rationale-based distillation nếu khả dụng).
+4. **Mục tiêu Triển khai:** Student Model tốt nhất hướng tới suy luận CPU độ trễ thấp, không phụ thuộc API LLM bên ngoài khi vận hành.
 
-## 5. System Architecture
+## 5. Kiến trúc Hệ thống
 
 ```mermaid
 flowchart TD
-    A["Authorized VOV UI (Phase 01: In Progress)"] --> B["vov_data_collector (Playwright + SQLite)"]
-    B --> C["Local Raw Store: audio + original/edited DOCX (Git-ignored)"]
-    C --> D["Phase 02: vov_data_preprocessing (Planned)"]
-    D --> E["Phase 03: vov_data_analysis & notebooks (Planned)"]
-    E --> F["Phase 04: vov_taxonomy Draft -> v1.0 (Planned)"]
-    D --> G["Phase 05: vov_dataset & Leakage-Free Splits (Planned)"]
+    A["Giao diện VOV được cấp phép (Giai đoạn 01: Đang tiến hành)"] --> B["vov_data_collector (Playwright + SQLite)"]
+    B --> C["Kho dữ liệu thô cục bộ: audio + DOCX gốc/đã sửa (Git-ignored)"]
+    C --> D["Giai đoạn 02: vov_data_preprocessing (Kế hoạch)"]
+    D --> E["Giai đoạn 03: vov_data_analysis & notebooks (Kế hoạch)"]
+    E --> F["Giai đoạn 04: vov_taxonomy Bản nháp -> v1.0 (Kế hoạch)"]
+    D --> G["Giai đoạn 05: vov_dataset & Chia tập chống rò rỉ (Kế hoạch)"]
     F --> G
-    G --> H["Gold Train / Gold Val / Gold Test (Human Verified)"]
+    G --> H["Gold Train / Gold Val / Gold Test (Con người kiểm chứng)"]
     G --> I["Unlabeled Training Pool"]
-    I --> J["Phase 06: vov_teacher LLM Pseudo-Labeling (Planned)"]
-    H -.->|"Prompt Tuning on Gold Val Only"| J
-    J --> K["Quality-Filtered Silver Train"]
-    H -->|"Gold Train"| L["Phase 07: vov_student & Distillation (Planned)"]
+    I --> J["Giai đoạn 06: vov_teacher LLM Pseudo-Labeling (Kế hoạch)"]
+    H -.->|"Chỉ tinh chỉnh prompt trên Gold Val"| J
+    J --> K["Silver Train đã lọc chất lượng"]
+    H -->|"Gold Train"| L["Giai đoạn 07: vov_student & Distillation (Kế hoạch)"]
     K -->|"Silver Train"| L
-    L --> M["Phase 08: vov_evaluation & ASR Robustness (Planned)"]
-    H -->|"Locked Gold Test"| M
-    M --> N["Phase 09: vov_deployment CPU API & Demo (Planned)"]
+    L --> M["Giai đoạn 08: vov_evaluation & Độ bền ASR (Kế hoạch)"]
+    H -->|"Gold Test khóa tuyệt đối"| M
+    M --> N["Giai đoạn 09: vov_deployment CPU API & Demo (Kế hoạch)"]
 ```
 
-## 6. Project Structure
+## 6. Cấu trúc Dự án
 
 ```text
 VOV-TopicLens/
-├── README.md                        # Root research documentation
-├── AGENTS.md                        # Instructions for AI coding agents
-├── .gitignore                       # Project-wide privacy & artifact exclusions
-├── .gitattributes                   # Cross-platform line endings & binary rules
-├── .env.example                     # Sanitized environment template
-├── requirements.txt                 # Root modular dependency policy
-├── requirements-dev.txt             # Dev tooling (pytest, ruff, pre-commit)
-├── configs/                         # Sanitized configuration templates
-├── vov_data_collector/              # Phase 01: Active Playwright collector (In Progress)
-├── vov_data_preprocessing/          # Phase 02: DOCX extraction & deduplication (Planned)
-├── vov_data_analysis/               # Phase 03: Corpus EDA & ASR quality analysis (Planned)
-├── notebooks/                       # Exploratory Jupyter notebooks (Planned)
-├── vov_taxonomy/                    # Phase 04: Draft taxonomy & annotation guidelines (Draft)
-├── vov_dataset/                     # Phase 05: Gold/Silver splits & anti-leakage (Planned)
-├── schemas/                         # Data contracts & JSON schemas (Planned)
-├── vov_teacher/                     # Phase 06: Teacher LLM prompts & providers (Planned)
-├── vov_student/                     # Phase 07: Baselines, encoders, SLMs, distillation (Planned)
-├── vov_evaluation/                  # Phase 08: Metrics, ASR robustness, CPU benchmarks (Planned)
-├── vov_deployment/                  # Phase 09: Lightweight CPU API & demo (Planned)
-├── research/                        # Phase 10: Literature review, RQs, methodology, logs
-├── scripts/                         # Planned CLI pipeline entrypoints
-├── tests/                           # Synthetic-fixture unit/integration tests
-├── data/                            # Local processed/gold/silver/splits (Git-ignored)
-├── artifacts/                       # Local models/checkpoints/predictions/reports (Git-ignored)
-└── logs/                            # Local execution logs (Git-ignored)
+├── README.md                        # Tài liệu tổng quan dự án (tiếng Việt)
+├── AGENTS.md                        # Hướng dẫn kỹ thuật cho AI coding agents
+├── .gitignore                       # Quy tắc loại trừ dữ liệu nội bộ & artifacts
+├── .gitattributes                   # Chuẩn hóa encoding, line ending và tệp nhị phân
+├── .env.example                     # Mẫu biến môi trường đã làm sạch
+├── requirements.txt                 # Chính sách dependency theo từng module
+├── requirements-dev.txt             # Công cụ phát triển (pytest, ruff, pre-commit)
+├── configs/                         # Mẫu cấu hình tham chiếu sạch
+├── vov_data_collector/              # Giai đoạn 01: Công cụ tải dữ liệu Playwright (Đang chạy)
+├── vov_data_preprocessing/          # Giai đoạn 02: Trích xuất DOCX & khử trùng lặp (Kế hoạch)
+├── vov_data_analysis/               # Giai đoạn 03: EDA dữ liệu & phân tích lỗi ASR (Kế hoạch)
+├── notebooks/                       # Jupyter notebooks phân tích khám phá (Kế hoạch)
+├── vov_taxonomy/                    # Giai đoạn 04: Taxonomy bản nháp & hướng dẫn gán nhãn (Bản nháp)
+├── vov_dataset/                     # Giai đoạn 05: Chia tập Gold/Silver & chống rò rỉ (Kế hoạch)
+├── schemas/                         # Hợp đồng dữ liệu & JSON schema (Kế hoạch)
+├── vov_teacher/                     # Giai đoạn 06: Prompt & provider cho Teacher LLM (Kế hoạch)
+├── vov_student/                     # Giai đoạn 07: Baselines, encoder, SLM, distillation (Kế hoạch)
+├── vov_evaluation/                  # Giai đoạn 08: Chỉ số đánh giá, độ bền ASR, benchmark CPU (Kế hoạch)
+├── vov_deployment/                  # Giai đoạn 09: API suy luận CPU gọn nhẹ & demo (Kế hoạch)
+├── research/                        # Giai đoạn 10: Tổng quan tài liệu, RQs, phương pháp, nhật ký
+├── scripts/                         # Điểm vào CLI điều phối pipeline (Kế hoạch)
+├── tests/                           # Kiểm thử đơn vị/tích hợp dùng dữ liệu tổng hợp
+├── data/                            # Dữ liệu processed/gold/silver/splits cục bộ (Git-ignored)
+├── artifacts/                       # Trọng số, checkpoint, dự đoán, báo cáo cục bộ (Git-ignored)
+└── logs/                            # Nhật ký chạy cục bộ (Git-ignored)
 ```
 
-## 7. Dataset Construction Methodology
+## 7. Phương pháp Xây dựng Tập dữ liệu
 
-All future dataset splits in Phase 05 enforce strict anti-leakage invariants:
+Toàn bộ quy trình chia tập ở Giai đoạn 05 tuân thủ nghiêm ngặt các nguyên tắc chống rò rỉ dữ liệu:
 
-- **Partitions:** `Gold Train`, `Gold Validation`, `Gold Test` (human-verified), `Unlabeled Training Pool`, and `Silver Train` (Teacher pseudo-labeled).
-- **Duplicate Clustering Before Splitting:** Exact and near-duplicate transcripts are grouped into `duplicate_cluster_id` clusters prior to splitting; entire clusters are assigned atomically to a single split.
-- **Paired Transcript Co-Location:** Original ASR (`original`) and human-edited (`edited`) transcripts from the same recording must never be separated across training and test sets.
-- **Strict Gold Test Isolation:** `Gold Test` is independently annotated by humans and excluded from Teacher prompt optimization, few-shot example selection, pseudo-label generation, Student training, and hyperparameter selection.
+- **Các phân vùng dữ liệu:** `Gold Train`, `Gold Validation`, `Gold Test` (do con người kiểm chứng), `Unlabeled Training Pool`, và `Silver Train` (nhãn giả từ Teacher).
+- **Gom nhóm trùng lặp trước khi chia tập:** Mọi bản ghi trùng lặp chính xác và gần đúng được gom thành cụm `duplicate_cluster_id` trước khi chia; toàn bộ một cụm phải nằm gọn trong cùng một tập.
+- **Giữ cặp transcript cùng một tập:** Bản transcript gốc ASR (`original`) và bản đã chỉnh sửa (`edited`) của cùng một bản ghi không bao giờ được tách sang hai phía Train và Test.
+- **Cách ly tuyệt đối `Gold Test`:** Tập `Gold Test` được con người gán nhãn độc lập và loại trừ hoàn toàn khỏi tối ưu prompt Teacher, chọn mẫu few-shot, tạo nhãn giả, huấn luyện Student và tìm siêu tham số.
 
-## 8. Research Questions
+## 8. Câu hỏi Nghiên cứu
 
-The research investigates five core questions detailed in [`research/research_questions.md`](research/research_questions.md):
+Dự án tập trung giải đáp 5 câu hỏi nghiên cứu chính được trình bày chi tiết tại [`research/research_questions.md`](research/research_questions.md):
 
-- **RQ1:** Taxonomy design and reliability of existing system labels under noisy ASR transcripts.
-- **RQ2:** Zero-shot vs. few-shot Teacher LLM pseudo-labeling accuracy and quality-filtering trade-offs.
-- **RQ3:** Effectiveness of Gold-only, Silver-only, and Gold+Silver distillation (hard-label, optional soft-label, optional rationale-based).
-- **RQ4:** Accuracy-vs-CPU efficiency trade-offs across Traditional ML, Vietnamese Encoders, and fine-tuned SLMs.
-- **RQ5:** Performance degradation under real-world ASR errors (`original` vs. `edited` transcripts) and mitigation strategies.
+- **RQ1:** Thiết kế taxonomy và mức độ tin cậy của nhãn hệ thống hiện có dưới điều kiện ASR nhiễu.
+- **RQ2:** Chất lượng gán nhãn giả zero-shot so với few-shot của Teacher LLM và hiệu quả lọc chất lượng.
+- **RQ3:** Hiệu quả của chưng cất Teacher–Student giữa các chế độ Gold-only, Silver-only và Gold+Silver (hard-label, tùy chọn soft-label và rationale-based).
+- **RQ4:** Sự đánh đổi giữa độ chính xác và hiệu suất CPU giữa ML truyền thống, Encoder tiếng Việt và SLM tinh chỉnh.
+- **RQ5:** Mức suy giảm hiệu năng trước lỗi ASR thực tế (`original` vs. `edited`) và biện pháp tăng cường độ bền vững.
 
-## 9. Candidate Models
+## 9. Các Mô hình Ứng viên
 
-> **Note:** Neither the Teacher LLM nor the final Student architecture has been selected yet.
+> **Lưu ý:** Chưa chốt mô hình Teacher LLM cũng như kiến trúc Student cuối cùng.
 
-- **Teacher LLM Candidates (Phase 06, Planned):** Local open-weights LLMs (for on-premise privacy) and/or organization-approved LLM providers evaluated on Gold Validation with structured JSON outputs.
-- **Student Candidates (Phase 07, Planned):**
-  - *Traditional ML:* TF-IDF (word/char n-grams) + Linear SVM / Logistic Regression.
-  - *Encoder Models:* PhoBERT and alternative Vietnamese or multilingual encoders with long-document chunking and aggregation.
-  - *Generative SLMs:* Small Language Models trained with SFT, LoRA, or QLoRA.
-  - *Distillation Modes:* Hard-label distillation, optional soft-label distillation (when probabilities are accessible), and optional rationale-based distillation.
+- **Ứng viên Teacher LLM (Giai đoạn 06, Kế hoạch):** Các mô hình LLM mở chạy cục bộ (ưu tiên bảo mật tại chỗ) và/hoặc nhà cung cấp đám mây được tổ chức phê duyệt, đánh giá trên Gold Validation với đầu ra JSON có cấu trúc.
+- **Ứng viên Student (Giai đoạn 07, Kế hoạch):**
+  - *Machine Learning truyền thống:* TF-IDF (word/char n-gram) + Linear SVM / Logistic Regression.
+  - *Mô hình Encoder:* PhoBERT và các encoder tiếng Việt hoặc đa ngôn ngữ khác kết hợp chia đoạn (chunking) và tổng hợp cho văn bản dài.
+  - *Mô hình Sinh gọn nhẹ (SLM):* Small Language Models huấn luyện bằng SFT, LoRA hoặc QLoRA.
+  - *Chế độ chưng cất:* Hard-label distillation, tùy chọn soft-label distillation (nếu truy xuất được xác suất) và tùy chọn rationale-based distillation.
 
-## 10. Evaluation Methodology
+## 10. Phương pháp Đánh giá
 
-Planned evaluation in [`vov_evaluation/`](vov_evaluation/README.md) covers:
+Quy trình đánh giá ở [`vov_evaluation/`](vov_evaluation/README.md) bao gồm:
 
-- **Classification Quality:** Accuracy, Macro F1, Weighted F1, Precision/Recall, per-class metrics, Confusion Matrix, and Teacher–Student comparison on held-out Gold Test.
-- **CPU Efficiency:** Inference latency, throughput, peak RAM usage, and serialized model size.
-- **ASR Noise Robustness:** Paired evaluation across `original` (ASR) and `edited` transcripts, plus error analysis and ablation studies.
+- **Chất lượng phân loại:** Accuracy, Macro F1, Weighted F1, Precision/Recall, hiệu năng từng lớp, Ma trận nhầm lẫn và đối chiếu khoảng cách Teacher–Student trên Gold Test.
+- **Hiệu suất trên CPU:** Độ trễ suy luận (latency), thông lượng (throughput), mức tiêu thụ RAM và dung lượng mô hình trên đĩa.
+- **Độ bền trước nhiễu ASR:** Đánh giá theo cặp trên bản `original` (ASR) so với `edited`, kèm phân tích lỗi và nghiên cứu cắt bỏ thành phần (ablation studies).
 
-## 11. Current Development Progress
+## 11. Tiến độ Phát triển Hiện tại
 
-| Phase | Module | Status | Notes |
+| Giai đoạn | Module | Trạng thái | Ghi chú |
 | --- | --- | --- | --- |
-| 01 | [`vov_data_collector`](vov_data_collector/README.md) | **In Progress** | Active Playwright UI collector preserving local raw downloads |
-| 02 | [`vov_data_preprocessing`](vov_data_preprocessing/README.md) | Planned | Architecture and requirements template defined |
-| 03 | [`vov_data_analysis`](vov_data_analysis/README.md) & [`notebooks`](notebooks/README.md) | Planned | Pending completion of Phases 01–02 |
-| 04 | [`vov_taxonomy`](vov_taxonomy/README.md) | **Draft / Planned** | Placeholder schema only; finalized after EDA |
-| 05 | [`vov_dataset`](vov_dataset/README.md) & [`schemas`](schemas/README.md) | Planned | Leakage-prevention invariants documented |
-| 06 | [`vov_teacher`](vov_teacher/README.md) | Planned | No Teacher model selected; no external API calls made |
-| 07 | [`vov_student`](vov_student/README.md) | Planned | Candidate tracks documented; no weights downloaded |
-| 08 | [`vov_evaluation`](vov_evaluation/README.md) | Planned | Metrics & robustness protocols defined |
-| 09 | [`vov_deployment`](vov_deployment/README.md) | Planned | Candidate stack only; not deployed |
-| 10 | [`research`](research/literature_review.md) | **Initialized / Ongoing** | Literature review, RQs, methodology, experiment template, roadmap |
+| 01 | [`vov_data_collector`](vov_data_collector/README.md) | **Đang tiến hành** | Trình thu thập Playwright đang hoạt động, lưu trữ dữ liệu thô cục bộ |
+| 02 | [`vov_data_preprocessing`](vov_data_preprocessing/README.md) | Đã lên kế hoạch | Đã định nghĩa kiến trúc và danh sách dependency ứng viên |
+| 03 | [`vov_data_analysis`](vov_data_analysis/README.md) & [`notebooks`](notebooks/README.md) | Đã lên kế hoạch | Chờ hoàn tất Giai đoạn 01–02 |
+| 04 | [`vov_taxonomy`](vov_taxonomy/README.md) | **Bản nháp / Kế hoạch** | Mới có schema giữ chỗ; chỉ chốt sau khi có kết quả EDA |
+| 05 | [`vov_dataset`](vov_dataset/README.md) & [`schemas`](schemas/README.md) | Đã lên kế hoạch | Đã quy định các bất biến chống rò rỉ dữ liệu |
+| 06 | [`vov_teacher`](vov_teacher/README.md) | Đã lên kế hoạch | Chưa chọn Teacher LLM; chưa gọi API bên ngoài |
+| 07 | [`vov_student`](vov_student/README.md) | Đã lên kế hoạch | Đã liệt kê các nhánh ứng viên; chưa tải trọng số hay huấn luyện |
+| 08 | [`vov_evaluation`](vov_evaluation/README.md) | Đã lên kế hoạch | Đã định nghĩa bộ chỉ số và quy trình đánh giá độ bền ASR |
+| 09 | [`vov_deployment`](vov_deployment/README.md) | Đã lên kế hoạch | Mới nêu công nghệ ứng viên; chưa triển khai |
+| 10 | [`research`](research/literature_review.md) | **Đã khởi tạo / Liên tục** | Tổng quan tài liệu, RQs, phương pháp luận, mẫu log và lộ trình |
 
-## 12. Installation and Quick Start (Existing Collector)
+## 12. Cài đặt và Khởi chạy Nhanh (Công cụ Thu thập Hiện tại)
 
-Dependencies are kept modular per phase so contributors do not need to install heavy ML frameworks to run the collector.
+Các gói phụ thuộc được tách riêng theo từng giai đoạn để người dùng không phải cài đặt nặng toàn bộ PyTorch, Transformers và FastAPI ngay từ đầu.
 
-On Windows PowerShell inside [`vov_data_collector/`](vov_data_collector/README.md):
+Trên Windows PowerShell bên trong thư mục [`vov_data_collector/`](vov_data_collector/README.md):
 
 ```powershell
 cd vov_data_collector
@@ -164,58 +164,58 @@ py -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 .\.venv\Scripts\python.exe -m playwright install chromium
 
-# One-time selector calibration (requires manual browser login)
+# Hiệu chỉnh selector một lần (cần đăng nhập thủ công trên trình duyệt)
 .\.venv\Scripts\python.exe collector.py --setup
 
-# Trial run on 3 incomplete records
+# Chạy thử 3 bản ghi chưa tải đủ
 .\.venv\Scripts\python.exe collector.py --mode docs --limit 3
 ```
 
-> **Important:** If an active collector session is already running, do **not** interrupt it, modify `.venv/`, or alter `vov_data_collector/data/`. See [`vov_data_collector/README.md`](vov_data_collector/README.md) for full CLI flags, resume instructions, and troubleshooting.
+> **Lưu ý quan trọng:** Nếu trình thu thập đang chạy, tuyệt đối **không** ngắt tiến trình, chỉnh sửa `.venv/` hay tác động vào `vov_data_collector/data/`. Xem chi tiết cờ CLI, cơ chế tiếp tục (resume) và xử lý sự cố tại [`vov_data_collector/README.md`](vov_data_collector/README.md).
 
-## 13. Module & Research Documentation Index
+## 13. Danh mục Tài liệu Module và Nghiên cứu
 
-- **Phase 01:** [`vov_data_collector/README.md`](vov_data_collector/README.md)
-- **Phase 02:** [`vov_data_preprocessing/README.md`](vov_data_preprocessing/README.md)
-- **Phase 03:** [`vov_data_analysis/README.md`](vov_data_analysis/README.md) · [`notebooks/README.md`](notebooks/README.md)
-- **Phase 04:** [`vov_taxonomy/README.md`](vov_taxonomy/README.md) · [`vov_taxonomy/taxonomy.yaml`](vov_taxonomy/taxonomy.yaml) · [`vov_taxonomy/annotation_guideline.md`](vov_taxonomy/annotation_guideline.md)
-- **Phase 05:** [`vov_dataset/README.md`](vov_dataset/README.md) · [`schemas/README.md`](schemas/README.md)
-- **Phase 06:** [`vov_teacher/README.md`](vov_teacher/README.md)
-- **Phase 07:** [`vov_student/README.md`](vov_student/README.md)
-- **Phase 08:** [`vov_evaluation/README.md`](vov_evaluation/README.md)
-- **Phase 09:** [`vov_deployment/README.md`](vov_deployment/README.md)
-- **Phase 10 (Research):**
+- **Giai đoạn 01:** [`vov_data_collector/README.md`](vov_data_collector/README.md)
+- **Giai đoạn 02:** [`vov_data_preprocessing/README.md`](vov_data_preprocessing/README.md)
+- **Giai đoạn 03:** [`vov_data_analysis/README.md`](vov_data_analysis/README.md) · [`notebooks/README.md`](notebooks/README.md)
+- **Giai đoạn 04:** [`vov_taxonomy/README.md`](vov_taxonomy/README.md) · [`vov_taxonomy/taxonomy.yaml`](vov_taxonomy/taxonomy.yaml) · [`vov_taxonomy/annotation_guideline.md`](vov_taxonomy/annotation_guideline.md)
+- **Giai đoạn 05:** [`vov_dataset/README.md`](vov_dataset/README.md) · [`schemas/README.md`](schemas/README.md)
+- **Giai đoạn 06:** [`vov_teacher/README.md`](vov_teacher/README.md)
+- **Giai đoạn 07:** [`vov_student/README.md`](vov_student/README.md)
+- **Giai đoạn 08:** [`vov_evaluation/README.md`](vov_evaluation/README.md)
+- **Giai đoạn 09:** [`vov_deployment/README.md`](vov_deployment/README.md)
+- **Giai đoạn 10 (Nghiên cứu):**
   - [`research/literature_review.md`](research/literature_review.md)
   - [`research/research_questions.md`](research/research_questions.md)
   - [`research/methodology.md`](research/methodology.md)
   - [`research/experiment_log.md`](research/experiment_log.md)
   - [`research/roadmap.md`](research/roadmap.md)
-- **Supporting:** [`configs/README.md`](configs/README.md) · [`tests/README.md`](tests/README.md) · [`scripts/README.md`](scripts/README.md)
+- **Thư mục hỗ trợ:** [`configs/README.md`](configs/README.md) · [`tests/README.md`](tests/README.md) · [`scripts/README.md`](scripts/README.md)
 
-## 14. Roadmap Through March 2027
+## 14. Lộ trình đến Tháng 03/2027
 
-- **Q4 2026:** Complete Phase 01 raw data collection and begin Phase 02 preprocessing/deduplication.
-- **Q1 2027:** Finish Phase 03 EDA, finalize Phase 04 Taxonomy v1.0 via pilot IAA, and build Phase 05 leakage-free Gold/Unlabeled splits.
-- **Q1–Q2 2027:** Benchmark Phase 06 Teacher LLM prompting and generate quality-filtered Silver Train.
-- **Q2–Q3 2027 (Target Completion ~March 2027):** Complete Phase 07 Student training & distillation comparisons, Phase 08 Gold Test + ASR-noise + CPU benchmarks, and Phase 09 lightweight API prototype.
+- **Quý 4/2026:** Hoàn tất thu thập dữ liệu thô Giai đoạn 01 và bắt đầu tiền xử lý/khử trùng lặp Giai đoạn 02.
+- **Quý 1/2027:** Hoàn thành EDA Giai đoạn 03, chốt Taxonomy v1.0 ở Giai đoạn 04 thông qua IAA thí điểm và xây dựng tập Gold/Unlabeled chống rò rỉ ở Giai đoạn 05.
+- **Quý 1–Quý 2/2027:** Đánh giá chuẩn Teacher LLM Giai đoạn 06 và tạo tập Silver Train đã lọc chất lượng.
+- **Quý 2–Quý 3/2027 (Mục tiêu hoàn thành ~03/2027):** Hoàn tất huấn luyện & so sánh distillation Student (Giai đoạn 07), đánh giá Gold Test + độ bền ASR + benchmark CPU (Giai đoạn 08) và nguyên mẫu API gọn nhẹ (Giai đoạn 09).
 
-See [`research/roadmap.md`](research/roadmap.md) for detailed milestones and risk mitigations.
+Xem chi tiết các cột mốc và phương án kiểm soát rủi ro tại [`research/roadmap.md`](research/roadmap.md).
 
-## 15. Data Privacy and Security Policy
+## 15. Chính sách Bảo mật và An toàn Dữ liệu
 
-- All internal recordings (`audio/`), transcripts (`original/`, `edited/`), SQLite state (`state.sqlite3`), download manifests (`manifest.jsonl`), browser selectors (`selectors.json`), credentials, `.env` files, and trained checkpoints/datasets must remain strictly local and git-ignored.
-- Never read, index, summarize, or transmit actual internal recordings, transcripts, manifests, or authentication data to unapproved external AI services.
-- Documentation, configuration templates, and automated tests must use synthetic examples only.
+- Toàn bộ tệp âm thanh (`audio/`), transcript (`original/`, `edited/`), trạng thái SQLite (`state.sqlite3`), danh mục tệp (`manifest.jsonl`), cấu hình selector (`selectors.json`), thông tin xác thực, tệp `.env`, tập dữ liệu xử lý và checkpoint mô hình phải lưu giữ hoàn toàn cục bộ và nằm trong danh sách loại trừ Git.
+- Tuyệt đối không đọc, lập chỉ mục, tóm tắt hay gửi bản ghi âm thanh, transcript, manifest hoặc URL nội bộ lên dịch vụ AI bên ngoài khi chưa được tổ chức phê duyệt rõ ràng.
+- Tài liệu, mẫu cấu hình và kiểm thử tự động chỉ được phép sử dụng dữ liệu ví dụ tổng hợp (synthetic).
 
-## 16. Current Limitations
+## 16. Giới hạn Hiện tại
 
-- Raw data collection is still in progress; corpus-wide distributions and actual ASR error rates are not yet quantified.
-- The topic taxonomy is currently a draft placeholder and cannot be finalized until Phase 03 EDA completes.
-- No Teacher LLM, Student architecture, or deployment runtime has been trained, benchmarked, or selected yet.
-- Downstream processing modules (`Phase 02`–`Phase 09`) are scaffolded with documentation and dependency templates only.
+- Quá trình thu thập dữ liệu thô vẫn đang diễn ra; phân bố toàn bộ kho dữ liệu và tỷ lệ lỗi ASR thực tế chưa được đo đạc.
+- Bộ taxonomy chủ đề mới ở dạng giữ chỗ bản nháp, chưa thể chốt trước khi hoàn thành Giai đoạn 03 EDA.
+- Chưa có Teacher LLM, mô hình Student hay hệ thống triển khai nào được huấn luyện, đo chuẩn hoặc lựa chọn chính thức.
+- Các module xử lý phía sau (`Giai đoạn 02`–`Giai đoạn 09`) hiện mới dừng ở khung thư mục, tài liệu thiết kế và template dependency.
 
-## 17. Future Research Directions
+## 17. Định hướng Nghiên cứu Mở rộng Trong Tương lai
 
-- **Speech Enhancement & ASR Improvement:** Upstream acoustic denoising or domain-adapted Vietnamese ASR fine-tuning (documented as future research extensions beyond the current transcript-classification scope).
-- **Audio-Text Multimodal Classification:** Incorporating acoustic/prosodic embeddings alongside noisy ASR transcripts.
-- **Confidence Calibration & Human-in-the-Loop Active Learning:** Prioritizing low-confidence broadcast items for editorial review.
+- **Khử nhiễu Giọng nói & Cải thiện ASR:** Tiền xử lý âm thanh hoặc tinh chỉnh mô hình ASR tiếng Việt theo miền phát thanh (được ghi nhận là hướng mở rộng tương lai, nằm ngoài phạm vi phân loại văn bản hiện tại).
+- **Phân loại Đa phương thức Âm thanh – Văn bản:** Kết hợp đặc trưng âm học/ngữ điệu cùng transcript ASR nhiễu.
+- **Hiệu chuẩn Độ tin cậy & Học chủ động có Con người tham gia:** Ưu tiên các bản ghi có độ tin cậy thấp để biên tập viên rà soát.

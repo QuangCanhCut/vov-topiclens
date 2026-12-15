@@ -1,12 +1,12 @@
-# Test Suite (`tests`)
+# Bộ Kiểm thử (`tests`)
 
-**Status:** Initialized — Ready for unit and integration tests as modules are implemented
+**Trạng thái:** Đã khởi tạo — Sẵn sàng cho unit test và integration test khi triển khai các module
 
-## Testing & Privacy Rules
+## Quy tắc Kiểm thử và Bảo mật
 
-1. **Synthetic Fixtures Only**: All tests checked into Git must use small, explicitly reviewed synthetic fixtures (for example under `tests/fixtures/synthetic/`).
-2. **No Real Data Access**: Automated tests must **never** read `vov_data_collector/data/`, `data/`, `selectors.json`, `state.sqlite3`, or `manifest.jsonl`.
-3. **Collector Compatibility**: Any future tests covering `vov_data_collector` must run against synthetic HTML/mocked Playwright pages or temporary directories without altering the active crawler.
-4. **Runner**: Use `pytest` (declared in [`../requirements-dev.txt`](../requirements-dev.txt)).
+1. **Chỉ Dùng Dữ liệu Tổng hợp (Synthetic Fixtures)**: Toàn bộ dữ liệu kiểm thử đưa lên Git phải là dữ liệu giả lập nhỏ, được rà soát kỹ (ví dụ đặt trong `tests/fixtures/synthetic/`).
+2. **Cấm Truy cập Dữ liệu Thật**: Kiểm thử tự động tuyệt đối **không** được đọc `vov_data_collector/data/`, `data/`, `selectors.json`, `state.sqlite3` hoặc `manifest.jsonl`.
+3. **Bảo toàn Collector**: Mọi test tương lai cho `vov_data_collector` chỉ được phép chạy trên trang HTML giả lập / mock Playwright và thư mục tạm, không làm ảnh hưởng đến crawler đang hoạt động.
+4. **Công cụ chạy test**: Sử dụng `pytest` (khai báo tại [`../requirements-dev.txt`](../requirements-dev.txt)).
 
-[Back to VOV-TopicLens Root README](../README.md)
+[Quay lại README gốc của VOV-TopicLens](../README.md)

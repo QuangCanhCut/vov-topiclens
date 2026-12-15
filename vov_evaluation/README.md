@@ -1,31 +1,31 @@
 # VOV Evaluation & Benchmarking (`vov_evaluation`)
 
-**Status:** Planned — Phase 08 of [VOV-TopicLens](../README.md)
+**Trạng thái:** Đã lên kế hoạch — Giai đoạn 08 của [VOV-TopicLens](../README.md)
 
-## Overview
+## Tổng quan
 
-`vov_evaluation` will provide standardized, reproducible evaluation across classification quality, Teacher–Student retention, ASR-noise robustness, and CPU deployment efficiency.
+`vov_evaluation` cung cấp quy trình đánh giá chuẩn hóa và có thể tái lập trên bốn phương diện: chất lượng phân loại, mức duy trì hiệu năng Teacher–Student, độ bền trước nhiễu ASR và hiệu suất vận hành trên CPU.
 
-> **Current Status:** No evaluation runs have been executed. This repository contains no fabricated results or benchmark numbers.
+> **Trạng thái hiện tại:** Chưa có thực nghiệm đánh giá nào được chạy. Kho lưu trữ không chứa bất kỳ kết quả hay số liệu benchmark bịa đặt nào.
 
-## Subdirectories
+## Các Thư mục Con
 
-- `metrics/`: Classification metrics, per-class breakdowns, confusion matrices, and Teacher–Student comparison reports.
-- `robustness/`: Evaluation under noisy `original` ASR transcripts vs. clean `edited` transcripts, synthetic ASR perturbation tests, error analysis, and ablation studies.
-- `benchmarks/`: CPU inference latency (P50/P95), throughput (records/sec), peak RAM usage, and serialized model disk footprint.
+- `metrics/`: Tính toán chỉ số phân loại, báo cáo từng lớp, ma trận nhầm lẫn và đối chiếu Teacher–Student.
+- `robustness/`: Đánh giá độ ổn định trên transcript ASR nhiễu (`original`) so với bản đã biên tập (`edited`), kiểm thử nhiễu ASR mô phỏng, phân tích lỗi và ablation studies.
+- `benchmarks/`: Đo độ trễ suy luận CPU (P50/P95), thông lượng (bản ghi/giây), RAM đỉnh và dung lượng mô hình lưu trữ.
 
-## Planned Evaluation Dimensions
+## Các Chiều Đánh giá Dự kiến
 
-1. **Classification Quality**: Accuracy, Macro F1 (primary metric under class imbalance), Weighted F1, Precision, Recall, Per-class performance, and Confusion Matrix.
-2. **Teacher–Student Gap**: Direct comparison of Student models against Teacher LLM baselines on the held-out **Gold Test** split.
-3. **CPU Inference Efficiency**: Single-sample and batch CPU latency, throughput, peak RSS memory usage, and quantized/ONNX vs. PyTorch model size.
-4. **Robustness to Noisy ASR Transcripts**: Paired evaluation comparing predictions on `original` (ASR) vs. `edited` transcripts, degradation curves by estimated ASR error severity, and resilience to overlapping-speech/noise artifacts.
-5. **Error Analysis and Ablation Studies**: Systematic inspection of misclassifications, Gold-only vs. Silver-only vs. Gold+Silver ablations, and filtering-threshold sensitivity.
+1. **Chất lượng Phân loại**: Accuracy, Macro F1 (chỉ số chính khi mất cân bằng lớp), Weighted F1, Precision, Recall, hiệu năng từng lớp và Ma trận nhầm lẫn.
+2. **Khoảng cách Teacher–Student**: So sánh trực tiếp các Student Model với Teacher LLM trên tập **Gold Test** giữ kín.
+3. **Hiệu suất Suy luận CPU**: Độ trễ mẫu đơn và theo batch trên CPU, thông lượng, mức RAM tiêu thụ đỉnh (RSS) và dung lượng mô hình PyTorch so với ONNX/lượng tử hóa.
+4. **Độ bền trước Transcript ASR Nhiễu**: Đánh giá theo cặp cùng bản ghi giữa `original` (ASR) và `edited`, đường cong suy giảm theo mức độ lỗi ASR ước lượng, và khả năng chống chịu nhiễu chồng lấn giọng nói.
+5. **Phân tích Lỗi và Ablation Studies**: Phân tích nhóm lỗi điển hình, so sánh Gold-only vs. Silver-only vs. Gold+Silver và độ nhạy theo ngưỡng lọc chất lượng.
 
-## Potential Future Extensions (Out of Current Scope)
+## Hướng Mở rộng Tương lai (Ngoài Phạm vi Hiện tại)
 
-- **Speech Enhancement** and **ASR Pipeline Improvement** (audio denoising, acoustic preprocessing, or ASR fine-tuning) are recognized as valuable complementary directions but are **not** implemented as part of the current topic-classification scope.
+- **Tăng cường chất lượng giọng nói (Speech Enhancement)** và **Cải thiện hệ thống ASR** (lọc nhiễu âm thanh, tiền xử lý tín hiệu hoặc tinh chỉnh ASR) được ghi nhận là hướng nghiên cứu bổ trợ tiềm năng, **không** triển khai trong phạm vi phân loại chủ đề hiện tại.
 
 ---
 
-[Back to VOV-TopicLens Root README](../README.md)
+[Quay lại README gốc của VOV-TopicLens](../README.md)

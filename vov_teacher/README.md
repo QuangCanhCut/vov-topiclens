@@ -1,33 +1,33 @@
 # VOV Teacher LLM (`vov_teacher`)
 
-**Status:** Planned — Phase 06 of [VOV-TopicLens](../README.md)
+**Trạng thái:** Đã lên kế hoạch — Giai đoạn 06 của [VOV-TopicLens](../README.md)
 
-## Overview
+## Tổng quan
 
-`vov_teacher` will manage Teacher LLM inference, prompt engineering, benchmarking, and quality-controlled pseudo-label generation over the Unlabeled Training Pool to construct the **Silver Train** dataset.
+`vov_teacher` sẽ quản lý suy luận Teacher LLM, thiết kế và quản lý phiên bản prompt, đánh giá chuẩn Teacher và tạo nhãn giả (pseudo-labeling) có lọc chất lượng trên Unlabeled Training Pool để xây dựng tập **Silver Train**.
 
-> **Current Status:** No Teacher LLM has been selected yet. Do **not** call external LLM APIs or process actual VOV transcripts during repository initialization.
+> **Trạng thái hiện tại:** Chưa chọn mô hình Teacher LLM nào. Trong giai đoạn khởi tạo tuyệt đối **không** gọi API LLM bên ngoài và **không** xử lý transcript thật của VOV.
 
-## Directory Structure
+## Cấu trúc Thư mục
 
-- `prompts/`: Versioned prompt templates (`v1`, `v2`, ...) and structured JSON output schemas.
-- `providers/`: Pluggable inference adapters for local runtimes and explicitly approved cloud LLM providers.
+- `prompts/`: Các mẫu prompt được đánh phiên bản (`v1`, `v2`, ...) và schema ép đầu ra JSON có cấu trúc.
+- `providers/`: Bộ chuyển đổi suy luận dạng module cho runtime cục bộ hoặc các nhà cung cấp đám mây được tổ chức phê duyệt.
 
-## Planned Capabilities
+## Năng lực Dự kiến
 
-1. **Local LLM Inference**: Adapters for local serving backends (e.g., OpenAI-compatible local endpoints, Ollama, or vLLM) so sensitive transcripts can stay on-premise.
-2. **Approved Cloud LLM Providers**: Strict opt-in adapters usable **only** after explicit organizational approval and data-governance clearance.
-3. **Zero-Shot Classification**: Baseline prompting using finalized Taxonomy v1.0 definitions.
-4. **Few-Shot Classification**: Prompting with carefully vetted exemplars drawn strictly from Gold Train (never Gold Test).
-5. **Structured JSON Output**: Schema-constrained generation with automatic parsing and validation against `vov_taxonomy/taxonomy.yaml`.
-6. **Prompt Versioning**: Immutable prompt identifiers logged alongside every generated prediction.
-7. **Pseudo-Label Generation**: Batch inference over the Unlabeled Training Pool with retry, rate-limit, and resume support.
-8. **Teacher Benchmarking**: Comparative evaluation of candidate Teacher models and prompts on **Gold Validation** (never Gold Test during prompt optimization).
-9. **Label Agreement**: Consistency checks across repeated runs, prompt variants, or multiple Teacher models.
-10. **Human Review**: Targeted sampling of low-confidence or high-disagreement pseudo-labels for manual verification.
-11. **Annotation Provenance**: Full lineage tracking (`teacher_model`, `prompt_version`, `timestamp`, `input_transcript_variant`, `raw_response_status`).
-12. **Pseudo-Label Quality Filtering**: Confidence, consistency, and schema-validity filtering before admitting records into Silver Train.
+1. **Suy luận LLM Cục bộ**: Hỗ trợ backend chạy tại chỗ (ví dụ OpenAI-compatible local server, Ollama hoặc vLLM) để giữ dữ liệu nhạy cảm hoàn toàn nội bộ.
+2. **Nhà cung cấp Đám mây Được Phê duyệt**: Chỉ kích hoạt khi có văn bản phê duyệt và đánh giá tuân thủ bảo mật dữ liệu của tổ chức.
+3. **Phân loại Zero-Shot**: Thiết lập đường cơ sở (baseline) dựa trên định nghĩa Taxonomy v1.0.
+4. **Phân loại Few-Shot**: Bổ sung ví dụ minh họa lấy hoàn toàn từ Gold Train (tuyệt đối không lấy từ Gold Test).
+5. **Đầu ra JSON Có Cấu trúc**: Ràng buộc đầu ra theo schema và kiểm tra tự động đối chiếu với `vov_taxonomy/taxonomy.yaml`.
+6. **Quản lý Phiên bản Prompt**: Gắn mã định danh prompt bất biến cho mọi dự đoán sinh ra.
+7. **Sinh Nhãn giả Hàng loạt (Pseudo-Labeling)**: Suy luận theo lô trên Unlabeled Training Pool kèm hỗ trợ retry, giới hạn tốc độ và resume.
+8. **Đánh giá Chuẩn Teacher**: So sánh các Teacher và prompt ứng viên trên **Gold Validation** (không dùng Gold Test khi tinh chỉnh prompt).
+9. **Kiểm tra Độ đồng thuận Nhãn**: Đo tính nhất quán qua nhiều lần chạy, biến thể prompt hoặc nhiều mô hình Teacher.
+10. **Rà soát Thủ công**: Lấy mẫu có chủ đích các ca độ tin cậy thấp hoặc bất đồng cao để chuyên gia kiểm tra.
+11. **Truy vết Nguồn gốc Nhãn (Provenance)**: Ghi đầy đủ `teacher_model`, `prompt_version`, thời gian chạy, loại transcript đầu vào và trạng thái phản hồi.
+12. **Lọc Chất lượng Nhãn giả**: Lọc theo độ tin cậy, độ nhất quán và hợp lệ schema trước khi đưa vào tập Silver Train.
 
 ---
 
-[Back to VOV-TopicLens Root README](../README.md)
+[Quay lại README gốc của VOV-TopicLens](../README.md)

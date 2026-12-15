@@ -1,11 +1,11 @@
-# Notebooks Directory (`notebooks`)
+# Thư mục Notebooks (`notebooks`)
 
-**Status:** Planned — Exploratory Analysis Workspace (Phase 03)
+**Trạng thái:** Đã lên kế hoạch — Không gian Phân tích Khám phá (Giai đoạn 03)
 
-## Conventions
+## Quy ước
 
-- **Naming**: Prefix exploratory notebooks chronologically, e.g., `01_corpus_overview.ipynb`, `02_transcript_length_and_asr_quality.ipynb`, `03_topic_discovery.ipynb`.
-- **Security Hygiene**: Before committing any notebook, **clear all cell outputs** that print raw transcript text, internal identifiers, file paths, or private metadata.
-- **Reproducibility**: Reusable logic discovered in notebooks should be promoted into modular Python packages (`vov_data_preprocessing`, `vov_data_analysis`, etc.).
+- **Đặt tên**: Đánh số thứ tự tăng dần theo tiến trình phân tích, ví dụ: `01_corpus_overview.ipynb`, `02_transcript_length_and_asr_quality.ipynb`, `03_topic_discovery.ipynb`.
+- **Vệ sinh Bảo mật**: Trước khi commit bất kỳ notebook nào, bắt buộc **xóa toàn bộ kết quả đầu ra (clear cell outputs)** có in văn bản transcript thô, mã định danh nội bộ, đường dẫn cục bộ hoặc metadata nhạy cảm.
+- **Khả năng tái sử dụng**: Các hàm xử lý dùng lại nhiều lần cần được chuẩn hóa đưa vào các module Python tương ứng (`vov_data_preprocessing`, `vov_data_analysis`, v.v.).
 
-[Back to VOV-TopicLens Root README](../README.md)
+[Quay lại README gốc của VOV-TopicLens](../README.md)

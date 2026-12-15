@@ -1,29 +1,29 @@
-# Project Roadmap (Through March 2027) — VOV-TopicLens
+# Lộ trình Dự án (Đến Tháng 03/2027) — VOV-TopicLens
 
-**Target Completion:** ~March 2027 (Applied AI Internship Research Project)
+**Mục tiêu hoàn thành:** Khoảng tháng 03/2027 (Dự án Nghiên cứu AI Ứng dụng trong kỳ Thực tập)
 
-> **Note:** Target windows below are planning milestones and may shift depending on Phase 01 collection completion and human annotation availability.
+> **Lưu ý:** Các mốc thời gian dưới đây mang tính kế hoạch và có thể điều chỉnh tùy tiến độ hoàn tất thu thập dữ liệu Giai đoạn 01 và nguồn lực gán nhãn thủ công.
 
-| Phase | Module / Area | Status | Target Window | Key Deliverables & Exit Criteria |
+| Giai đoạn | Module / Hạng mục | Trạng thái | Khung thời gian Dự kiến | Sản phẩm Bàn giao & Tiêu chí Hoàn thành |
 | --- | --- | --- | --- | --- |
-| **Phase 01** | `vov_data_collector` | **In Progress** | Q4 2026 | Complete authorized local collection of ~2,620 records (`original`, `edited`, `audio`), verified `state.sqlite3` & `manifest.jsonl`. |
-| **Phase 02** | `vov_data_preprocessing` | Planned | Q4 2026 – Q1 2027 | DOCX extraction, NFC/Vietnamese normalization, corruption flagging, duplicate clustering (`duplicate_cluster_id`), clean local JSONL output. |
-| **Phase 03** | `vov_data_analysis` & `notebooks` | Planned | Q1 2027 | Corpus statistics, transcript length & audio duration analysis, existing category audit, topic discovery, ASR vs. edited quality study. |
-| **Phase 04** | `vov_taxonomy` | **Draft / Planned** | Q1 2027 | EDA-grounded Taxonomy v1.0 (`taxonomy.yaml`), refined `annotation_guideline.md`, pilot Inter-Annotator Agreement (IAA) verification. |
-| **Phase 05** | `vov_dataset` & `schemas` | Planned | Q1 2027 | Leakage-free Gold Train / Gold Val / Gold Test human annotation & Unlabeled Pool versioned manifests with automated anti-leakage checks. |
-| **Phase 06** | `vov_teacher` | Planned | Q1 – Q2 2027 | Teacher LLM benchmark on Gold Val, versioned structured-JSON prompts, batch pseudo-labeling on Unlabeled Pool, quality-filtered Silver Train. |
-| **Phase 07** | `vov_student` | Planned | Q2 2027 | Traditional ML baselines, PhoBERT/encoder chunking models, LoRA/QLoRA SLM experiments, Gold-only vs. Silver-only vs. Gold+Silver distillation. |
-| **Phase 08** | `vov_evaluation` | Planned | Q2 – Q3 2027 (by Mar 2027) | Final held-out Gold Test evaluation, Teacher–Student comparisons, ASR-noise robustness curves, CPU latency/memory benchmarks, error analysis. |
-| **Phase 09** | `vov_deployment` | Planned | By March 2027 | Lightweight CPU inference API prototype (`api/`) and internal research demo (`demo/`) with ONNX/runtime benchmarking. |
-| **Phase 10** | `research` | **Initialized / Ongoing** | Continuous through Mar 2027 | Continuously updated literature synthesis, experiment logs, and final internship research report/thesis. |
+| **Giai đoạn 01** | `vov_data_collector` | **Đang tiến hành** | Quý 4/2026 | Hoàn tất thu thập cục bộ được cấp phép ~2.620 bản ghi (`original`, `edited`, `audio`), kiểm tra `state.sqlite3` và `manifest.jsonl`. |
+| **Giai đoạn 02** | `vov_data_preprocessing` | Đã lên kế hoạch | Quý 4/2026 – Quý 1/2027 | Trích xuất DOCX, chuẩn hóa NFC/tiếng Việt, gắn cờ lỗi, phân cụm trùng lặp (`duplicate_cluster_id`), xuất JSONL sạch cục bộ. |
+| **Giai đoạn 03** | `vov_data_analysis` & `notebooks` | Đã lên kế hoạch | Quý 1/2027 | Thống kê kho dữ liệu, phân tích độ dài transcript & thời lượng audio, kiểm toán nhãn cũ, khám phá chủ đề và chất lượng ASR. |
+| **Giai đoạn 04** | `vov_taxonomy` | **Bản nháp / Kế hoạch** | Quý 1/2027 | Chốt Taxonomy v1.0 dựa trên EDA (`taxonomy.yaml`), hoàn thiện `annotation_guideline.md`, kiểm chứng độ đồng thuận IAA thí điểm. |
+| **Giai đoạn 05** | `vov_dataset` & `schemas` | Đã lên kế hoạch | Quý 1/2027 | Gán nhãn thủ công Gold Train / Gold Val / Gold Test và đóng gói Unlabeled Pool có phiên bản kèm kiểm tra chống rò rỉ tự động. |
+| **Giai đoạn 06** | `vov_teacher` | Đã lên kế hoạch | Quý 1 – Quý 2/2027 | Benchmark Teacher LLM trên Gold Val, chuẩn hóa prompt JSON có phiên bản, sinh pseudo-label cho Unlabeled Pool và lọc ra Silver Train. |
+| **Giai đoạn 07** | `vov_student` | Đã lên kế hoạch | Quý 2/2027 | Baseline ML truyền thống, PhoBERT/encoder với chunking, thử nghiệm SLM LoRA/QLoRA, so sánh distillation Gold-only vs. Silver-only vs. Gold+Silver. |
+| **Giai đoạn 08** | `vov_evaluation` | Đã lên kế hoạch | Quý 2 – Quý 3/2027 (trước 03/2027) | Đánh giá cuối trên Gold Test giữ kín, đối chiếu Teacher–Student, đo độ bền nhiễu ASR, benchmark độ trễ/RAM CPU và phân tích lỗi. |
+| **Giai đoạn 09** | `vov_deployment` | Đã lên kế hoạch | Trước 03/2027 | Nguyên mẫu API suy luận nhẹ trên CPU (`api/`) và giao diện demo nội bộ (`demo/`) kèm benchmark ONNX/runtime. |
+| **Giai đoạn 10** | `research` | **Đã khởi tạo / Liên tục** | Liên tục đến 03/2027 | Cập nhật thường xuyên tổng quan tài liệu, nhật ký thực nghiệm và báo cáo/khóa luận nghiên cứu thực tập. |
 
-## Key Dependencies & Risk Register
+## Các Phụ thuộc Chính & Quản lý Rủi ro
 
-- **Data Collection Throughput (Phase 01 → Phase 02)**: Downstream EDA and taxonomy design depend on completing or stabilizing raw collection without overloading internal systems.
-- **Taxonomy Ambiguity (Phase 04)**: Mitigated by deferring category finalization until Phase 03 EDA and measuring pilot IAA before full Gold annotation.
-- **Teacher Privacy & Provider Governance (Phase 06)**: Mitigated by prioritizing local LLM inference and requiring explicit organizational approval before any external API use.
-- **Long Broadcast Transcripts & ASR Noise (Phase 07–08)**: Mitigated by evaluating TF-IDF baselines alongside chunked encoders and testing paired `original` vs. `edited` transcripts.
+- **Tốc độ Thu thập Dữ liệu (GĐ 01 → GĐ 02)**: Phân tích EDA và thiết kế taxonomy phụ thuộc vào việc ổn định kho dữ liệu thô mà không gây quá tải hệ thống nội bộ.
+- **Độ nhập nhằng của Taxonomy (GĐ 04)**: Giảm thiểu bằng cách không chốt danh mục trước khi có EDA Giai đoạn 03 và bắt buộc đo IAA thí điểm trước khi gán nhãn Gold diện rộng.
+- **Bảo mật Teacher & Quyền dùng Nhà cung cấp (GĐ 06)**: Giảm thiểu bằng cách ưu tiên suy luận LLM cục bộ và yêu cầu phê duyệt chính thức trước khi dùng bất kỳ API đám mây nào.
+- **Transcript Dài & Nhiễu ASR (GĐ 07–08)**: Giảm thiểu bằng cách đối chiếu baseline TF-IDF với encoder có chunking và đánh giá theo cặp `original` vs. `edited`.
 
 ---
 
-[Back to VOV-TopicLens Root README](../README.md)
+[Quay lại README gốc của VOV-TopicLens](../README.md)

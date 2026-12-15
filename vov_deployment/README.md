@@ -1,32 +1,32 @@
 # VOV Lightweight Deployment (`vov_deployment`)
 
-**Status:** Planned — Phase 09 of [VOV-TopicLens](../README.md)
+**Trạng thái:** Đã lên kế hoạch — Giai đoạn 09 của [VOV-TopicLens](../README.md)
 
-## Overview
+## Tổng quan
 
-`vov_deployment` will package the selected, evaluated Student model into a lightweight CPU-friendly inference API and an optional internal demonstration interface.
+`vov_deployment` sẽ đóng gói Student Model đạt kết quả tốt nhất sau đánh giá thành một API suy luận nhẹ chạy tốt trên CPU kèm giao diện minh họa nội bộ (tùy chọn).
 
-> **Current Status:** Not deployed and not connected to any production VOV system.
+> **Trạng thái hiện tại:** Chưa triển khai ứng dụng và chưa kết nối vào bất kỳ hệ thống vận hành chính thức nào của VOV.
 
-## Planned Target Workflow
+## Kiến trúc Luồng Xử lý Mục tiêu
 
 ```text
-Audio Upload ─▶ Existing ASR System ─▶ Transcript ─▶ TopicLens Student Model ─▶ Category Recommendation ─▶ Optional Human Verification
+Tải lên Âm thanh ─▶ Hệ thống ASR hiện có ─▶ Transcript ─▶ TopicLens Student Model ─▶ Gợi ý Chủ đề ─▶ Kiểm duyệt Thủ công (Tùy chọn)
 ```
 
-## Subdirectories
+## Các Thư mục Con
 
-- `api/`: Planned REST inference service accepting normalized transcript payloads and returning top topic recommendations with confidence scores.
-- `demo/`: Planned lightweight interactive UI for internal research demonstration and qualitative inspection.
+- `api/`: Dịch vụ REST API dự kiến nhận văn bản transcript đã chuẩn hóa và trả về chủ đề gợi ý kèm độ tin cậy.
+- `demo/`: Giao diện tương tác gọn nhẹ phục vụ trình diễn nghiên cứu nội bộ và kiểm tra định tính.
 
-## Candidate Technologies (Not Mandatory at Initialization)
+## Công nghệ Ứng viên (Chưa Bắt buộc ở Giai đoạn Khởi tạo)
 
-- **FastAPI** + **Pydantic** + **Uvicorn** for a lightweight HTTP JSON API.
-- **ONNX Runtime** (and optional INT8 quantization) for fast CPU inference without heavy GPU frameworks.
-- **Streamlit** for a rapid internal research demo.
+- **FastAPI** + **Pydantic** + **Uvicorn** cho REST API JSON gọn nhẹ.
+- **ONNX Runtime** (và tùy chọn lượng tử hóa INT8) để suy luận CPU nhanh mà không cần cài đặt framework GPU cồng kềnh.
+- **Streamlit** cho giao diện demo nghiên cứu nhanh.
 
-Final technology choices will follow Phase 08 CPU latency and memory benchmarks.
+Lựa chọn công nghệ cuối cùng sẽ dựa trên kết quả benchmark độ trễ và bộ nhớ CPU ở Giai đoạn 08.
 
 ---
 
-[Back to VOV-TopicLens Root README](../README.md)
+[Quay lại README gốc của VOV-TopicLens](../README.md)

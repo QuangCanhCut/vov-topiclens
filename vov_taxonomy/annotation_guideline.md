@@ -1,64 +1,64 @@
-# Broadcast Topic Annotation Guideline (Draft)
+# Hướng dẫn Gán nhãn Chủ đề Phát thanh (Bản nháp)
 
-**Status:** Draft (`0.1.0-draft`) — Subject to revision after Phase 03 EDA and pilot annotation.
+**Trạng thái:** Bản nháp (`0.1.0-draft`) — Sẽ được cập nhật sau khi hoàn thành EDA Giai đoạn 03 và gán nhãn thí điểm.
 
-## 1. Purpose
+## 1. Mục đích
 
-This guideline establishes consistent decision rules for human annotators (and Teacher LLM prompts) assigning topic labels to Vietnamese broadcast transcripts in VOV-TopicLens.
+Tài liệu này quy định các nguyên tắc thống nhất cho người gán nhãn (và cho prompt của Teacher LLM) khi phân loại chủ đề transcript phát thanh tiếng Việt trong VOV-TopicLens.
 
-> **Important:** Final topic definitions are intentionally deferred until Phase 03 Exploratory Data Analysis examines the actual distribution of recordings and existing system categories.
+> **Lưu ý quan trọng:** Định nghĩa chi tiết từng nhãn chủ đề được giữ mở có chủ đích cho đến khi hoàn thành Phân tích Dữ liệu Khám phá (Giai đoạn 03) trên tập bản ghi thực tế.
 
-## 2. Label Dimensions
+## 2. Các Chiều Nhãn (Label Dimensions)
 
-Every annotated record separates **what the broadcast is about** from **how it is presented** and **whether enough signal exists**:
+Mỗi bản ghi cần tách biệt **nội dung chủ đề bản tin** với **hình thức thể hiện** và **mức độ đủ thông tin**:
 
-| Dimension | Purpose | Required | Allowed Values |
+| Chiều nhãn | Mục đích | Bắt buộc | Giá trị hợp lệ |
 | --- | --- | --- | --- |
-| `primary_topic` | The single main subject driving the broadcast | Yes | One finalized topic ID, `UNKNOWN`, or `INSUFFICIENT_INFORMATION` |
-| `secondary_topics` | Additional subjects meaningfully discussed (not passing mentions) | No | `0..N` finalized topic IDs (must exclude `primary_topic`) |
-| `content_type` | Format/genre of the broadcast (orthogonal to topic) | Recommended | e.g., news bulletin, interview, feature reportage, commentary (draft) |
+| `primary_topic` | Một chủ đề chính chi phối toàn bộ bản ghi | Có | Một mã chủ đề chính thức, `UNKNOWN`, hoặc `INSUFFICIENT_INFORMATION` |
+| `secondary_topics` | Các chủ đề phụ được bàn luận thực chất (không phải nhắc lướt qua) | Không | `0..N` mã chủ đề chính thức (khác `primary_topic`) |
+| `content_type` | Định dạng/thể loại phát sóng (trực giao với chủ đề) | Khuyến nghị | Ví dụ: bản tin, phỏng vấn/tọa đàm, phóng sự, bình luận (bản nháp) |
 
-### 2.1 Primary Topic vs. Secondary Topic
+### 2.1 Chủ đề Chính (`primary_topic`) và Chủ đề Phụ (`secondary_topics`)
 
-- **Primary Topic**: The central theme accounting for the majority of broadcast time or the core news event/policy/issue.
-- **Secondary Topic**: Assign only when a distinct second subject receives substantive discussion (for example, an agricultural policy broadcast that devotes substantial coverage to climate-change adaptation). Passing mentions (one phrase or background reference) should **not** be added as secondary topics.
+- **Chủ đề chính**: Nội dung trung tâm chiếm phần lớn thời lượng phát sóng hoặc là sự kiện/vấn đề cốt lõi của bản tin.
+- **Chủ đề phụ**: Chỉ gắn khi có chủ đề thứ hai được khai thác rõ nét (ví dụ: bản tin chính sách nông nghiệp nhưng dành thời lượng đáng kể phân tích giải pháp thích ứng biến đổi khí hậu). Không gắn nhãn phụ cho các cụm từ nhắc thoáng qua hoặc bối cảnh phụ.
 
-### 2.2 Topic vs. Content Type
+### 2.2 Chủ đề (Topic) và Thể loại Nội dung (`content_type`)
 
-- **Topic** describes domain content (what the story covers).
-- **Content Type** describes broadcast format (how the program is structured—such as a short news bulletin vs. a long-form interview).
-- Never encode broadcast format as a topic label unless explicitly standardized in Taxonomy v1.0.
+- **Topic** phản ánh lĩnh vực nội dung (bản tin nói về vấn đề gì).
+- **Content Type** phản ánh hình thức chương trình (cấu trúc phát sóng như bản tin ngắn hay cuộc phỏng vấn dài).
+- Không trộn lẫn hình thức thể hiện thành nhãn chủ đề trừ khi được quy định tường minh trong Taxonomy v1.0.
 
-### 2.3 `UNKNOWN` vs. `INSUFFICIENT_INFORMATION`
+### 2.3 Phân biệt `UNKNOWN` và `INSUFFICIENT_INFORMATION`
 
-| Case | Condition | Correct Label |
+| Trường hợp | Điều kiện nhận diện | Nhãn đúng |
 | --- | --- | --- |
-| Intelligible broadcast outside taxonomy | Transcript is clear and topical, but no v1.0 topic fits | `UNKNOWN` |
-| Unusable / noisy / fragmented text | Empty text, severe ASR garbling, overlapping speech artifacts, or too few coherent words to infer topic | `INSUFFICIENT_INFORMATION` |
+| Nội dung rõ ràng nhưng ngoài danh mục | Transcript đọc hiểu mạch lạc, có chủ đề cụ thể nhưng không khớp bất kỳ chủ đề nào trong Taxonomy v1.0 | `UNKNOWN` |
+| Dữ liệu không đủ thông tin / quá nhiễu | Transcript rỗng, sai hỏng nặng do lỗi ASR, tiếng nói chồng lấn không rõ nghĩa hoặc quá ngắn để suy luận chủ đề | `INSUFFICIENT_INFORMATION` |
 
-Do **not** guess a topic from one or two isolated keywords when the surrounding transcript is unintelligible; assign `INSUFFICIENT_INFORMATION` and flag the record.
+Tuyệt đối **không** đoán mò chủ đề chỉ từ một vài từ khóa rời rạc khi phần ngữ cảnh xung quanh bị hỏng; trường hợp đó phải gán `INSUFFICIENT_INFORMATION` và đánh dấu rà soát.
 
-## 3. Handling ASR Errors and Paired Transcripts
+## 3. Xử lý Lỗi ASR và Cặp Transcript (`original` / `edited`)
 
-- **Noisy ASR Transcripts (`original`)**: Expect phonetic substitutions, missing punctuation, merged/split syllables, and distorted named entities. Read the surrounding context rather than relying on single misspelled tokens.
-- **Paired Transcripts (`original` and `edited`)**: Human Gold Test annotation should specify clearly which transcript version (`original` ASR vs. `edited`) is presented during blind evaluation, and both versions of a recording must remain in the same dataset split.
+- **Transcript ASR nhiễu (`original`)**: Thường gặp lỗi thay thế âm vị gần giống, thiếu dấu câu, dính/tách âm tiết và sai lệch tên riêng. Cần đọc ngữ cảnh toàn đoạn thay vì dựa vào từng từ đơn lẻ bị lỗi chính tả.
+- **Cặp transcript (`original` và `edited`)**: Quy trình đánh giá Gold Test phải ghi rõ phiên bản transcript được dùng khi đánh giá mù, và cả hai phiên bản của cùng một bản ghi bắt buộc phải nằm chung một tập chia.
 
-## 4. Synthetic Examples (Illustrative Only)
+## 4. Ví dụ Minh họa Tổng hợp (Synthetic Examples)
 
-> All examples below are synthetic and do not come from actual VOV recordings.
+> Mọi ví dụ dưới đây được tạo tổng hợp để minh họa quy tắc, không phải dữ liệu thật của VOV.
 
-- **Example A (Clear primary + secondary topic)**:
-  - *Synthetic transcript*: `"Chương trình hôm nay phản ánh giải pháp tín dụng xanh hỗ trợ hợp tác xã trồng lúa giảm phát thải tại khu vực đồng bằng..."`
-  - *Annotation pattern*: Primary topic = `[Agriculture / Rural Economy once finalized]`; Secondary topic = `[Environment / Finance if distinct & substantive]`; Content type = `feature_reportage` (draft).
-- **Example B (`INSUFFICIENT_INFORMATION`)**:
-  - *Synthetic transcript*: `"Alo... ừm... cắt đoạn này nhé... [nhiễu]... vâng xin cảm ơn..."`
-  - *Annotation pattern*: `primary_topic = INSUFFICIENT_INFORMATION`; `secondary_topics = []`.
+- **Ví dụ A (Có chủ đề chính + chủ đề phụ):**
+  - *Transcript tổng hợp*: `"Chương trình hôm nay phản ánh giải pháp tín dụng xanh hỗ trợ hợp tác xã trồng lúa giảm phát thải tại khu vực đồng bằng..."`
+  - *Mẫu gán nhãn*: `primary_topic` = `[Nông nghiệp / Kinh tế nông thôn sau khi chốt v1.0]`; `secondary_topics` = `[Môi trường / Tài chính nếu được phân tích đủ sâu]`; `content_type` = `feature_reportage` (nháp).
+- **Ví dụ B (`INSUFFICIENT_INFORMATION`):**
+  - *Transcript tổng hợp*: `"Alo... ừm... cắt đoạn này nhé... [nhiễu]... vâng xin cảm ơn..."`
+  - *Mẫu gán nhãn*: `primary_topic = INSUFFICIENT_INFORMATION`; `secondary_topics = []`.
 
-## 5. Quality Control and Adjudication (Planned)
+## 5. Kiểm soát Chất lượng và Phân xử (Kế hoạch)
 
-- Gold Validation and Gold Test records require independent annotation by at least two annotators on a pilot subset to measure Inter-Annotator Agreement (IAA).
-- Disagreements are resolved via documented adjudication notes, and recurring ambiguities trigger guideline refinements before locking Taxonomy v1.0.
+- Các bản ghi Gold Validation và Gold Test cần gán nhãn độc lập bởi ít nhất hai người trên tập thí điểm để tính độ đồng thuận (IAA).
+- Các trường hợp bất đồng phải được ghi biên bản phân xử (adjudication) và cập nhật thành quy tắc bổ sung trước khi đóng băng Taxonomy v1.0.
 
 ---
 
-[Back to VOV-TopicLens Root README](../README.md)
+[Quay lại README gốc của VOV-TopicLens](../README.md)

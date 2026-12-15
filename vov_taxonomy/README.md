@@ -1,25 +1,25 @@
 # VOV Taxonomy Design (`vov_taxonomy`)
 
-**Status:** Draft (Pending Phase 03 Exploratory Data Analysis) — Phase 04 of [VOV-TopicLens](../README.md)
+**Trạng thái:** Bản nháp (Chờ kết quả EDA Giai đoạn 03) — Giai đoạn 04 của [VOV-TopicLens](../README.md)
 
-## Overview
+## Tổng quan
 
-`vov_taxonomy` defines the topic schema and human annotation guidelines for Vietnamese broadcast topic classification.
+`vov_taxonomy` định nghĩa cấu trúc hệ thống phân loại chủ đề và tài liệu hướng dẫn gán nhãn cho transcript phát thanh tiếng Việt trong dự án VOV-TopicLens.
 
-**Critical Policy:** The topic taxonomy in [`taxonomy.yaml`](taxonomy.yaml) is intentionally kept as an unfinalized **draft**. Final topic labels, boundaries, and granularity will **not** be guessed from assumptions; they will be derived after Phase 03 EDA completes on the collected corpus.
+**Nguyên tắc bắt buộc:** Bộ taxonomy trong [`taxonomy.yaml`](taxonomy.yaml) hiện được giữ ở trạng thái **bản nháp (draft)** chưa chốt. Danh sách nhãn chủ đề chính thức, ranh giới giữa các lớp và mức độ chi tiết **không** được đặt ra theo cảm tính; chúng chỉ được xác định sau khi hoàn thành phân tích EDA ở Giai đoạn 03 trên dữ liệu thực tế.
 
-## Key Artifacts
+## Các Tệp Trong Module
 
-- [`taxonomy.yaml`](taxonomy.yaml): Machine-readable draft schema distinguishing `primary_topic`, `secondary_topics`, `content_type`, `unknown`, and `insufficient_information`.
-- [`annotation_guideline.md`](annotation_guideline.md): Draft instructions for human annotators and Teacher LLM prompting, including boundary rules, noise handling, and synthetic examples.
+- [`taxonomy.yaml`](taxonomy.yaml): Schema bản nháp có cấu trúc máy đọc được, phân tách rõ `primary_topic`, `secondary_topics`, `content_type`, `unknown` và `insufficient_information`.
+- [`annotation_guideline.md`](annotation_guideline.md): Tài liệu hướng dẫn bản nháp cho người gán nhãn và thiết kế prompt cho Teacher LLM, bao gồm quy tắc xử lý ca biên, nhiễu ASR và ví dụ tổng hợp.
 
-## Planned Finalization Workflow
+## Quy trình Chốt Taxonomy v1.0 Dự kiến
 
-1. Complete Phase 03 EDA (existing category audit + unsupervised topic discovery).
-2. Propose candidate v1.0 topic set and operational definitions.
-3. Run a pilot annotation round on a small sample with two or more annotators to measure Inter-Annotator Agreement (IAA, e.g., Cohen's kappa / Krippendorff's alpha).
-4. Adjudicate disagreements, refine edge-case rules in [`annotation_guideline.md`](annotation_guideline.md), and freeze Taxonomy v1.0 before Gold Test annotation.
+1. Hoàn tất EDA Giai đoạn 03 (kiểm toán danh mục cũ + khám phá chủ đề).
+2. Đề xuất tập chủ đề ứng viên v1.0 kèm định nghĩa thao tác rõ ràng.
+3. Chạy vòng gán nhãn thí điểm (pilot) trên một mẫu nhỏ với từ hai người gán nhãn trở lên để đo độ đồng thuận giữa người gán nhãn (IAA — ví dụ Cohen's kappa / Krippendorff's alpha).
+4. Phân xử các ca bất đồng, tinh chỉnh quy tắc ca biên trong [`annotation_guideline.md`](annotation_guideline.md) và đóng băng Taxonomy v1.0 trước khi gán nhãn tập Gold Test.
 
 ---
 
-[Back to VOV-TopicLens Root README](../README.md)
+[Quay lại README gốc của VOV-TopicLens](../README.md)

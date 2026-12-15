@@ -1,39 +1,39 @@
-# Research Questions — VOV-TopicLens
+# Câu hỏi Nghiên cứu — VOV-TopicLens
 
-**Status:** Initialized (No experimental answers yet)
+**Trạng thái:** Đã khởi tạo (Chưa có kết quả thực nghiệm)
 
-## Primary Research Questions
+## Các Câu hỏi Nghiên cứu Trọng tâm
 
-### RQ1: Taxonomy & Existing Label Reliability
-**How reliable are existing system category assignments, and what topic taxonomy structure best captures the Vietnamese broadcast corpus under noisy ASR conditions?**
-- *Sub-questions*:
-  - What proportion of collected recordings lack labels or exhibit inconsistencies relative to human judgment?
-  - How clearly can `primary_topic`, `secondary_topics`, `content_type`, `unknown`, and `insufficient_information` be separated with acceptable Inter-Annotator Agreement (IAA)?
+### RQ1: Thiết kế Taxonomy và Độ tin cậy của Nhãn Hệ thống Hiện có
+**Các nhãn danh mục hiện có trên hệ thống đáng tin cậy đến mức nào, và cấu trúc taxonomy nào phản ánh tốt nhất kho dữ liệu phát thanh tiếng Việt dưới điều kiện transcript ASR nhiễu?**
+- *Câu hỏi phụ*:
+  - Tỷ lệ bản ghi thiếu nhãn hoặc gán nhãn chưa nhất quán so với đánh giá của con người là bao nhiêu?
+  - Có thể tách bạch rõ ràng `primary_topic`, `secondary_topics`, `content_type`, `unknown` và `insufficient_information` với độ đồng thuận IAA chấp nhận được hay không?
 
-### RQ2: Teacher LLM Pseudo-Labeling Quality
-**To what extent can a Teacher LLM (local or organization-approved) generate accurate, schema-consistent Vietnamese broadcast topic pseudo-labels under zero-shot and few-shot prompting?**
-- *Sub-questions*:
-  - How much does few-shot prompting (using Gold Train exemplars) improve Teacher Macro F1 on Gold Validation compared to zero-shot prompting?
-  - Which quality-filtering criteria (e.g., self-consistency, confidence proxies, prompt agreement) maximize Silver Train precision without severely shrinking coverage?
+### RQ2: Chất lượng Gán nhãn giả của Teacher LLM
+**Một Teacher LLM (chạy cục bộ hoặc qua nhà cung cấp được tổ chức phê duyệt) có thể sinh nhãn giả cho transcript phát thanh tiếng Việt theo đúng schema ở mức độ chính xác nào trong hai chế độ zero-shot và few-shot?**
+- *Câu hỏi phụ*:
+  - Việc bổ sung ví dụ few-shot (lấy từ Gold Train) giúp cải thiện Macro F1 của Teacher trên Gold Validation bao nhiêu so với zero-shot?
+  - Tiêu chí lọc chất lượng nào (ví dụ: độ tự nhất quán, độ tin cậy suy diễn, đồng thuận giữa các prompt) giúp tối đa hóa độ chính xác của Silver Train mà không làm hụt độ phủ quá mức?
 
-### RQ3: Effectiveness of Teacher–Student Distillation Across Data Regimes
-**How do compact Student models trained on Gold-only, Silver-only, and Gold+Silver datasets compare against one another and against the Teacher LLM on the held-out Gold Test set?**
-- *Sub-questions*:
-  - Can a distilled Student trained on Gold+Silver outperform the same Student trained solely on limited Gold Train data?
-  - Under what conditions does optional rationale-based distillation (Distilling Step-by-Step) or soft-label distillation outperform standard hard-label distillation?
+### RQ3: Hiệu quả Chưng cất Teacher–Student giữa Các Chế độ Dữ liệu
+**Các mô hình Student gọn nhẹ khi huấn luyện trên Gold-only, Silver-only và Gold+Silver đạt kết quả như thế nào khi so sánh với nhau và với Teacher LLM trên tập Gold Test giữ kín?**
+- *Câu hỏi phụ*:
+  - Student chưng cất trên Gold+Silver có vượt trội cùng Student đó khi chỉ huấn luyện trên lượng dữ liệu Gold Train hạn chế hay không?
+  - Trong điều kiện nào thì rationale-based distillation (Distilling Step-by-Step) hoặc soft-label distillation mang lại lợi thế rõ rệt so với hard-label distillation?
 
-### RQ4: Model Family Trade-offs (Accuracy vs. CPU Efficiency)
-**Which Student model family (Traditional ML, Vietnamese/multilingual Encoders with chunking, or LoRA/QLoRA Small Generative LLMs) achieves the best trade-off between Macro F1 and CPU inference latency, memory, and model size?**
-- *Sub-questions*:
-  - How strong are TF-IDF + Linear SVM / Logistic Regression baselines on long Vietnamese broadcast transcripts relative to fine-tuned PhoBERT-family encoders?
-  - What latency and memory savings are achieved by ONNX Runtime / quantization without degrading Macro F1?
+### RQ4: Đánh đổi Giữa Độ chính xác và Hiệu suất CPU của Các Họ Mô hình Student
+**Họ mô hình Student nào (ML truyền thống, Encoder tiếng Việt/đa ngôn ngữ có chunking, hoặc SLM tinh chỉnh bằng LoRA/QLoRA) đạt cân bằng tốt nhất giữa Macro F1 và độ trễ, bộ nhớ, kích thước mô hình trên CPU?**
+- *Câu hỏi phụ*:
+  - Các baseline TF-IDF + Linear SVM / Logistic Regression mạnh đến mức nào trên transcript phát thanh dài so với PhoBERT tinh chỉnh?
+  - Việc tối ưu bằng ONNX Runtime / lượng tử hóa giúp giảm độ trễ và RAM bao nhiêu mà vẫn bảo toàn Macro F1?
 
-### RQ5: Robustness to ASR Errors and Transcript Noise
-**How severely do real-world ASR errors (noise, reverberation, overlapping speech, entity distortion) degrade topic classification performance, and how can Students be made more robust?**
-- *Sub-questions*:
-  - What is the performance gap when evaluating identical recordings using `original` (ASR) vs. `edited` transcripts?
-  - Does training with `original` ASR variants, character n-grams, or Silver labels derived from noisy transcripts improve robustness on unedited ASR inputs?
+### RQ5: Độ bền vững Trước Lỗi ASR và Nhiễu Transcript
+**Các lỗi ASR thực tế (tạp âm, tiếng vang, giọng chồng lấn, sai lệch tên riêng) làm suy giảm hiệu năng phân loại chủ đề ở mức độ nào, và cách nào giúp Student bền vững hơn?**
+- *Câu hỏi phụ*:
+  - Chênh lệch hiệu năng khi đánh giá cùng tập bản ghi bằng transcript `original` (ASR) so với `edited` là bao nhiêu?
+  - Việc huấn luyện trên biến thể ASR `original`, dùng character n-gram hoặc nhãn Silver sinh từ transcript nhiễu có cải thiện độ bền khi dự đoán đầu vào ASR chưa chỉnh sửa hay không?
 
 ---
 
-[Back to VOV-TopicLens Root README](../README.md)
+[Quay lại README gốc của VOV-TopicLens](../README.md)

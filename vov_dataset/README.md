@@ -1,39 +1,39 @@
 # VOV Dataset Construction (`vov_dataset`)
 
-**Status:** Planned — Phase 05 of [VOV-TopicLens](../README.md)
+**Trạng thái:** Đã lên kế hoạch — Giai đoạn 05 của [VOV-TopicLens](../README.md)
 
-## Overview
+## Tổng quan
 
-`vov_dataset` will build reproducible, leakage-free, versioned training, validation, test, and pseudo-labeled datasets stored locally under `data/gold/`, `data/silver/`, and `data/splits/`.
+`vov_dataset` chịu trách nhiệm xây dựng các tập dữ liệu huấn luyện, kiểm định, kiểm thử và tập nhãn giả có phiên bản, có thể tái lập và chống rò rỉ dữ liệu, lưu cục bộ trong `data/gold/`, `data/silver/` và `data/splits/`.
 
-## Planned Dataset Partitions
+## Các Phân vùng Dữ liệu Dự kiến
 
-1. **Gold Train**: Human-verified labeled subset used for supervised training, few-shot exemplar selection, or Gold+Silver student training.
-2. **Gold Validation**: Human-verified subset used exclusively for Teacher prompt tuning, threshold selection, and Student hyperparameter selection.
-3. **Gold Test**: Strictly held-out human-verified benchmark set used solely for final evaluation.
-4. **Unlabeled Training Pool**: Remaining deduplicated records available for Teacher LLM pseudo-labeling.
-5. **Silver Train**: Quality-filtered subset of Teacher LLM pseudo-labeled records derived solely from the Unlabeled Training Pool.
+1. **Gold Train**: Tập được con người kiểm chứng dùng cho huấn luyện có giám sát, chọn mẫu few-shot hoặc huấn luyện kết hợp Gold+Silver.
+2. **Gold Validation**: Tập được con người kiểm chứng, chỉ dùng để tinh chỉnh prompt Teacher, chọn ngưỡng lọc và điều chỉnh siêu tham số Student.
+3. **Gold Test**: Tập kiểm chuẩn giữ kín tuyệt đối do con người gán nhãn, chỉ dùng cho bước đánh giá cuối cùng.
+4. **Unlabeled Training Pool**: Tập các bản ghi đã khử trùng lặp còn lại dùng để Teacher LLM sinh nhãn giả.
+5. **Silver Train**: Tập con đã lọc chất lượng từ đầu ra pseudo-label của Teacher LLM trên Unlabeled Training Pool.
 
-## Planned Capabilities
+## Năng lực Dự kiến
 
-- **Human Annotation Workflows**: Export/import packages for human labeling of Gold Train, Gold Validation, and Gold Test splits.
-- **Annotation Quality Control**: Inter-Annotator Agreement (IAA) reporting, adjudication tracking, and confidence/consistency checks.
-- **Dataset Versioning**: Immutable version tags (e.g., `v1.0.0`), deterministic manifest hashes, and split metadata records.
-- **Group-Aware Splitting**: Stratified group splitting keyed on `duplicate_cluster_id` and recording identity.
-- **Data Leakage Prevention**: Automated validation checks verifying zero overlap across splits prior to any training or evaluation run.
+- **Quy trình gán nhãn thủ công**: Xuất/nhập gói dữ liệu gán nhãn cho Gold Train, Gold Validation và Gold Test.
+- **Kiểm soát chất lượng gán nhãn**: Báo cáo độ đồng thuận (IAA), theo dõi phân xử bất đồng và kiểm tra tính nhất quán.
+- **Quản lý phiên bản tập dữ liệu**: Gắn thẻ phiên bản bất biến (ví dụ `v1.0.0`), mã băm manifest tất định và metadata chia tập.
+- **Chia tập theo nhóm (Group-aware Splitting)**: Chia phân tầng theo cụm `duplicate_cluster_id` và định danh bản ghi.
+- **Ngăn chặn rò rỉ dữ liệu (Data Leakage Prevention)**: Kiểm tra tự động đảm bảo giao tập bằng 0 giữa các phân vùng trước khi huấn luyện hoặc đánh giá.
 
-## Mandatory Data Leakage Prevention Rules
+## Quy tắc Chống Rò rỉ Dữ liệu Bắt buộc
 
-The following invariants are non-negotiable for all future implementations:
+Ba nguyên tắc bất biến sau là bắt buộc đối với mọi mã nguồn triển khai trong tương lai:
 
-1. **Duplicate Grouping Before Splitting**: All exact and near-duplicate records must be grouped into `duplicate_cluster_id` clusters **before** splitting; an entire cluster must be assigned to a single split and never span across Train/Validation/Test.
-2. **Strict Gold Test Isolation**: **Gold Test** must be independently annotated by humans and strictly excluded from:
-   - Teacher prompt optimization and few-shot example selection,
-   - Pseudo-label generation and Silver dataset construction,
-   - Student training (Gold-only, Silver-only, or Gold+Silver),
-   - Hyperparameter tuning and checkpoint selection.
-3. **Paired Transcript Co-Location**: Original ASR transcripts (`original`) and edited transcripts (`edited`) belonging to the same broadcast recording must **never** be separated across training and test sets.
+1. **Gom nhóm trùng lặp trước khi chia tập**: Mọi bản ghi trùng lặp chính xác và gần đúng phải được phân cụm thành `duplicate_cluster_id` **trước** khi chia tập; toàn bộ một cụm phải thuộc về duy nhất một tập, không được tách qua Train/Validation/Test.
+2. **Cách ly tuyệt đối `Gold Test`**: Tập **Gold Test** phải được con người gán nhãn độc lập và bị loại trừ tuyệt đối khỏi:
+   - Tối ưu hóa prompt Teacher và chọn ví dụ few-shot,
+   - Quá trình tạo nhãn giả và xây dựng Silver Train,
+   - Huấn luyện Student (Gold-only, Silver-only hoặc Gold+Silver),
+   - Tìm siêu tham số và chọn checkpoint mô hình.
+3. **Giữ cặp transcript cùng một tập**: Transcript gốc ASR (`original`) và transcript đã chỉnh sửa (`edited`) của cùng một bản ghi phát thanh **không bao giờ** được phép tách sang hai phía tập huấn luyện và tập kiểm thử.
 
 ---
 
-[Back to VOV-TopicLens Root README](../README.md)
+[Quay lại README gốc của VOV-TopicLens](../README.md)

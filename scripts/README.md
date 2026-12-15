@@ -1,11 +1,11 @@
-# Pipeline Scripts (`scripts`)
+# Thư mục Scripts Điều phối (`scripts`)
 
-**Status:** Planned — Orchestration Entrypoints for Upcoming Phases
+**Trạng thái:** Đã lên kế hoạch — Điểm vào CLI cho Các Giai đoạn Tiếp theo
 
-## Conventions
+## Quy ước
 
-- Place thin CLI entrypoints and reproducible pipeline runners here (for example: preprocessing batch runner, dataset split builder, evaluation benchmark script).
-- Keep business logic inside the corresponding `vov_*` modules (`vov_data_preprocessing`, `vov_dataset`, `vov_teacher`, `vov_student`, `vov_evaluation`), not inside `scripts/`.
-- Never hardcode internal URLs, credentials, or local machine paths inside scripts; load paths from CLI flags, environment variables, or local config files.
+- Lưu các script chạy dòng lệnh mỏng (CLI entrypoints) điều phối từng bước pipeline (ví dụ: chạy tiền xử lý hàng loạt, tạo bộ chia dữ liệu, chạy benchmark đánh giá).
+- Giữ phần logic xử lý cốt lõi bên trong các module `vov_*` tương ứng (`vov_data_preprocessing`, `vov_dataset`, `vov_teacher`, `vov_student`, `vov_evaluation`), không viết logic nặng trong `scripts/`.
+- Tuyệt đối không hardcode URL nội bộ, thông tin xác thực hay đường dẫn máy cá nhân vào script; luôn truyền qua tham số CLI, biến môi trường hoặc tệp cấu hình cục bộ.
 
-[Back to VOV-TopicLens Root README](../README.md)
+[Quay lại README gốc của VOV-TopicLens](../README.md)

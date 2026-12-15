@@ -1,69 +1,69 @@
-# Experiment Log — VOV-TopicLens
+# Nhật ký Thực nghiệm (Experiment Log) — VOV-TopicLens
 
-**Status:** Initialized — No model training, Teacher inference, or evaluation experiments have been run yet.
+**Trạng thái:** Đã khởi tạo — Chưa có thực nghiệm huấn luyện, suy luận Teacher hay đánh giá nào được chạy.
 
-## Logging Rules
+## Quy tắc Ghi chép
 
-1. Every experiment (EDA topic clustering, Teacher prompt benchmark, Student training, distillation ablation, or CPU benchmark) must receive a unique `Experiment ID` (e.g., `EXP-2027-001`).
-2. Never record fabricated, estimated, or unverified metrics.
-3. Record exact dataset version tags, split names (e.g., `gold_val` vs. `gold_test`), random seeds, and commit hashes.
-4. Do not paste raw VOV transcripts or sensitive internal metadata into `Observations`. Summarize error patterns abstractly or using synthetic examples.
+1. Mỗi thực nghiệm (phân cụm chủ đề EDA, benchmark prompt Teacher, huấn luyện Student, thử nghiệm distillation hoặc benchmark CPU) phải được cấp một mã `Experiment ID` duy nhất (ví dụ: `EXP-2027-001`).
+2. Tuyệt đối không ghi các số liệu bịa đặt, ước lượng cảm tính hoặc chưa được kiểm chứng.
+3. Ghi rõ thẻ phiên bản tập dữ liệu, tên phân vùng (ví dụ `gold_val` so với `gold_test`), random seed và mã commit Git tương ứng.
+4. Không dán transcript VOV thật hoặc metadata nội bộ nhạy cảm vào mục `Quan sát`. Chỉ tóm tắt mẫu lỗi ở mức khái quát hoặc dùng ví dụ tổng hợp.
 
 ---
 
-## Experiment Entry Template
+## Mẫu Ghi chép Thực nghiệm (Template)
 
-Copy this template for each new experiment:
+Sao chép mẫu sau cho mỗi lần chạy thực nghiệm mới:
 
 ```markdown
-## [EXP-YYYY-NNN] Short Descriptive Title
+## [EXP-YYYY-NNN] Tiêu đề ngắn mô tả thực nghiệm
 
-- **Date:** YYYY-MM-DD
-- **Phase:** Phase 0X (Module Name)
-- **Author / Agent:** Name
+- **Ngày thực hiện:** YYYY-MM-DD
+- **Giai đoạn:** Giai đoạn 0X (Tên module)
+- **Người thực hiện / Agent:** Tên
 - **Git Commit:** `<commit-hash>`
 
-### Hypothesis
-State the testable hypothesis clearly before running the experiment.
+### Giả thuyết (Hypothesis)
+Nêu rõ giả thuyết có thể kiểm chứng trước khi chạy thực nghiệm.
 
-### Dataset Version & Splits
-- **Dataset Version:** `vX.Y.Z`
-- **Train Split:** (e.g., `gold_train` / `silver_train` / `gold_train+silver_train`)
-- **Evaluation Split:** (e.g., `gold_val` — reserve `gold_test` strictly for final held-out checks)
-- **Transcript Variant:** (e.g., `original` / `edited` / `mixed`)
+### Phiên bản Tập dữ liệu & Phân vùng
+- **Phiên bản Dataset:** `vX.Y.Z`
+- **Tập Huấn luyện:** (ví dụ: `gold_train` / `silver_train` / `gold_train+silver_train`)
+- **Tập Đánh giá:** (ví dụ: `gold_val` — giữ `gold_test` tuyệt đối cho kiểm chuẩn cuối)
+- **Biến thể Transcript:** (ví dụ: `original` / `edited` / `mixed`)
 
-### Model & Training Configuration
-- **Model Family / Name:**
-- **Config File:** `configs/...`
-- **Prompt Version (if Teacher):**
+### Cấu hình Mô hình & Huấn luyện
+- **Họ mô hình / Tên mô hình:**
+- **Tệp cấu hình:** `configs/...`
+- **Phiên bản Prompt (nếu là Teacher):**
 - **Random Seed:** `42`
-- **Hardware:** (CPU / GPU model, RAM)
+- **Phần cứng:** (CPU / GPU, dung lượng RAM)
 
-### Metrics
-| Metric | Value | Notes |
+### Kết quả Chỉ số (Metrics)
+| Chỉ số | Giá trị | Ghi chú |
 | --- | --- | --- |
-| Accuracy | TBD | |
-| Macro F1 | TBD | |
-| Weighted F1 | TBD | |
-| CPU Latency (P50 / P95 ms) | TBD | |
-| Peak RAM (MB) | TBD | |
+| Accuracy | Chưa có | |
+| Macro F1 | Chưa có | |
+| Weighted F1 | Chưa có | |
+| Độ trễ CPU (P50 / P95 ms) | Chưa có | |
+| RAM đỉnh (MB) | Chưa có | |
 
-### Observations
-Concise empirical observations (class-level behavior, failure modes, ASR-noise sensitivity).
+### Quan sát (Observations)
+Nhận xét thực nghiệm súc tích (hành vi theo từng lớp, dạng lỗi điển hình, độ nhạy với nhiễu ASR).
 
-### Limitations
-Known constraints, sample size caveats, or confounders.
+### Giới hạn (Limitations)
+Các ràng buộc đã biết, giới hạn kích thước mẫu hoặc yếu tố gây nhiễu.
 
-### Conclusion
-Accept / Reject / Revise hypothesis and next action.
+### Kết luận (Conclusion)
+Chấp nhận / Bác bỏ / Điều chỉnh giả thuyết và bước tiếp theo.
 ```
 
 ---
 
-## Recorded Experiments
+## Danh sách Thực nghiệm Đã Ghi nhận
 
-*No experiments executed yet. Repository is currently at Phase 01 (Data Collection).*
+*Chưa có thực nghiệm nào được thực hiện. Dự án hiện đang ở Giai đoạn 01 (Thu thập Dữ liệu).*
 
 ---
 
-[Back to VOV-TopicLens Root README](../README.md)
+[Quay lại README gốc của VOV-TopicLens](../README.md)

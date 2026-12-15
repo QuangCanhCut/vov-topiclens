@@ -1,11 +1,11 @@
-# Configuration Directory
+# Thư mục Cấu hình (`configs`)
 
-This directory stores sanitized, version-controlled configuration templates for VOV-TopicLens.
+Thư mục này lưu giữ các tệp cấu hình mẫu sạch, được theo dõi phiên bản trên Git cho dự án VOV-TopicLens.
 
-## Conventions
+## Quy ước Sử dụng
 
-- **Tracked templates**: Name shared templates `*.example.yaml` (for example, [`project.example.yaml`](project.example.yaml)).
-- **Local overrides (ignored)**: Store machine-specific or sensitive overrides in `configs/local.yaml` or `configs/*.local.yaml`, or in a root `.env` file. All local overrides are ignored by [`.gitignore`](../.gitignore).
-- **Security**: Never commit internal URLs, authentication tokens, API keys, local user paths, or raw dataset excerpts into configuration templates.
+- **Tệp mẫu được theo dõi (Tracked templates)**: Đặt tên theo mẫu `*.example.yaml` (ví dụ: [`project.example.yaml`](project.example.yaml)).
+- **Cấu hình cục bộ (Ignored)**: Lưu các thiết lập riêng của máy hoặc thông số nhạy cảm vào `configs/local.yaml`, `configs/*.local.yaml` hoặc tệp `.env` ở thư mục gốc. Tất cả các tệp cục bộ đều được loại trừ trong [`.gitignore`](../.gitignore).
+- **Bảo mật**: Tuyệt đối không commit URL nội bộ, token xác thực, API key, đường dẫn cá nhân trên máy cục bộ hay dữ liệu mẫu thật vào các tệp cấu hình mẫu.
 
-[Back to VOV-TopicLens Root README](../README.md)
+[Quay lại README gốc của VOV-TopicLens](../README.md)

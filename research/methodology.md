@@ -1,66 +1,66 @@
-# Research Methodology — VOV-TopicLens
+# Phương pháp Nghiên cứu — VOV-TopicLens
 
-**Status:** Planned Methodology Blueprint (Phases 02–09 not yet executed)
+**Trạng thái:** Bản thiết kế Phương pháp Dự kiến (Các giai đoạn 02–09 chưa triển khai)
 
-## 1. End-to-End Experimental Pipeline
+## 1. Quy trình Thực nghiệm Tổng thể
 
 ```text
-Phase 01: Collection ──▶ Phase 02: Preprocessing & Deduplication ──▶ Phase 03: EDA
-                                                                          │
-                                                                          ▼
-Phase 05: Leakage-Free Splits ◀── Phase 04: Taxonomy v1.0 & Guidelines ───┘
+GĐ 01: Thu thập ──▶ GĐ 02: Tiền xử lý & Khử trùng lặp ──▶ GĐ 03: EDA
+                                                              │
+                                                              ▼
+GĐ 05: Chia tập chống rò rỉ ◀── GĐ 04: Taxonomy v1.0 & Hướng dẫn
         │
-        ├──▶ Gold Train / Gold Val / Gold Test (Human Verified; Gold Test Locked)
+        ├──▶ Gold Train / Gold Val / Gold Test (Con người kiểm chứng; Gold Test khóa kín)
         │
-        └──▶ Unlabeled Pool ──▶ Phase 06: Teacher LLM ──▶ Filtered Silver Train
-                                                               │
-                                                               ▼
-Phase 09: CPU API Demo ◀── Phase 08: Evaluation & Robustness ◀── Phase 07: Student Training
+        └──▶ Unlabeled Pool ──▶ GĐ 06: Teacher LLM ──▶ Silver Train đã lọc
+                                                              │
+                                                              ▼
+GĐ 09: CPU API Demo ◀── GĐ 08: Đánh giá & Độ bền ASR ◀── GĐ 07: Huấn luyện Student
 ```
 
-## 2. Data Preparation & Deduplication (Phases 02–03)
+## 2. Chuẩn bị Dữ liệu và Khử trùng lặp (Giai đoạn 02–03)
 
-1. Read raw DOCX/audio files and `manifest.jsonl` strictly read-only from `vov_data_collector/data/`.
-2. Normalize DOCX text (Unicode NFC, whitespace cleanup, corruption detection) and pair `original` and `edited` transcripts per `local_key`.
-3. Cluster exact and near-duplicate recordings (`duplicate_cluster_id`) prior to any sampling or splitting.
-4. Perform Phase 03 EDA (length distributions, missing modalities, existing category audit, topic discovery, ASR vs. edited divergence) before drafting Taxonomy v1.0.
+1. Đọc tệp DOCX/audio và `manifest.jsonl` theo chế độ chỉ đọc tuyệt đối từ `vov_data_collector/data/`.
+2. Chuẩn hóa văn bản DOCX (Unicode NFC, xử lý khoảng trắng, phát hiện tài liệu hỏng) và ghép cặp transcript `original` với `edited` theo `local_key`.
+3. Phân cụm bản ghi trùng lặp chính xác và gần đúng (`duplicate_cluster_id`) trước mọi bước lấy mẫu hay chia tập.
+4. Thực hiện EDA Giai đoạn 03 (phân bố độ dài, phương thức bị thiếu, kiểm toán nhãn cũ, khám phá chủ đề, sai khác giữa bản ASR và bản đã sửa) trước khi xây dựng Taxonomy v1.0.
 
-## 3. Taxonomy & Gold Standard Construction (Phases 04–05)
+## 3. Xây dựng Taxonomy và Tập Chuẩn Vàng Gold Standard (Giai đoạn 04–05)
 
-1. Refine `vov_taxonomy/taxonomy.yaml` and `annotation_guideline.md` from draft to v1.0 using empirical EDA findings and pilot IAA measurement.
-2. Construct **Gold Train**, **Gold Validation**, and **Gold Test** via human annotation with stratified group splitting on `duplicate_cluster_id`.
-3. Enforce strict anti-leakage guarantees:
-   - Never split duplicate clusters across partitions.
-   - Never separate paired `original` and `edited` transcripts of the same recording across train and test.
-   - Never expose **Gold Test** to prompt engineering, few-shot exemplar retrieval, pseudo-labeling, Student training, or hyperparameter tuning.
+1. Nâng cấp `vov_taxonomy/taxonomy.yaml` và `annotation_guideline.md` từ bản nháp lên v1.0 dựa trên bằng chứng EDA và đo IAA thí điểm.
+2. Xây dựng **Gold Train**, **Gold Validation** và **Gold Test** qua gán nhãn thủ công với chia tập phân tầng theo nhóm (`duplicate_cluster_id`).
+3. Thực thi nghiêm ngặt ba quy tắc chống rò rỉ dữ liệu:
+   - Không chia cắt một cụm trùng lặp sang nhiều phân vùng.
+   - Không tách cặp transcript `original` và `edited` của cùng một bản ghi sang hai phía tập huấn luyện và tập kiểm thử.
+   - Không để **Gold Test** tham gia vào tinh chỉnh prompt, chọn mẫu few-shot, sinh nhãn giả, huấn luyện Student hay chọn siêu tham số.
 
-## 4. Teacher Pseudo-Labeling & Quality Control (Phase 06)
+## 4. Sinh Nhãn giả bằng Teacher và Kiểm soát Chất lượng (Giai đoạn 06)
 
-1. Evaluate candidate Teacher LLMs (local runtimes first; cloud APIs only with explicit organizational approval) and versioned prompts on **Gold Validation**.
-2. Enforce structured JSON outputs matching the finalized taxonomy schema.
-3. Run batch inference on the **Unlabeled Training Pool** only.
-4. Filter pseudo-labels into **Silver Train** using agreement/confidence heuristics and targeted human spot checks; record full provenance (`teacher_model`, `prompt_version`, `transcript_variant`).
+1. Đánh giá các Teacher LLM ứng viên (ưu tiên mô hình chạy cục bộ; chỉ dùng API đám mây khi được tổ chức phê duyệt) và các phiên bản prompt trên **Gold Validation**.
+2. Ép đầu ra dạng JSON có cấu trúc khớp với schema của taxonomy đã chốt.
+3. Suy luận theo lô chỉ trên tập **Unlabeled Training Pool**.
+4. Lọc nhãn giả để tạo **Silver Train** dựa trên tiêu chí độ đồng thuận/tự tin và kiểm tra mẫu thủ công; lưu đầy đủ truy vết nguồn gốc (`teacher_model`, `prompt_version`, `transcript_variant`).
 
-## 5. Student Modeling & Distillation Comparisons (Phase 07)
+## 5. Mô hình hóa Student và Đối chiếu Distillation (Giai đoạn 07)
 
-Evaluate three candidate Student tracks under controlled training-data regimes (**Gold-only**, **Silver-only**, **Gold+Silver**) with fixed random seeds:
+Đánh giá ba nhánh mô hình Student ứng viên dưới các chế độ dữ liệu có kiểm soát (**Gold-only**, **Silver-only**, **Gold+Silver**) với seed cố định:
 
-- **Traditional ML**: TF-IDF (word/char n-grams) + Linear SVM / Logistic Regression.
-- **Encoder Language Models**: PhoBERT and alternative Vietnamese/multilingual encoders with chunking/pooling for long transcripts.
-- **Generative SLMs**: Compact open-weights SLMs fine-tuned via SFT / LoRA / QLoRA.
-- **Distillation Regimes**: Hard-label distillation (baseline), optional soft-label distillation (if logits are available), and optional rationale-based distillation.
+- **Machine Learning Truyền thống**: TF-IDF (word/char n-gram) + Linear SVM / Logistic Regression.
+- **Mô hình Encoder**: PhoBERT và các encoder tiếng Việt/đa ngôn ngữ thay thế kết hợp chia đoạn/pooling cho transcript dài.
+- **Mô hình Sinh Gọn nhẹ (SLM)**: Các SLM mở tinh chỉnh bằng SFT / LoRA / QLoRA.
+- **Chế độ Chưng cất**: Hard-label distillation (cơ sở), tùy chọn soft-label distillation (khi có logits) và tùy chọn rationale-based distillation.
 
-## 6. Evaluation, ASR Robustness & Efficiency Benchmarking (Phase 08)
+## 6. Đánh giá Hiệu năng, Độ bền ASR và Hiệu suất CPU (Giai đoạn 08)
 
-- **Quality Metrics**: Accuracy, Macro F1, Weighted F1, per-class Precision/Recall, Confusion Matrix, and Student-vs-Teacher gap on **Gold Test**.
-- **ASR Noise Robustness**: Paired `original` vs. `edited` evaluation on recordings having both variants, plus error stratification by transcript quality indicators.
-- **CPU Efficiency**: Single-record and batch latency (P50/P95), throughput, peak RSS RAM, and model artifact size on CPU hardware.
+- **Chỉ số Chất lượng**: Accuracy, Macro F1, Weighted F1, Precision/Recall từng lớp, Ma trận nhầm lẫn và đối chiếu khoảng cách Student vs. Teacher trên **Gold Test**.
+- **Độ bền Nhiễu ASR**: Đánh giá theo cặp `original` vs. `edited` trên các bản ghi có đủ cả hai phiên bản, kết hợp phân tầng lỗi theo chỉ số chất lượng transcript.
+- **Hiệu suất CPU**: Độ trễ suy luận đơn lẻ và theo batch (P50/P95), thông lượng, RAM đỉnh (RSS) và dung lượng mô hình trên phần cứng CPU.
 
-## 7. Reproducibility & Governance
+## 7. Khả năng Tái lập và Quản trị Dữ liệu
 
-- Log every experiment in [`experiment_log.md`](experiment_log.md) with dataset version, model configuration, random seed, and verified metrics.
-- Keep all internal transcripts, audio, manifests, and private model outputs strictly local and out of Git.
+- Ghi chép mọi thực nghiệm vào [`experiment_log.md`](experiment_log.md) đầy đủ phiên bản dữ liệu, cấu hình mô hình, random seed và chỉ số đã xác minh.
+- Giữ toàn bộ transcript nội bộ, âm thanh, manifest và đầu ra mô hình nhạy cảm hoàn toàn cục bộ, không đưa lên Git.
 
 ---
 
-[Back to VOV-TopicLens Root README](../README.md)
+[Quay lại README gốc của VOV-TopicLens](../README.md)

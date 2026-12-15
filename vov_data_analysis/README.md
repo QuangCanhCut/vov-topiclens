@@ -1,30 +1,30 @@
 # VOV Exploratory Data Analysis (`vov_data_analysis`)
 
-**Status:** Planned — Phase 03 of [VOV-TopicLens](../README.md)
+**Trạng thái:** Đã lên kế hoạch — Giai đoạn 03 của [VOV-TopicLens](../README.md)
 
-## Overview
+## Tổng quan
 
-`vov_data_analysis` will analyze the preprocessed corpus (~2,620 broadcast recordings and transcripts once collection and preprocessing complete) to provide empirical grounding for taxonomy design (Phase 04) and dataset splitting (Phase 05).
+`vov_data_analysis` sẽ phân tích toàn bộ kho dữ liệu sau tiền xử lý (~2.620 bản ghi âm thanh và transcript sau khi hoàn tất thu thập và làm sạch) nhằm cung cấp bằng chứng thực nghiệm cho bước thiết kế taxonomy (Giai đoạn 04) và chia tập dữ liệu (Giai đoạn 05).
 
-## Planned Responsibilities
+## Trách nhiệm Dự kiến
 
-1. **Dataset Statistics**: Total record counts, availability matrix across `original` DOCX, `edited` DOCX, and audio files, and missing-modality breakdown.
-2. **Transcript Length Distribution**: Character, word, and subword token length distributions (identifying long documents exceeding standard 512-token encoder limits).
-3. **Audio Duration Distribution**: Recording duration histograms and correlation between audio duration and transcript length.
-4. **Missing-Data Analysis**: Quantification of missing `edited` transcripts, unavailable files, or empty/corrupted DOCX files.
-5. **Duplicate Analysis**: Exact and near-duplicate cluster size distributions across recordings.
-6. **Existing Category Distribution**: Audit of existing system category labels, imbalance ratios, and suspected mislabeling rates.
-7. **Topic Discovery**: Unsupervised topic exploration (e.g., TF-IDF + clustering / BERTopic-style analysis) to inform candidate topic definitions without relying on prior assumptions.
-8. **ASR Error and Transcript-Quality Analysis**: Quantitative comparison between paired `original` (ASR) and `edited` transcripts (CER/WER proxies, named entity corruption, repetition, and noise indicators).
+1. **Thống kê tổng quan tập dữ liệu**: Tổng số bản ghi, ma trận hiện diện giữa DOCX `original`, DOCX `edited` và tệp âm thanh, cùng thống kê các phương thức bị thiếu.
+2. **Phân bố độ dài transcript**: Phân bố theo ký tự, từ và subword token (xác định tỷ lệ văn bản dài vượt giới hạn 512 token của các encoder phổ biến).
+3. **Phân bố thời lượng âm thanh**: Biểu đồ phân bố thời lượng bản ghi và tương quan giữa thời lượng audio với độ dài transcript.
+4. **Phân tích dữ liệu thiếu (Missing-data)**: Định lượng số bản ghi thiếu bản `edited`, tệp `unavailable`, hoặc DOCX rỗng/hỏng.
+5. **Phân tích trùng lặp**: Phân bố kích thước cụm trùng lặp chính xác và gần đúng trên toàn bộ bản ghi.
+6. **Phân bố danh mục hiện có**: Kiểm toán các nhãn danh mục sẵn có trên hệ thống, độ mất cân bằng lớp và ước lượng tỷ lệ gán nhãn sai.
+7. **Khám phá chủ đề (Topic Discovery)**: Khám phá chủ đề không giám sát (ví dụ: TF-IDF + phân cụm / mô hình chủ đề) để gợi ý danh sách chủ đề ứng viên dựa trên dữ liệu thực, không dựa trên suy đoán.
+8. **Phân tích lỗi ASR và chất lượng transcript**: So sánh định lượng theo cặp giữa transcript `original` (ASR) và `edited` (xấp xỉ CER/WER, lỗi tên riêng, hiện tượng lặp từ và chỉ dấu nhiễu).
 
-## External System Dependencies (Optional)
+## Phụ thuộc Hệ thống Bên ngoài (Tùy chọn)
 
-- **FFmpeg / `ffprobe`**: Not required today. Only needed in Phase 03 if audio durations or stream metadata cannot be extracted cleanly via pure-Python audio header libraries (such as `mutagen`).
+- **FFmpeg / `ffprobe`**: Hiện tại chưa cần thiết. Chỉ bổ sung ở Giai đoạn 03 nếu thư viện Python đọc header âm thanh (như `mutagen`) không trích xuất được đầy đủ thời lượng của tất cả định dạng tệp.
 
-## Privacy Note
+## Lưu ý Bảo mật
 
-Generated EDA charts, tables, and summary reports containing aggregate statistics may be stored locally in `artifacts/reports/`, while raw transcript excerpts must never be committed to Git.
+Biểu đồ, bảng thống kê và báo cáo EDA tổng hợp có thể lưu cục bộ trong `artifacts/reports/`, tuyệt đối không đưa đoạn trích transcript thô lên Git.
 
 ---
 
-[Back to VOV-TopicLens Root README](../README.md)
+[Quay lại README gốc của VOV-TopicLens](../README.md)
