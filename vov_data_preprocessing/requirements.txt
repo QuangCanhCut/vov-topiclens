@@ -1,12 +1,15 @@
 # ==============================================================================
-# Phase 02: vov_data_preprocessing — Candidate Dependencies (Planned)
-# Status: Not yet implemented. Uncomment and pin versions when Phase 02 begins.
+# Phase 02: vov_data_preprocessing — Runtime Dependencies
 # ==============================================================================
+# Installed in the project root `.venv/` (separate from `vov_data_collector/.venv/`).
 
-# python-docx>=1.1,<2          # DOCX XML text extraction
-# pandas>=2.2,<3               # Tabular metadata processing
-# pyarrow>=16.0                # Optional Parquet export
-# pydantic>=2.7,<3             # Record & metadata schema validation
-# rapidfuzz>=3.9,<4            # Near-duplicate string similarity
-# datasketch>=1.6,<2           # MinHash LSH clustering for near-duplicates
-# tqdm>=4.66,<5                # Progress reporting
+python-docx>=1.1,<2          # DOCX XML text extraction (paragraphs + tables)
+pydantic>=2.7,<3             # Config & data-contract validation + JSON Schema
+PyYAML>=6.0,<7               # Preprocessing YAML configuration loading
+rapidfuzz>=3.9,<4            # Near-duplicate verification & pair similarity
+datasketch>=1.6,<2           # MinHash LSH clustering for near-duplicates
+tqdm>=4.66,<5                # Progress reporting
+
+# Optional Parquet export (not yet enabled; keep commented until needed)
+# pandas>=2.2,<3             # Tabular metadata processing
+# pyarrow>=16.0              # Optional Parquet export

@@ -1,0 +1,61 @@
+# ==============================================================================
+# Mẫu Cấu hình Tiền xử lý Giai đoạn 02 — VOV-TopicLens
+# ==============================================================================
+# Sao chép thành `configs/preprocessing.local.yaml` để ghi đè cục bộ (đã bị Git ignore).
+# Thứ tự ưu tiên cấu hình: Cờ CLI > file local YAML > file mẫu này.
+#
+# LƯU Ý: Toàn bộ các ngưỡng dưới đây là giá trị khởi điểm thực nghiệm (baseline),
+# CHƯA được kiểm chứng chính thức trên toàn bộ kho dữ liệu VOV thật. Sau khi xem
+# thống kê Giai đoạn 02/03, có thể điều chỉnh qua local YAML hoặc chạy lại `--from-interim`.
+# ==============================================================================
+
+# Seed cố định để đảm bảo tính tái lập cho MinHash và các bước có yếu tố ngẫu nhiên
+seed: 42
+
+# Đường dẫn tương đối tính từ thư mục gốc VOV-TopicLens/
+paths:
+  raw_data_dir: "vov_data_collector/data"   # Kho dữ liệu thô Giai đoạn 01 (chỉ đọc)
+  manifest_filename: "manifest.jsonl"       # Tệp danh mục do collector.py xuất ra
+  interim_dir: "data/interim"               # Đầu ra trung gian sau trích xuất DOCX
+  processed_dir: "data/processed"           # Đầu ra sạch chính thức cho GĐ 03–08
+  trial_interim_dir: "data/interim/trial"   # Thư mục cache riêng khi chạy thử (--limit / --skip-sha256)
+  trial_processed_dir: "data/processed/trial" # Thư mục kết quả riêng khi chạy thử
+
+# Cấu hình trích xuất nhãn danh mục cũ từ cột visible_cells của hệ thống nguồn
+# Mặc định tắt để tránh đưa cấu trúc bảng nội bộ lên Git; chỉ bật ở preprocessing.local.yaml
+existing_category:
+  enabled: false
+  cell_index: null
+  line_index: null
+
+# Tùy chọn chuẩn hóa văn bản (Bước 4)
+normalization:
+  strip_punctuation_for_near_dedup: true    # Chỉ lược dấu câu khi so khớp trùng lặp gần đúng
+  table_cell_separator: " | "               # Ký tự ngăn cách giữa các ô trong bảng DOCX
+
+# Ngưỡng gắn cờ chất lượng transcript (Bước 5)
+quality:
+  min_char_length: 50                       # Dưới ngưỡng này gắn cờ too_short_*
+  high_repetition_threshold: 0.30           # Ngưỡng tỷ lệ lặp từ (nghi vấn lỗi lặp ASR)
+  high_non_vn_char_ratio_threshold: 0.15    # Ngưỡng tỷ lệ ký tự bất thường ngoài tiếng Việt
+
+# Siêu tham số phát hiện trùng lặp chính xác & gần đúng (Bước 6)
+deduplication:
+  shingle_size: 5                           # Số từ mỗi shingle cho MinHash
+  num_perm: 128                             # Số hoán vị MinHash
+  near_dup_lsh_threshold: 0.75              # Ngưỡng LSH tìm cặp ứng viên
+  near_dup_verify_ratio: 0.85               # Ngưỡng fuzz.ratio / 100 xác minh cặp gần đúng
+
+# Định dạng và tên tệp đầu ra (Bước 7)
+output:
+  export_jsonl: true                        # Định dạng chính thức của Giai đoạn 02
+  export_parquet: false                     # Chưa bật (chưa cài pandas/pyarrow)
+  interim_filename: "records_interim.jsonl"
+  processed_filename: "records_v1.jsonl"
+  summary_filename: "preprocessing_summary.json"
+
+# Cờ điều khiển khi chạy (thường được ghi đè từ CLI)
+runtime:
+  skip_sha256: false                        # Bỏ qua kiểm tra SHA-256 khi muốn chạy thử nhanh
+  from_interim: false                       # Tái sử dụng cache interim nếu còn tương thích
+  limit: null                               # Giới hạn N bản ghi đầu khi chạy thử
