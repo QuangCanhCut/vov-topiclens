@@ -2,7 +2,7 @@
 
 **VOV-TopicLens** là kho lưu trữ (repository) nghiên cứu AI ứng dụng, tập trung vào **gán nhãn dữ liệu hỗ trợ bởi LLM, tạo nhãn giả (pseudo-labeling) có kiểm soát chất lượng, và chưng cất tri thức (knowledge distillation)** cho bài toán phân loại chủ đề phát thanh tiếng Việt tối ưu tài nguyên.
 
-> **Trạng thái dự án:** Đang khởi tạo nền tảng nghiên cứu & Thu thập dữ liệu Giai đoạn 01 (**Đang tiến hành**). Tất cả các module phía sau (`Phase 02`–`Phase 09`) đang ở trạng thái **Đã lên kế hoạch** (hoặc **Bản nháp** đối với bộ phân loại chủ đề/taxonomy). Đây **không** phải hệ thống vận hành chính thức (production) và không chứa số liệu thực nghiệm bịa đặt, danh mục chủ đề chốt trước hay dữ liệu nội bộ của cơ quan.
+> **Trạng thái dự án:** Thu thập dữ liệu Giai đoạn 01 đã **Hoàn tất** (2.611 bản ghi cục bộ); Giai đoạn 02 (`vov_data_preprocessing`) **Sẵn sàng triển khai**. Các module phía sau (`Phase 03`–`Phase 09`) đang ở trạng thái **Đã lên kế hoạch** (hoặc **Bản nháp** đối với bộ phân loại chủ đề/taxonomy). Đây **không** phải hệ thống vận hành chính thức (production) và không chứa số liệu thực nghiệm bịa đặt, danh mục chủ đề chốt trước hay dữ liệu nội bộ của cơ quan.
 
 ---
 
@@ -49,7 +49,7 @@ VOV-TopicLens tách biệt **năng lực gán nhãn** (chạy offline) và **tí
 
 ```mermaid
 flowchart TD
-    A["Giao diện VOV được cấp phép (Giai đoạn 01: Đang tiến hành)"] --> B["vov_data_collector (Playwright + SQLite)"]
+    A["Giao diện VOV được cấp phép (Giai đoạn 01: Hoàn tất)"] --> B["vov_data_collector (Playwright + SQLite)"]
     B --> C["Kho dữ liệu thô cục bộ: audio + DOCX gốc/đã sửa (Git-ignored)"]
     C --> D["Giai đoạn 02: vov_data_preprocessing (Kế hoạch)"]
     D --> E["Giai đoạn 03: vov_data_analysis & notebooks (Kế hoạch)"]
@@ -80,7 +80,7 @@ VOV-TopicLens/
 ├── requirements.txt                 # Chính sách dependency theo từng module
 ├── requirements-dev.txt             # Công cụ phát triển (pytest, ruff, pre-commit)
 ├── configs/                         # Mẫu cấu hình tham chiếu sạch
-├── vov_data_collector/              # Giai đoạn 01: Công cụ tải dữ liệu Playwright (Đang chạy)
+├── vov_data_collector/              # Giai đoạn 01: Công cụ tải dữ liệu Playwright (Hoàn tất)
 ├── vov_data_preprocessing/          # Giai đoạn 02: Trích xuất DOCX & khử trùng lặp (Kế hoạch)
 ├── vov_data_analysis/               # Giai đoạn 03: EDA dữ liệu & phân tích lỗi ASR (Kế hoạch)
 ├── notebooks/                       # Jupyter notebooks phân tích khám phá (Kế hoạch)
@@ -141,8 +141,8 @@ Quy trình đánh giá ở [`vov_evaluation/`](vov_evaluation/README.md) bao g�
 
 | Giai đoạn | Module | Trạng thái | Ghi chú |
 | --- | --- | --- | --- |
-| 01 | [`vov_data_collector`](vov_data_collector/README.md) | **Đang tiến hành** | Trình thu thập Playwright đang hoạt động, lưu trữ dữ liệu thô cục bộ |
-| 02 | [`vov_data_preprocessing`](vov_data_preprocessing/README.md) | Đã lên kế hoạch | Đã định nghĩa kiến trúc và danh sách dependency ứng viên |
+| 01 | [`vov_data_collector`](vov_data_collector/README.md) | **Hoàn tất** | 2.611 bản ghi cục bộ (2.605 `original`, 2.569 `edited`, 2.151 `audio`) |
+| 02 | [`vov_data_preprocessing`](vov_data_preprocessing/README.md) | **Sẵn sàng triển khai** | Tiền xử lý DOCX, chuẩn hóa NFC & khử trùng lặp |
 | 03 | [`vov_data_analysis`](vov_data_analysis/README.md) & [`notebooks`](notebooks/README.md) | Đã lên kế hoạch | Chờ hoàn tất Giai đoạn 01–02 |
 | 04 | [`vov_taxonomy`](vov_taxonomy/README.md) | **Bản nháp / Kế hoạch** | Mới có schema giữ chỗ; chỉ chốt sau khi có kết quả EDA |
 | 05 | [`vov_dataset`](vov_dataset/README.md) & [`schemas`](schemas/README.md) | Đã lên kế hoạch | Đã quy định các bất biến chống rò rỉ dữ liệu |
@@ -209,7 +209,7 @@ Xem chi tiết các cột mốc và phương án kiểm soát rủi ro tại [`r
 
 ## 16. Giới hạn Hiện tại
 
-- Quá trình thu thập dữ liệu thô vẫn đang diễn ra; phân bố toàn bộ kho dữ liệu và tỷ lệ lỗi ASR thực tế chưa được đo đạc.
+- Thu thập dữ liệu thô Giai đoạn 01 đã hoàn tất cục bộ (2.611 bản ghi), nhưng chưa chạy tiền xử lý và EDA nên phân bố độ dài và tỷ lệ lỗi ASR thực tế chưa được đo đạc.
 - Bộ taxonomy chủ đề mới ở dạng giữ chỗ bản nháp, chưa thể chốt trước khi hoàn thành Giai đoạn 03 EDA.
 - Chưa có Teacher LLM, mô hình Student hay hệ thống triển khai nào được huấn luyện, đo chuẩn hoặc lựa chọn chính thức.
 - Các module xử lý phía sau (`Giai đoạn 02`–`Giai đoạn 09`) hiện mới dừng ở khung thư mục, tài liệu thiết kế và template dependency.

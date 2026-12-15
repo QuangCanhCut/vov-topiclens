@@ -6,8 +6,8 @@
 
 | Giai đoạn | Module / Hạng mục | Trạng thái | Khung thời gian Dự kiến | Sản phẩm Bàn giao & Tiêu chí Hoàn thành |
 | --- | --- | --- | --- | --- |
-| **Giai đoạn 01** | `vov_data_collector` | **Đang tiến hành** | Quý 4/2026 | Hoàn tất thu thập cục bộ được cấp phép ~2.620 bản ghi (`original`, `edited`, `audio`), kiểm tra `state.sqlite3` và `manifest.jsonl`. |
-| **Giai đoạn 02** | `vov_data_preprocessing` | Đã lên kế hoạch | Quý 4/2026 – Quý 1/2027 | Trích xuất DOCX, chuẩn hóa NFC/tiếng Việt, gắn cờ lỗi, phân cụm trùng lặp (`duplicate_cluster_id`), xuất JSONL sạch cục bộ. |
+| **Giai đoạn 01** | `vov_data_collector` | **Hoàn tất** | Quý 4/2026 | Hoàn tất thu thập cục bộ 2.611 bản ghi (2.605 `original` DOCX, 2.569 `edited` DOCX, 2.151 `audio`), đã xác minh `state.sqlite3` và `manifest.jsonl`. |
+| **Giai đoạn 02** | `vov_data_preprocessing` | **Tiếp theo (Sẵn sàng)** | Quý 4/2026 – Quý 1/2027 | Trích xuất DOCX, chuẩn hóa NFC/tiếng Việt, gắn cờ lỗi, phân cụm trùng lặp (`duplicate_cluster_id`), xuất JSONL sạch cục bộ. |
 | **Giai đoạn 03** | `vov_data_analysis` & `notebooks` | Đã lên kế hoạch | Quý 1/2027 | Thống kê kho dữ liệu, phân tích độ dài transcript & thời lượng audio, kiểm toán nhãn cũ, khám phá chủ đề và chất lượng ASR. |
 | **Giai đoạn 04** | `vov_taxonomy` | **Bản nháp / Kế hoạch** | Quý 1/2027 | Chốt Taxonomy v1.0 dựa trên EDA (`taxonomy.yaml`), hoàn thiện `annotation_guideline.md`, kiểm chứng độ đồng thuận IAA thí điểm. |
 | **Giai đoạn 05** | `vov_dataset` & `schemas` | Đã lên kế hoạch | Quý 1/2027 | Gán nhãn thủ công Gold Train / Gold Val / Gold Test và đóng gói Unlabeled Pool có phiên bản kèm kiểm tra chống rò rỉ tự động. |

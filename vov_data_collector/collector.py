@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parent
 CONFIG = ROOT / 'selectors.json'
 LABELS = {'original': 'File docx g\u1ed1c', 'edited': 'File docx \u0111\u00e3 s\u1eeda', 'audio': 'File \u00e2m thanh (mp3)'}
 DOWNLOAD = 'T\u1ea3i xu\u1ed1ng'
-MODES = {'docs': ('original', 'edited'), 'original': ('original',), 'audio': ('audio',), 'all': ('original', 'edited', 'audio')}
+MODES = {'docs': ('original', 'edited'), 'original': ('original',), 'audio': ('audio',), 'all': ('original', 'audio', 'edited')}
 
 # The picker records only CSS structure of the selected UI element. It never reads
 # cookies, tokens, network traffic or credentials, and suppresses the picked click.
@@ -153,9 +153,12 @@ def stable_snapshot(page, cfg, previous=None, timeout=30):
             now = []
             last_err = e
         keys = [r[0] for r in now]
-        if keys and len(keys) != len(set(keys)):
-            raise RuntimeError('Duplicate record fingerprints on page. Adjust identity_cells; no records silently skipped.')
+        if len(keys) > 1 and len(set(keys)) == 1:
+            raise RuntimeError('All rows on page produced the same fingerprint. Check selectors.json/identity_cells.')
         if keys and keys != previous and keys == last:
+            dup_count = len(keys) - len(set(keys))
+            if dup_count:
+                print(f'  [warn-duplicate-on-page] {dup_count} duplicate fingerprint(s) on this page; keeping first occurrence and skipping duplicates.', flush=True)
             return now
         last = keys
         page.wait_for_timeout(500)
@@ -189,7 +192,7 @@ def complete(db, dest, key, kind, skip_errors=False):
     r = db.execute('SELECT path,bytes,status FROM downloads WHERE key=? AND kind=?',(key,kind)).fetchone()
     if not r:
         return False
-    if skip_errors and r[2] == 'error':
+    if skip_errors and r[2] in ('error', 'unavailable'):
         return True
     if r[2] != 'ok' or not r[0]:
         return False
@@ -259,6 +262,8 @@ def open_menu_item(page, kind):
     if visible is None:
         unique_visible(page.get_by_text(DOWNLOAD, exact=True), 'download menu').click()
         visible = unique_visible(menu, LABELS[kind], optional=True, timeout=3500)
+        if visible is not None:
+            page.wait_for_timeout(200)
     return visible
 
 
@@ -274,17 +279,27 @@ def get_file(page, db, dest, key, kind, delay):
     kind_dir.mkdir(parents=True, exist_ok=True)
     temp = kind_dir / (key + '.part')
     try:
-        dl_timeout = 180000 if kind == 'audio' else 30000
+        dl_timeout = 180000 if kind == 'audio' else (12000 if kind == 'edited' else 30000)
+        use_force = False
         for attempt in range(2):
             clicked = False
             try:
                 with page.expect_download(timeout=dl_timeout) as info:
-                    visible.click(timeout=8000)
+                    visible.click(timeout=8000, force=use_force)
                     clicked = True
                 break
             except PWTimeout:
-                if attempt == 1 or (kind == 'audio' and clicked) or (not clicked and visible.is_visible()):
+                if attempt == 1 and kind == 'edited' and clicked:
+                    if 'login' in page.url.lower():
+                        raise RuntimeError(f'Session expired (url={page.url}). Log in again and resume.') from None
+                    temp.unlink(missing_ok=True)
+                    mark(db, key, kind, 'unavailable', note='No download event after clicking edited DOCX; likely no edited file on server.')
+                    print('  edited: unavailable (no download started).', flush=True)
+                    return False
+                if attempt == 1 or (kind == 'audio' and clicked):
                     raise
+                use_force = not clicked
+                page.wait_for_timeout(300)
                 visible = open_menu_item(page, kind)
                 if visible is None or disabled(visible):
                     raise
@@ -366,6 +381,47 @@ def open_detail(page, row, cfg):
     raise RuntimeError(f'Detail popup failed to load after 2 attempts (url={page.url}).')
 
 
+def advance_page(page, cfg, prior, manual_pages):
+    if manual_pages or not cfg.get('next_selector'):
+        if input('Navigate manually to the NEXT page, then press Enter. Type q if finished: ').strip().lower() == 'q':
+            return None
+        page.wait_for_timeout(1000)
+        return stable_snapshot(page, cfg, previous=prior, timeout=45)
+    for attempt in range(2):
+        if attempt == 1:
+            try:
+                now = snapshot(page, cfg)
+            except (PWTimeout, RuntimeError):
+                now = []
+            if now and [r[0] for r in now] != prior:
+                return stable_snapshot(page, cfg, previous=prior, timeout=20)
+        next_button = unique_visible(page.locator(cfg['next_selector']), 'next page', optional=True, timeout=3000)
+        if next_button is None:
+            print('Next button not found. Could be the last page or changed UI; verify record count.')
+            return None
+        if disabled(next_button):
+            print('Next page disabled. Reached apparent last page; verify record count.')
+            return None
+        try:
+            next_button.click(timeout=8000, force=(attempt == 1))
+        except PWTimeout:
+            if attempt == 1:
+                raise
+            print('  [retry-page] Next click timed out; checking and retrying Next once...', flush=True)
+            continue
+        page.wait_for_timeout(1200)
+        try:
+            return stable_snapshot(page, cfg, previous=prior, timeout=25 if attempt == 0 else 45)
+        except RuntimeError as e:
+            msg = str(e)
+            if 'login' in page.url.lower():
+                raise RuntimeError(f'Session expired (url={page.url}). Log in again and resume.') from None
+            if 'Duplicate record fingerprints' in msg or 'All rows on page produced the same fingerprint' in msg or attempt == 1:
+                raise
+            print('  [retry-page] Page did not advance yet; checking and retrying Next once...', flush=True)
+    return None
+
+
 def collect(page, cfg, args):
     dest = Path(args.output).resolve()
     db = open_db(dest)
@@ -383,12 +439,15 @@ def collect(page, cfg, args):
             print(f'\nPage {page_no}: {len(current)} rows',flush=True)
             if all(r[0] in seen for r in current):
                 raise RuntimeError(f'Entire page {page_no} repeated previously seen rows. Check pagination; stopping.')
+            page_seen = set()
             for i,(key,title,cells) in enumerate(current):
                 if key in seen:
                     stt = cells[0] if cells else '?'
-                    print(f'  [skip-overlap] {title} (STT {stt})', flush=True)
+                    tag = 'skip-duplicate-on-page' if key in page_seen else 'skip-overlap'
+                    print(f'  [{tag}] {title} (STT {stt})', flush=True)
                     continue
                 seen.add(key)
+                page_seen.add(key)
                 status_cell = cfg.get('status_cell', 4)
                 required_status = cfg.get('required_status', 'HOÀN THÀNH')
                 if required_status and status_cell < len(cells):
@@ -449,20 +508,10 @@ def collect(page, cfg, args):
                     print('Trial limit reached.')
                     return
             prior = [r[0] for r in current]
-            if args.manual_pages or not cfg.get('next_selector'):
-                if input('Navigate manually to the NEXT page, then press Enter. Type q if finished: ').strip().lower()=='q':
-                    return
-            else:
-                next_button = unique_visible(page.locator(cfg['next_selector']),'next page',optional=True,timeout=1500)
-                if next_button is None:
-                    print('Next button not found. Could be the last page or changed UI; verify record count.')
-                    return
-                if disabled(next_button):
-                    print('Next page disabled. Reached apparent last page; verify record count.')
-                    return
-                next_button.click()
-            page.wait_for_timeout(1000)
-            current = stable_snapshot(page,cfg,previous=prior)
+            next_rows = advance_page(page, cfg, prior, args.manual_pages)
+            if next_rows is None:
+                return
+            current = next_rows
             page_no += 1
     finally:
         export_manifest(db,dest)
@@ -482,7 +531,7 @@ def main():
     ap.add_argument('--delay',type=float,default=1.5,help='Pause after each file; minimum 1 second.')
     ap.add_argument('--output',default=str(ROOT/'data'))
     ap.add_argument('--manual-pages',action='store_true')
-    ap.add_argument('--skip-errors',action='store_true',help='Skip files previously marked error instead of retrying them.')
+    ap.add_argument('--skip-errors',action='store_true',help='Skip files previously marked error or unavailable instead of retrying them.')
     ap.add_argument('--url',help='Optional internal URL, entered locally only.')
     args=ap.parse_args()
     if args.delay < 1 or args.limit < 1:

@@ -9,7 +9,7 @@ This file governs all AI coding agents working in the **VOV-TopicLens** reposito
 - **Project:** VOV-TopicLens — AI-Powered Vietnamese Broadcast Topic Classification (applied AI internship research targeting completion around March 2027).
 - **Core Pipeline:** Raw data collection (~2,620 broadcast audio recordings + original ASR DOCX + optional edited DOCX) -> preprocessing & deduplication -> EDA -> grounded taxonomy design -> human-verified Gold & quality-controlled Silver datasets -> Teacher LLM pseudo-labeling -> Student distillation -> CPU efficiency & ASR-noise robustness evaluation -> lightweight CPU inference prototype.
 - **Current Development Progress:**
-  - `vov_data_collector/` (Phase 01): **In Progress / Active** (may be actively crawling in the user's environment).
+  - `vov_data_collector/` (Phase 01): **Completed** (2,611 local records collected: 2,605 `original` DOCX, 2,569 `edited` DOCX, 2,151 `audio`; preserve collector & local data strictly).
   - `vov_data_preprocessing/`, `vov_data_analysis/`, `vov_dataset/`, `vov_teacher/`, `vov_student/`, `vov_evaluation/`, `vov_deployment/` (Phases 02, 03, 05–09): **Planned** (not yet implemented).
   - `vov_taxonomy/` (Phase 04): **Draft** (pending Phase 03 EDA).
   - `research/` (Phase 10): **Initialized / Living Docs**.

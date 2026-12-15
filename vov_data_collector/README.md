@@ -1,6 +1,6 @@
 # VOV Data Collector (`vov_data_collector`)
 
-**Trạng thái:** Đang hoạt động (Đang tiến hành) — Giai đoạn 01 của [VOV-TopicLens](../README.md)
+**Trạng thái:** Hoàn tất thu thập đợt 1 (2.611 bản ghi cục bộ: 2.605 `original` DOCX, 2.569 `edited` DOCX, 2.151 `audio`) — Giai đoạn 01 của [VOV-TopicLens](../README.md)
 
 ## 1. Tổng quan Module
 
@@ -33,14 +33,14 @@ Mọi tệp trong `vov_data_collector/data/` được lưu giữ hoàn toàn c�
 - **Hiệu chỉnh Selector Tương tác (`--setup`)**: Sử dụng trình chọn DOM chặn sự kiện click (`PICK_JS`) để ghi lại CSS selector của dòng bảng, nút xem chi tiết, nút đóng popup và nút chuyển trang kế tiếp (tùy chọn) vào tệp cục bộ `selectors.json`.
 - **Khóa Nhận dạng Cục bộ Nhất quán (`local_key`)**: Tạo mã băm SHA-256 dài 24 ký tự từ các cột nhận dạng cấu hình (`identity_cells`, `title_cell`), tự động bỏ qua số thứ tự và dòng danh mục dễ thay đổi.
 - **Lọc theo Trạng thái Dòng**: Lọc các dòng theo cột trạng thái (`status_cell`, mặc định cột `4`) khớp `required_status` (mặc định `'HOÀN THÀNH'`).
-- **Bốn Chế độ Tải xuống**: Hỗ trợ tải DOCX gốc (`original`), DOCX đã sửa (`edited`), cả hai loại DOCX (`docs`), âm thanh (`audio`), hoặc cả ba định dạng (`all`).
+- **Bốn Chế độ Tải xuống**: Hỗ trợ tải DOCX gốc (`original`), DOCX đã sửa (`edited`), cả hai loại DOCX (`docs`), âm thanh (`audio`), hoặc cả ba định dạng (`all`, ưu tiên thứ tự `original` -> `audio` -> `edited` để bảo đảm các tệp chính luôn tải trước bản `edited` tùy chọn).
 - **Ghi Tệp Nguyên tử & Kiểm tra Hợp lệ**:
   - Tải vào tệp tạm `<local_key>.part`, kiểm tra hợp lệ rồi mới đổi tên sang tệp đích.
   - **Kiểm tra DOCX**: Xác minh tệp ZIP khác rỗng, chứa `word/document.xml` và vượt qua kiểm tra toàn vẹn `ZipFile.testzip()`.
   - **Kiểm tra Âm thanh**: Từ chối trang lỗi HTML/XML/JSON trả về nhầm và nhận diện định dạng qua magic bytes (`.mp3`, `.m4a`, `.wav`, `.ogg`, `.flac`, `.webm`, `.wma`, `.amr`, `.aiff`).
 - **Lưu Trạng thái SQLite & Tiếp tục (Resume)**: Ghi metadata bản ghi và trạng thái từng tệp (`ok`, `unavailable`, `error`), kích thước byte và mã băm SHA-256 vào `state.sqlite3`.
 - **Xuất Manifest JSONL**: Xuất nguyên tử `manifest.jsonl` sau mỗi 25 bản ghi được xử lý và khi kết thúc hoặc dừng chương trình.
-- **Cơ chế Bảo vệ An toàn**: Tự dừng khi phát hiện trùng fingerprint trên cùng một trang, lặp lại toàn bộ trang khi phân trang, hết phiên đăng nhập (`login` trong URL), overlay tải bị treo hoặc gặp `3` lỗi liên tiếp (`max_consecutive_errors = 3`).
+- **Cơ chế Bảo vệ An toàn**: Tự dừng khi phát hiện toàn bộ dòng trên trang ra cùng một fingerprint, lặp lại toàn bộ trang khi phân trang, hết phiên đăng nhập (`login` trong URL), overlay tải bị treo hoặc gặp `3` lỗi liên tiếp (`max_consecutive_errors = 3`). Với các lỗi UI thường gặp: tự thử click lại 1 lần với `force=True` sau khi menu dropdown ổn định (`200ms`), đánh dấu `unavailable` (không cộng lỗi liên tiếp) nếu bản `edited` tùy chọn không phát sinh tải xuống sau khi click, tự kiểm tra trạng thái trang và thử bấm Next lại 1 lần nếu bảng chưa kịp chuyển trang, và ghi cảnh báo `[warn-duplicate-on-page]` / bỏ qua `[skip-duplicate-on-page]` cho bản ghi trùng khóa trên cùng một trang.
 
 ## 4. Các Thư viện Phụ thuộc Thực tế
 
@@ -105,7 +105,7 @@ Toàn bộ các cờ dưới đây được đối chiếu trực tiếp từ h�
 | `--delay` | số thực (`>= 1.0`) | `1.5` | Thời gian nghỉ (giây) sau mỗi lần tải một tệp. |
 | `--output` | đường dẫn | `vov_data_collector/data` | Thư mục lưu tệp tải về, `state.sqlite3` và `manifest.jsonl`. |
 | `--manual-pages` | cờ bật/tắt | `False` | Dừng nhắc người vận hành tự chuyển trang thủ công (`Enter` sang trang sau, `q` để thoát). |
-| `--skip-errors` | cờ bật/tắt | `False` | Bỏ qua các tệp từng ghi nhận trạng thái `error` thay vì thử tải lại. |
+| `--skip-errors` | cờ bật/tắt | `False` | Bỏ qua các tệp từng ghi nhận trạng thái `error` hoặc `unavailable` thay vì thử tải lại. |
 | `--url` | chuỗi URL | `None` | URL mở sẵn cục bộ khi khởi chạy trình duyệt (tùy chọn). |
 
 > **Phân biệt quan trọng:** `--all` bỏ giới hạn số bản ghi (`--limit`), còn `--mode all` chọn tải cả ba loại tệp (`original`, `edited`, `audio`).
@@ -162,7 +162,7 @@ Toàn bộ các cờ dưới đây được đối chiếu trực tiếp từ h�
 - Có thể nhấn `Ctrl+C` bất cứ lúc nào để dừng an toàn; các tệp đã tải xong vẫn được giữ nguyên và lưu trạng thái trong `state.sqlite3`.
 - Để chạy tiếp, chạy lại đúng lệnh với cùng thư mục `--output` và `selectors.json`, bắt đầu từ trang 1 của danh sách có cùng thứ tự sắp xếp.
 - Với mỗi cặp `(local_key, kind)`, `collector.py` chỉ bỏ qua nếu `status == 'ok'`, tệp tồn tại trên đĩa và kích thước byte khớp với giá trị `bytes > 0` đã lưu.
-- Các tệp có trạng thái `unavailable` hoặc `error` sẽ tự động được thử lại ở lần chạy sau, trừ khi truyền cờ `--skip-errors` (bỏ qua nhóm `error`).
+- Các tệp có trạng thái `unavailable` hoặc `error` sẽ tự động được thử lại ở lần chạy sau, trừ khi truyền cờ `--skip-errors` (bỏ qua cả nhóm `error` và `unavailable`).
 
 ## 11. Lưu trữ SQLite và Metadata
 
