@@ -1,0 +1,12 @@
+# ==============================================================================
+# Phase 08: vov_evaluation — Candidate Dependencies (Planned)
+# Status: Not yet implemented. Uncomment and pin versions when Phase 08 begins.
+# ==============================================================================
+
+# scikit-learn>=1.5,<2         # Classification metrics and confusion matrices
+# numpy>=1.26,<3               # Statistical aggregation
+# pandas>=2.2,<3               # Benchmark tables and error-analysis exports
+# matplotlib>=3.9,<4           # Confusion matrices and robustness plots
+# seaborn>=0.13,<1             # Heatmaps and ablation visualizations
+# psutil>=6.0,<7               # CPU memory and process benchmarking
+# jiwer>=3.0,<4                # ASR WER/CER stratification for robustness analysis

@@ -1,0 +1,17 @@
+# ==============================================================================
+# Phase 03: vov_data_analysis — Candidate Dependencies (Planned)
+# Status: Not yet implemented. Uncomment and pin versions when Phase 03 begins.
+# ==============================================================================
+
+# pandas>=2.2,<3               # Corpus statistics and aggregation
+# numpy>=1.26,<3               # Numerical summaries
+# scipy>=1.13,<2               # Statistical distributions
+# matplotlib>=3.9,<4           # Distribution plots
+# seaborn>=0.13,<1             # Exploratory visualizations
+# scikit-learn>=1.5,<2         # TF-IDF and exploratory topic clustering
+# jiwer>=3.0,<4                # WER/CER comparison between original and edited DOCX
+# mutagen>=1.47,<2             # Audio duration and header inspection
+# jupyterlab>=4.2,<5           # Interactive local notebooks
+
+# Optional external system dependency (only if mutagen cannot probe all formats):
+# - FFmpeg / ffprobe (system binary, not installed via pip)

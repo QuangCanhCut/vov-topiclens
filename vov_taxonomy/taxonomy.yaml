@@ -1,0 +1,60 @@
+# ==============================================================================
+# VOV-TopicLens Topic Taxonomy (DRAFT)
+# Status: DRAFT — Do NOT treat placeholder topics as finalized categories.
+# Topic labels will be finalized ONLY after Phase 03 EDA and pilot annotation.
+# ==============================================================================
+
+schema_version: "0.1.0-draft"
+status: "draft"
+eda_completed: false
+last_updated: "2026-12-15"
+
+dimensions:
+  primary_topic:
+    description: "Single dominant subject matter of the broadcast recording."
+    required: true
+    cardinality: "exactly_one"
+
+  secondary_topics:
+    description: "Optional additional subjects substantively covered alongside the primary topic."
+    required: false
+    cardinality: "zero_or_more"
+
+  content_type:
+    description: "Broadcast format or presentation genre, kept orthogonal to topical subject."
+    required: false
+    cardinality: "zero_or_one"
+    draft_candidate_examples:
+      - "news_bulletin"
+      - "interview_or_talkshow"
+      - "feature_reportage"
+      - "commentary_or_analysis"
+      - "other_or_unspecified"
+
+special_labels:
+  unknown:
+    code: "UNKNOWN"
+    description: >
+      The transcript is intelligible and contains sufficient content, but the
+      subject matter clearly falls outside all defined primary topic categories
+      once v1.0 taxonomy is finalized.
+  insufficient_information:
+    code: "INSUFFICIENT_INFORMATION"
+    description: >
+      The transcript is empty, severely corrupted by ASR errors, too short,
+      or lacks enough semantic context for a reliable topic judgment.
+
+# Draft placeholder slots pending Phase 03 topic discovery and category audit.
+# Replace these placeholders only after empirical EDA + pilot IAA validation.
+topics:
+  - id: "DRAFT_PLACEHOLDER_01"
+    name_vi: "[Chờ EDA — Nhóm chủ đề ứng viên 01]"
+    name_en: "[Pending EDA — Candidate Topic 01]"
+    status: "placeholder"
+    notes: "To be defined after Phase 03 category audit and topic discovery."
+
+  - id: "DRAFT_PLACEHOLDER_02"
+    name_vi: "[Chờ EDA — Nhóm chủ đề ứng viên 02]"
+    name_en: "[Pending EDA — Candidate Topic 02]"
+    status: "placeholder"
+    notes: "To be defined after Phase 03 category audit and topic discovery."

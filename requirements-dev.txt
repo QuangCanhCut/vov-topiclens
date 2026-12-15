@@ -1,0 +1,4 @@
+# Development, testing, and code-quality dependencies (not required by collector)
+pytest>=8.0,<9
+ruff>=0.6,<1
+pre-commit>=3.7,<5

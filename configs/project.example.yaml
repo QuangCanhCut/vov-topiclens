@@ -1,0 +1,63 @@
+# ==============================================================================
+# VOV-TopicLens Project Configuration Template
+# Copy to `configs/local.yaml` for local overrides (ignored by Git).
+# Status: Initialization template — candidate models and splits are not finalized.
+# ==============================================================================
+
+project:
+  name: "VOV-TopicLens"
+  full_name: "VOV TopicLens - AI-Powered Vietnamese Broadcast Topic Classification"
+  stage: "initialization"
+  target_completion: "2027-03"
+
+reproducibility:
+  seed: 42
+  deterministic_splitting: true
+
+paths:
+  raw_collector_data: "vov_data_collector/data"
+  interim_data: "data/interim"
+  processed_data: "data/processed"
+  gold_data: "data/gold"
+  silver_data: "data/silver"
+  splits_data: "data/splits"
+  artifacts: "artifacts"
+  logs: "logs"
+
+taxonomy:
+  status: "draft"
+  draft_path: "vov_taxonomy/taxonomy.yaml"
+  guideline_path: "vov_taxonomy/annotation_guideline.md"
+
+dataset:
+  splits:
+    gold_train: "data/splits/gold_train.jsonl"
+    gold_val: "data/splits/gold_val.jsonl"
+    gold_test: "data/splits/gold_test.jsonl"
+    unlabeled_pool: "data/splits/unlabeled_pool.jsonl"
+    silver_train: "data/splits/silver_train.jsonl"
+  leakage_guards:
+    group_by_duplicate_cluster: true
+    keep_original_and_edited_together: true
+    exclude_gold_test_from_prompt_tuning: true
+
+teacher:
+  status: "planned"
+  provider: "tbd"  # Candidates: local LLM runtime or organization-approved provider
+  model_name: "tbd"
+  prompt_version: "tbd"
+  output_format: "structured_json"
+
+student:
+  status: "planned"
+  track: "tbd"  # Candidates: baselines | encoder | generative | distillation
+  model_name: "tbd"
+  training_regime: "tbd"  # Candidates: gold_only | silver_only | gold_plus_silver
+
+evaluation:
+  status: "planned"
+  primary_metrics:
+    - "macro_f1"
+    - "weighted_f1"
+    - "accuracy"
+  efficiency_target: "cpu_inference"

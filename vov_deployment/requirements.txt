@@ -1,0 +1,11 @@
+# ==============================================================================
+# Phase 09: vov_deployment — Candidate Dependencies (Planned)
+# Status: Not yet implemented. Candidate packages only — not mandatory today.
+# ==============================================================================
+
+# fastapi>=0.111,<1            # Candidate lightweight REST API framework
+# pydantic>=2.7,<3             # Candidate request/response schema validation
+# uvicorn>=0.30,<1             # Candidate ASGI server
+# onnxruntime>=1.18,<2         # Candidate CPU inference runtime
+# optimum>=1.20,<2             # Candidate ONNX export/quantization tooling
+# streamlit>=1.36,<2           # Candidate internal demo UI

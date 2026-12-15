@@ -1,0 +1,158 @@
+# ==============================================================================
+# VOV-TopicLens Project-Wide .gitignore
+# Keep raw organizational data, credentials, runtime state, and model artifacts
+# strictly local and untracked.
+# ==============================================================================
+
+# --- Virtual Environments & Python Interpreters ---
+.venv/
+venv/
+env/
+ENV/
+**/.venv/
+**/venv/
+.python-version
+
+# --- Python Caches, Bytecode & Packaging ---
+__pycache__/
+**/__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg-info/
+.eggs/
+build/
+dist/
+pip-wheel-metadata/
+
+# --- Testing, Linting, Typechecking & Coverage ---
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.tox/
+.nox/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+
+# --- Jupyter Notebooks & Interactive Caches ---
+.ipynb_checkpoints/
+**/.ipynb_checkpoints/
+
+# --- IDE & OS Metadata ---
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# --- Environment Variables & Local Configurations ---
+.env
+.env.*
+!.env.example
+configs/*.local.yaml
+configs/*.local.yml
+configs/local.yaml
+configs/local.yml
+configs/secrets.*
+
+# --- Collector Runtime Config, Browser Profiles & Auth State ---
+selectors.json
+**/selectors.json
+playwright/.auth/
+.playwright/
+playwright-report/
+test-results/
+browser_profile/
+user_data_dir/
+storage_state.json
+*auth*.json
+*cookies*
+*token*
+*secret*
+*credential*
+*.pem
+*.key
+*.p12
+*.pfx
+
+# --- Raw & Processed Dataset Directories ---
+vov_data_collector/data/
+/data/
+data/interim/
+data/processed/
+data/gold/
+data/silver/
+data/splits/
+
+# --- Raw Audio Recordings & Transcript Documents ---
+*.mp3
+*.wav
+*.m4a
+*.ogg
+*.flac
+*.webm
+*.wma
+*.amr
+*.aiff
+*.docx
+*.doc
+
+# --- SQLite Databases, Download State & Manifests ---
+*.sqlite
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+*.sqlite3-journal
+*.db
+*.db-wal
+*.db-shm
+manifest.jsonl
+manifest.jsonl.tmp
+*.part
+*.tmp
+
+# --- Tabular & Serialized Dataset Exports ---
+*.jsonl
+*.csv
+*.tsv
+*.parquet
+*.feather
+*.arrow
+
+# Allowlist only explicitly reviewed synthetic test fixtures
+!tests/fixtures/synthetic/**
+
+# --- Logs ---
+/logs/
+*.log
+
+# --- Artifacts, Checkpoints, Predictions & Model Caches ---
+/artifacts/
+artifacts/models/
+artifacts/checkpoints/
+artifacts/predictions/
+artifacts/reports/
+*.pt
+*.pth
+*.bin
+*.safetensors
+*.onnx
+*.gguf
+*.ckpt
+*.h5
+.cache/
+hf_cache/
+transformers_cache/
+
+# --- Archives ---
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+*.7z
+*.rar

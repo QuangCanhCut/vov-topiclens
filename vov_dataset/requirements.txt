@@ -1,0 +1,10 @@
+# ==============================================================================
+# Phase 05: vov_dataset — Candidate Dependencies (Planned)
+# Status: Not yet implemented. Uncomment and pin versions when Phase 05 begins.
+# ==============================================================================
+
+# pandas>=2.2,<3               # Split metadata manipulation
+# pyarrow>=16.0                # Parquet dataset storage
+# pydantic>=2.7,<3             # Dataset & split schema enforcement
+# scikit-learn>=1.5,<2         # StratifiedGroupKFold / deterministic splitting
+# datasets>=2.20,<4            # Optional Hugging Face Dataset export

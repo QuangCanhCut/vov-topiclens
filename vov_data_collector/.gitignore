@@ -1,0 +1,7 @@
+.venv/
+data/
+selectors.json
+__pycache__/
+*.part
+*.sqlite3
+.env

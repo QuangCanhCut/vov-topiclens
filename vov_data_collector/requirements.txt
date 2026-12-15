@@ -1,0 +1,6 @@
+# Third-party runtime dependencies for Phase 01 (vov_data_collector).
+# Python standard-library modules (argparse, hashlib, json, pathlib, sqlite3,
+# sys, time, zipfile) are excluded intentionally.
+# Browser binaries are installed separately via:
+#   .\.venv\Scripts\python.exe -m playwright install chromium
+playwright>=1.51,<2

@@ -1,0 +1,15 @@
+# ==============================================================================
+# VOV-TopicLens Root Shared Runtime Dependencies
+# ==============================================================================
+# Keep dependencies modular by phase. Do NOT install Playwright, PyTorch,
+# Transformers, and FastAPI globally at the root unless required by active code.
+#
+# Currently active phase:
+#   - Phase 01 (vov_data_collector): see `vov_data_collector/requirements.txt`
+#     and install inside `vov_data_collector/.venv/`.
+#
+# Shared root runtime dependencies will be added here only when shared Python
+# packages across multiple implemented modules exist.
+#
+# For development, linting, and testing tools, install:
+#   pip install -r requirements-dev.txt
