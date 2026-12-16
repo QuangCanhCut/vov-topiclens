@@ -1,6 +1,6 @@
 # VOV Data Preprocessing (`vov_data_preprocessing`)
 
-**Trạng thái:** Đang triển khai — Đã hoàn tất Bước 1 (Foundation & Data Contracts), Bước 2 (Manifest Loading & File Integrity Verification) và Bước 3 (DOCX Extraction & Corruption Detection); Bước 4–7 ở trạng thái khung (skeleton) — Giai đoạn 02 của [VOV-TopicLens](../README.md)
+**Trạng thái:** Đang triển khai — Đã hoàn tất Bước 1 (Foundation & Data Contracts), Bước 2 (Manifest Loading & File Integrity Verification), Bước 3 (DOCX Extraction & Corruption Detection) và Bước 4 (Unicode NFC & Vietnamese Text Normalization); Bước 5–7 ở trạng thái khung (skeleton) — Giai đoạn 02 của [VOV-TopicLens](../README.md)
 
 ---
 
@@ -9,9 +9,9 @@
 `vov_data_preprocessing` chịu trách nhiệm chuyển đổi dữ liệu thô trong `vov_data_collector/data/` (truy cập **chỉ đọc tuyệt đối**) thành các bản ghi JSONL (và tùy chọn Parquet về sau) đã kiểm định, chuẩn hóa tiếng Việt, khử trùng lặp và đúng schema tại `data/interim/` và `data/processed/`.
 
 - **Hiện trạng đầu vào (Giai đoạn 01 — Hoàn tất):** Kho dữ liệu thô cục bộ hiện có **2.611 bản ghi** (`2.605` tệp `original` DOCX, `2.569` tệp `edited` DOCX, `2.151` tệp `audio`), kèm `state.sqlite3` và `manifest.jsonl` (mỗi dòng gồm `local_key`, `title`, `visible_cells` và `files` chứa `path`, `bytes`, `sha256`, `status`, `note`).
-- **Hiện trạng Giai đoạn 02 (Sau Bước 3):**
-  - **Đã triển khai hoàn chỉnh:** Môi trường `.venv/` tại gốc dự án, [`requirements.txt`](requirements.txt), [`configs/preprocessing.example.yaml`](../configs/preprocessing.example.yaml), [`__init__.py`](__init__.py) (lazy re-export theo PEP 562), [`config.py`](config.py) (nạp cấu hình nhiều tầng + bảo vệ đường dẫn & chống xung đột đầu ra), [`schemas.py`](schemas.py) (hợp đồng dữ liệu Pydantic + 28 cờ `QualityFlag`), [`schemas/preprocessed_record.schema.json`](../schemas/preprocessed_record.schema.json), [`io_manifest.py`](io_manifest.py) (đọc streaming `manifest.jsonl` chỉ đọc, kiểm tra an toàn đường dẫn, đối chiếu tồn tại/`bytes`/SHA-256 cho `original`/`edited`/`audio`, trích xuất `existing_category` và bàn giao `VerifiedManifestRecord`), [`docx_extractor.py`](docx_extractor.py) (trích xuất văn bản DOCX cho `original` và `edited` theo đúng thứ tự đoạn văn & bảng, kiểm định lại trước khi mở, phát hiện ZIP/XML hỏng, tài liệu rỗng và quá ngắn), CLI skeleton [`scripts/run_preprocessing.py`](../scripts/run_preprocessing.py) (`--help` và kiểm tra cấu hình), fixture tổng hợp [`tests/fixtures/synthetic/manifest_sample.jsonl`](../tests/fixtures/synthetic/manifest_sample.jsonl), cùng [`tests/preprocessing/conftest.py`](../tests/preprocessing/conftest.py), [`tests/preprocessing/test_config.py`](../tests/preprocessing/test_config.py), [`tests/preprocessing/test_schemas.py`](../tests/preprocessing/test_schemas.py), [`tests/preprocessing/test_io_manifest.py`](../tests/preprocessing/test_io_manifest.py) và [`tests/preprocessing/test_docx_extractor.py`](../tests/preprocessing/test_docx_extractor.py).
-  - **Mới ở trạng thái khung (skeleton — Bước 4–7):** [`normalizer.py`](normalizer.py), [`quality.py`](quality.py), [`deduplicator.py`](deduplicator.py), [`exporter.py`](exporter.py), [`pipeline.py`](pipeline.py) và 5 tệp kiểm thử tương ứng trong `tests/preprocessing/` (`test_normalizer.py`, `test_quality.py`, `test_deduplicator.py`, `test_exporter.py`, `test_pipeline_e2e.py`).
+- **Hiện trạng Giai đoạn 02 (Sau Bước 4):**
+  - **Đã triển khai hoàn chỉnh:** Môi trường `.venv/` tại gốc dự án, [`requirements.txt`](requirements.txt), [`configs/preprocessing.example.yaml`](../configs/preprocessing.example.yaml), [`__init__.py`](__init__.py) (lazy re-export theo PEP 562), [`config.py`](config.py) (nạp cấu hình nhiều tầng + bảo vệ đường dẫn & chống xung đột đầu ra), [`schemas.py`](schemas.py) (hợp đồng dữ liệu Pydantic + 28 cờ `QualityFlag`), [`schemas/preprocessed_record.schema.json`](../schemas/preprocessed_record.schema.json), [`io_manifest.py`](io_manifest.py) (đọc streaming `manifest.jsonl` chỉ đọc, kiểm tra an toàn đường dẫn, đối chiếu tồn tại/`bytes`/SHA-256 cho `original`/`edited`/`audio`, trích xuất `existing_category` và bàn giao `VerifiedManifestRecord`), [`docx_extractor.py`](docx_extractor.py) (trích xuất văn bản DOCX cho `original` và `edited` theo đúng thứ tự đoạn văn & bảng, chuyển tiếp `effective_text` cho tài liệu có bảng, kiểm định lại trước khi mở, phát hiện ZIP/XML hỏng, tài liệu rỗng và quá ngắn), [`normalizer.py`](normalizer.py) (chuẩn hóa Unicode NFC, ký tự ẩn/điều khiển, khoảng trắng/xuống dòng cho `title_normalized`, `original_basic_text`, `edited_basic_text`, helper `exact`/`near` cho Bước 6, tính lại 4 cờ phụ thuộc văn bản và adapter `InterimRecord` trong bộ nhớ), CLI skeleton [`scripts/run_preprocessing.py`](../scripts/run_preprocessing.py) (`--help` và kiểm tra cấu hình), fixture tổng hợp [`tests/fixtures/synthetic/manifest_sample.jsonl`](../tests/fixtures/synthetic/manifest_sample.jsonl), cùng [`tests/preprocessing/conftest.py`](../tests/preprocessing/conftest.py), [`tests/preprocessing/test_config.py`](../tests/preprocessing/test_config.py), [`tests/preprocessing/test_schemas.py`](../tests/preprocessing/test_schemas.py), [`tests/preprocessing/test_io_manifest.py`](../tests/preprocessing/test_io_manifest.py), [`tests/preprocessing/test_docx_extractor.py`](../tests/preprocessing/test_docx_extractor.py) và [`tests/preprocessing/test_normalizer.py`](../tests/preprocessing/test_normalizer.py).
+  - **Mới ở trạng thái khung (skeleton — Bước 5–7):** [`quality.py`](quality.py), [`deduplicator.py`](deduplicator.py), [`exporter.py`](exporter.py), [`pipeline.py`](pipeline.py) và 4 tệp kiểm thử tương ứng trong `tests/preprocessing/` (`test_quality.py`, `test_deduplicator.py`, `test_exporter.py`, `test_pipeline_e2e.py`).
 - **Vai trò chiến lược trong pipeline:**
   1. Cung cấp dữ liệu sạch cùng thống kê thiếu/lỗi làm đầu vào trực tiếp cho **Giai đoạn 03 (EDA)** nhằm tạo bằng chứng thực nghiệm chốt Taxonomy v1.0 ở **Giai đoạn 04**.
   2. Sinh trường `duplicate_cluster_id` tất định và gắn chặt cặp transcript `original` ↔ `edited` theo `local_key`, bảo đảm **Giai đoạn 05** chia tập `Gold Train/Val/Test` và `Unlabeled Pool` không bị rò rỉ dữ liệu.
@@ -202,11 +202,41 @@ for extracted in step3_result.records:
     )
 ```
 
-### Ba mức chuẩn hóa văn bản (`normalizer.py`) & Quy ước chỉ số (`quality.py`)
-1. `normalize_display_text`: Chuẩn hóa Unicode **NFC**, xuống dòng, ký tự điều khiển/zero-width và khoảng trắng thừa; **giữ nguyên chữ hoa/thường, dấu câu và lỗi ASR** trên `original_text`.
-2. `normalize_for_exact_dedup`: NFC + chữ thường + gom khoảng trắng, **giữ nguyên dấu câu** để tính `exact_text_hash` (SHA-256).
-3. `normalize_for_near_dedup`: Tùy chọn lược dấu câu (`strip_punctuation_for_near_dedup`) riêng cho shingling MinHash và `rapidfuzz`.
-4. **Chỉ số chất lượng:** `word_count_*` là đếm từ mức word/khoảng trắng (không phải subword token của PhoBERT/Encoder); `pair_char_similarity = fuzz.ratio(original, edited) / 100.0`; `pair_cer_proxy` và `pair_wer_proxy` lấy `edited` làm reference (có thể `> 1.0`); mẫu số bằng `0` hoặc thiếu một bên thì các chỉ số liên quan nhận `None`.
+### Quy tắc Chuẩn hóa Unicode NFC & Văn bản Tiếng Việt (`normalizer.py` — Bước 4)
+
+- **API công khai (thuần, tất định, không phụ thuộc locale/CWD, không I/O):**
+  - Chuẩn hóa chuỗi thuần: `normalize_basic_text(text)` (alias `normalize_display_text`), `normalize_title(title)`, `normalize_for_exact_match(text)` (alias `normalize_for_exact_dedup`), `normalize_for_near_match(text, *, strip_punctuation=True)` (alias `normalize_for_near_dedup`).
+  - Chuẩn hóa cấp bản ghi & streaming: `normalize_record(record, config) -> NormalizedRecord`, `iter_normalized_records(records, config, ...) -> Iterator[NormalizedRecord]`, `normalize_extraction_result(extraction_result, config) -> NormalizationResult`.
+  - Adapter `InterimRecord` trong bộ nhớ (chưa ghi đĩa Bước 7): `InterimRunContext`, `to_interim_record(record, run_context=...) -> InterimRecord`, `build_interim_records(result) -> list[InterimRecord]`. Cả hai adapter đều từ chối khi thiếu `run_context`, `manifest_status != "ok"`, `manifest_completion_status == "incomplete"`, `requires_reverification=True`, hoặc thiếu `source_manifest_sha256`; chỉ cho phép lượt `official_complete` (`is_official_eligible=True`) hoặc lượt trial hợp lệ (`trial_scope_ok`, giữ nguyên `is_trial_run` và `skip_sha256_used`).
+- **Bảng quy tắc chuẩn hóa Unicode, ký tự ẩn & khoảng trắng (chính sách kỹ thuật Bước 4):**
+
+| Mức xử lý / Nhóm ký tự | Quy tắc áp dụng | Thành phần giữ nguyên tuyệt đối |
+| --- | --- | --- |
+| **Xuống dòng** | Đổi `CRLF` (`\r\n`) → `\n` trước; đổi `CR` (`\r`), `NEL` (`U+0085`), `U+2028`, `U+2029` → `\n` | Ranh giới đoạn `\n` giữa các đoạn (tối đa 1 dòng trắng liên tiếp; bỏ dòng trắng đầu/cuối) |
+| **Ký tự xóa hẳn** | Xóa BOM (`U+FEFF`) và soft hyphen (`U+00AD`) | — |
+| **Ký tự đổi thành space `" "` (tránh dính từ)** | Tab (`\t`), `U+200B`, NBSP (`U+00A0`), narrow NBSP (`U+202F`), khoảng trắng ngang Unicode (`Zs`) và ký tự điều khiển (`Cc`) còn lại | **Không** xóa hàng loạt `Cf`/`Mn`/`Mc`; giữ nguyên `ZWJ` (`U+200D`), `ZWNJ` (`U+200C`), variation selector, emoji |
+| **Unicode Normalization** | Áp dụng `unicodedata.normalize("NFC", ...)` sau bước dọn ký tự ẩn để ghép dấu tổ hợp đứng cạnh nhau (ví dụ `a\ufeff\u0301` → `á`) | Không dùng `NFKC`/`NFKD`, không chuyển ASCII, không đổi vị trí dấu thanh |
+| **Khoảng trắng & tiêu đề** | Gom khoảng trắng ngang liên tiếp thành `" "`, trim đầu/cuối từng dòng. `normalize_title` dồn về 1 dòng | Chữ hoa/thường, dấu tiếng Việt, dấu câu, URL, email, số thập phân, ký hiệu tiền tệ và **toàn bộ lỗi ASR / lặp từ ASR** |
+| **Exact Match (hỗ trợ Bước 6)** | Từ `basic`: đổi `\n` → `" "`, gom khoảng trắng, `.lower()` (không dùng `casefold`), bảo đảm NFC | Giữ nguyên dấu câu, số, ký hiệu; chuỗi chỉ còn trống trả về `""` (Bước 6 phải bỏ qua chuỗi rỗng) |
+| **Near Match (hỗ trợ Bước 6)** | Từ `exact`: nếu `strip_punctuation=True`, thay từng ký tự Unicode nhóm `P*` bằng `" "` rồi gom lại; nếu `False`, giữ nguyên `exact` | Giữ nhóm ký hiệu `S*` (như `+`, `₫`), không ghi đè `basic` hoặc `raw` |
+
+- **Bảo toàn trường, tính lại cờ & xử lý bảng DOCX:**
+  - **Giữ nguyên hoàn toàn:** `title_raw`, `original_raw_text`, `edited_raw_text`, trạng thái `FileVerificationState` (không đổi `extraction_succeeded` nếu `basic` thành rỗng/ngắn), `original_outcome`/`edited_outcome`, `audio_file`, cùng các cờ Bước 2–3 (`missing_*`, `unavailable_*`, `error_*`, `file_not_found_*`, `size_mismatch_*`, `sha256_mismatch_*`, `corrupt_*_docx`).
+  - **Tính lại ở Bước 4:** Chỉ xóa và tính lại `empty_original`, `empty_edited`, `too_short_original`, `too_short_edited` theo `len()` Python trên chuỗi NFC hữu ích so với `quality.min_char_length` (mặc định `50`).
+  - **Xử lý bẫy bảng DOCX (`effective_text`):** Bước 3 chuyển tiếp trường tùy chọn `original_effective_text` / `edited_effective_text` chỉ cho tài liệu có bảng (`str`, kể cả `""` với bảng toàn ô trống; `None` với tài liệu thuần đoạn văn). Bước 4 kiểm tra bằng `is not None`: với bảng toàn ô trống (`effective_basic == ""`), `basic_text` nhận `""` và gắn `empty_*`; với bảng có chữ, `basic_text` giữ bản trình bày hàng/ô đã làm sạch nhưng cờ `too_short_*` đo trên `effective_basic` (không tính `table_cell_separator`). Khi đọc từ cache cũ (`--from-interim` ở Bước 7) chưa có `effective_text` và đã mang `outcome="empty"`, hệ thống không phục hồi chữ từ dấu `"|"`; lưu ý cho Bước 7 cần lưu thêm thông tin bảng/hiệu lực nếu muốn đổi `min_char_length` khi chạy `--from-interim` mà không đọc lại DOCX.
+- **Ví dụ Raw → Basic → Exact → Near (dữ liệu tổng hợp):**
+
+```text
+raw   : "  VOV\tHa\u0300\u00a0No\u0323\u0302i: ngân hàng nhà nức công bố lải xuất xuất!\r\n\r\n\r\nVN-Index: +1,2%  "
+basic : "VOV Hà Nội: ngân hàng nhà nức công bố lải xuất xuất!\n\nVN-Index: +1,2%"
+exact : "vov hà nội: ngân hàng nhà nức công bố lải xuất xuất! vn-index: +1,2%"
+near  : "vov hà nội ngân hàng nhà nức công bố lải xuất xuất vn index +1 2"   (strip_punctuation=True)
+```
+
+- **Chưa áp dụng ở Bước 4 (dành cho Bước 5–7):** Không sửa chính tả/ASR, không xóa lặp từ, không tự xóa template lời dẫn chưa có bằng chứng EDA, không tính CER/WER/metrics (Bước 5), không tính `exact_text_hash`/MinHash/LSH (Bước 6), không ghi JSONL/Parquet hay CLI `--from-interim` (Bước 7).
+
+### Quy ước chỉ số chất lượng (`quality.py` — Bước 5)
+- **Chỉ số chất lượng:** `word_count_*` là đếm từ mức word/khoảng trắng (không phải subword token của PhoBERT/Encoder); `pair_char_similarity = fuzz.ratio(original, edited) / 100.0`; `pair_cer_proxy` và `pair_wer_proxy` lấy `edited` làm reference (có thể `> 1.0`); mẫu số bằng `0` hoặc thiếu một bên thì các chỉ số liên quan nhận `None`.
 
 ---
 
@@ -230,9 +260,9 @@ for extracted in step3_result.records:
 - [x] Gắn `quality_flags` chuẩn hóa (`corrupt_original_docx`, `corrupt_edited_docx`, `empty_original`, `empty_edited`, `too_short_original`, `too_short_edited`...).
 
 ### Bước 4: Chuẩn hóa Unicode & Văn bản tiếng Việt (`normalizer.py`)
-- [ ] Triển khai `normalize_display_text`: chuẩn hóa Unicode NFC, làm sạch khoảng trắng thừa, ký tự điều khiển (`\u200b`, `\u00a0`) và dấu xuống dòng mà vẫn giữ nguyên tín hiệu nội dung và đặc trưng lỗi ASR.
-- [ ] Triển khai `normalize_for_exact_dedup`: NFC + chữ thường + gom khoảng trắng (giữ nguyên dấu câu).
-- [ ] Triển khai `normalize_for_near_dedup`: hỗ trợ tùy chọn lược dấu câu cho bước shingling/so khớp mờ.
+- [x] Triển khai `normalize_basic_text` / `normalize_display_text` và `normalize_title`: chuẩn hóa Unicode NFC, làm sạch khoảng trắng thừa, ký tự ẩn/điều khiển (`\u200b`, `\u00a0`, `\ufeff`, `\u00ad`) và dấu xuống dòng mà vẫn giữ nguyên tín hiệu nội dung và đặc trưng lỗi ASR.
+- [x] Triển khai `normalize_for_exact_match` / `normalize_for_exact_dedup`: NFC + chữ thường + gom khoảng trắng (giữ nguyên dấu câu).
+- [x] Triển khai `normalize_for_near_match` / `normalize_for_near_dedup`: hỗ trợ tùy chọn lược dấu câu `P*` cho bước shingling/so khớp mờ, cùng chuẩn hóa cấp bản ghi (`normalize_record`, `iter_normalized_records`) và tính lại cờ `empty_*` / `too_short_*`.
 
 ### Bước 5: Căn chỉnh cặp `original` ↔ `edited` & Tính chỉ số chất lượng (`quality.py`)
 - [ ] Ghép cặp `original` (ASR) và `edited` theo cùng `local_key`, xử lý đầy đủ mọi tổ hợp thiếu một trong hai bản.

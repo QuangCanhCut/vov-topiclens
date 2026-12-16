@@ -1400,3 +1400,70 @@ def test_p1_source_changed_metadata_consistency_and_immutability(
     assert rec.edited_outcome == "extracted"
     assert rec.edited_raw_text is not None
     assert rec.edited_file.extraction_succeeded is True
+
+
+def test_effective_text_forwarding_distinguishes_tables_from_paragraphs(
+    tmp_repo: Path,
+) -> None:
+    """Chuyển tiếp effective_text cho tài liệu có bảng và giữ None cho tài liệu thuần đoạn văn."""
+    raw_dir = tmp_repo / "vov_data_collector" / "data"
+    cfg = _load_tmp_config(tmp_repo)
+
+    # 1. Bảng 2x2 toàn ô trống -> original_effective_text == ""
+    blank_tbl_doc = docx.Document()
+    blank_tbl_doc.add_table(rows=2, cols=2)
+    blank_tbl_bytes = _save_doc_bytes(blank_tbl_doc)
+
+    # 2. Tài liệu thuần đoạn văn chứa chữ " | \n | " -> original_effective_text is None
+    pure_para_bytes = _make_valid_docx_bytes(" | \n | ")
+
+    # 3. Tài liệu có đoạn văn + bảng có chữ -> original_effective_text không chứa separator nhân tạo
+    mixed_doc = docx.Document()
+    mixed_doc.add_paragraph("Đoạn mở đầu")
+    mixed_tbl = mixed_doc.add_table(rows=1, cols=2)
+    mixed_tbl.cell(0, 0).text = "Ô một"
+    mixed_tbl.cell(0, 1).text = "Ô hai"
+    mixed_bytes = _save_doc_bytes(mixed_doc)
+
+    _write_docx_bytes(raw_dir / "original/blank_tbl.docx", blank_tbl_bytes)
+    _write_docx_bytes(raw_dir / "original/pure_para.docx", pure_para_bytes)
+    _write_docx_bytes(raw_dir / "original/mixed.docx", mixed_bytes)
+
+    rec_blank = extract_record_docx(
+        _make_verified_record(
+            "e10000000000000000000001",
+            original_file=_make_ok_state_for_bytes(
+                "original/blank_tbl.docx", blank_tbl_bytes
+            ),
+        ),
+        raw_data_dir=raw_dir,
+        config=cfg,
+    )
+    assert rec_blank.original_raw_text == " | \n | "
+    assert rec_blank.original_effective_text == ""
+    assert rec_blank.original_outcome == "empty"
+
+    rec_para = extract_record_docx(
+        _make_verified_record(
+            "e10000000000000000000002",
+            original_file=_make_ok_state_for_bytes(
+                "original/pure_para.docx", pure_para_bytes
+            ),
+        ),
+        raw_data_dir=raw_dir,
+        config=cfg,
+    )
+    assert rec_para.original_raw_text == " | \n | "
+    assert rec_para.original_effective_text is None
+    assert rec_para.original_outcome == "too_short"
+
+    rec_mixed = extract_record_docx(
+        _make_verified_record(
+            "e10000000000000000000003",
+            original_file=_make_ok_state_for_bytes("original/mixed.docx", mixed_bytes),
+        ),
+        raw_data_dir=raw_dir,
+        config=cfg,
+    )
+    assert rec_mixed.original_raw_text == "Đoạn mở đầu\nÔ một | Ô hai"
+    assert rec_mixed.original_effective_text == "Đoạn mở đầu\nÔ một Ô hai"

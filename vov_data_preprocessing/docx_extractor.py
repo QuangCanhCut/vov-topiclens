@@ -180,6 +180,7 @@ class DocxFileExtractionResult(BaseModel):
     kind: DocxKind
     file_state: FileVerificationState
     raw_text: str | None = None
+    effective_text: str | None = None
     outcome: DocxOutcome
     added_flags: list[QualityFlag] = Field(default_factory=list)
     skip_reason: DocxSkipReason | None = None
@@ -196,8 +197,10 @@ class DocxFileExtractionResult(BaseModel):
     @model_validator(mode="after")
     def _validate_result_invariants(self) -> DocxFileExtractionResult:
         if self.outcome == "skipped":
-            if self.raw_text is not None:
-                raise ValueError("raw_text must be None when outcome is 'skipped'.")
+            if self.raw_text is not None or self.effective_text is not None:
+                raise ValueError(
+                    "raw_text and effective_text must be None when outcome is 'skipped'."
+                )
             if self.file_state.extraction_succeeded is not None:
                 raise ValueError(
                     "file_state.extraction_succeeded must be None when outcome is 'skipped'."
@@ -214,9 +217,9 @@ class DocxFileExtractionResult(BaseModel):
                     f"file_state.extraction_succeeded must be True when outcome is {self.outcome!r}."
                 )
         else:
-            if self.raw_text is not None:
+            if self.raw_text is not None or self.effective_text is not None:
                 raise ValueError(
-                    f"raw_text must be None when outcome is {self.outcome!r}."
+                    f"raw_text and effective_text must be None when outcome is {self.outcome!r}."
                 )
             if self.file_state.extraction_succeeded is not False:
                 raise ValueError(
@@ -254,6 +257,8 @@ class ExtractedDocxRecord(BaseModel):
 
     original_raw_text: str | None = None
     edited_raw_text: str | None = None
+    original_effective_text: str | None = None
+    edited_effective_text: str | None = None
 
     original_outcome: DocxOutcome
     edited_outcome: DocxOutcome
@@ -1170,8 +1175,8 @@ def _extract_docx_payload(
     payload: bytes,
     *,
     table_cell_separator: str = " | ",
-) -> tuple[str, str]:
-    """Parse payload DOCX và trả về `(raw_text, effective_text_without_separators)`."""
+) -> tuple[str, str, bool]:
+    """Parse payload DOCX và trả về `(raw_text, effective_text_without_separators, has_tables)`."""
     if not isinstance(table_cell_separator, str):
         raise TypeError("table_cell_separator must be a str.")
 
@@ -1187,19 +1192,20 @@ def _extract_docx_payload(
 
     raw_blocks: list[str] = []
     effective_blocks: list[str] = []
+    has_tables = False
     for block in _iter_block_items(doc):
         if isinstance(block, Paragraph):
             text = _read_paragraph_text(block)
             raw_blocks.append(text)
-            if text.strip():
-                effective_blocks.append(text)
+            effective_blocks.append(text)
         elif isinstance(block, Table):
+            has_tables = True
             tbl_raw, tbl_effective = _extract_table_block(block, table_cell_separator)
             raw_blocks.append(tbl_raw)
             if tbl_effective:
                 effective_blocks.append(tbl_effective)
 
-    return "\n".join(raw_blocks), "\n".join(effective_blocks)
+    return "\n".join(raw_blocks), "\n".join(effective_blocks), has_tables
 
 
 def extract_docx_text(
@@ -1219,7 +1225,7 @@ def extract_docx_text(
     else:
         raise TypeError("docx_path must be a Path or a binary file-like object.")
 
-    raw_text, _ = _extract_docx_payload(
+    raw_text, _, _ = _extract_docx_payload(
         payload, table_cell_separator=table_cell_separator
     )
     return raw_text
@@ -1333,7 +1339,7 @@ def extract_verified_docx_file(
     verified_state = read_result.file_state
 
     try:
-        raw_text, effective_text = _extract_docx_payload(
+        raw_text, effective_text, has_tables = _extract_docx_payload(
             payload, table_cell_separator=table_cell_separator
         )
     except DocxExtractionError as exc:
@@ -1352,6 +1358,7 @@ def extract_verified_docx_file(
             kind=kind,
             file_state=corrupt_state,
             raw_text=None,
+            effective_text=None,
             outcome="corrupt",
             added_flags=[_CORRUPT_FLAG_BY_KIND[kind]],
             skip_reason=None,
@@ -1370,6 +1377,7 @@ def extract_verified_docx_file(
         kind=kind,
         file_state=ok_state,
         raw_text=raw_text,
+        effective_text=effective_text if has_tables else None,
         outcome=outcome,
         added_flags=added_flags,
         skip_reason=None,
@@ -1431,6 +1439,8 @@ def extract_record_docx(
         audio_file=audio_copy,
         original_raw_text=orig_result.raw_text,
         edited_raw_text=edited_result.raw_text,
+        original_effective_text=orig_result.effective_text,
+        edited_effective_text=edited_result.effective_text,
         original_outcome=orig_result.outcome,
         edited_outcome=edited_result.outcome,
         original_skip_reason=orig_result.skip_reason,
