@@ -18,16 +18,24 @@ Nhiệm vụ của file này:
 
 from __future__ import annotations
 
+import base64
+import binascii
+import codecs
+import email.parser
+import email.policy
 import hashlib
 import io
 import logging
 import os
+import quopri
+import re
 import stat
 import struct
 import zipfile
 import zlib
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
+from email.message import Message
 from pathlib import Path
 from typing import Any, BinaryIO, Literal
 
@@ -39,6 +47,7 @@ from docx.oxml.ns import qn
 from docx.table import Table, _Cell
 from docx.text.paragraph import Paragraph
 from lxml import etree
+from lxml import html as lxml_html
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from vov_data_preprocessing.config import PreprocessingConfig
@@ -61,9 +70,97 @@ LOGGER = logging.getLogger(__name__)
 
 DOCX_KINDS: tuple[DocxKind, ...] = ("original", "edited")
 DEFAULT_MAX_DOCX_BYTES: int = 50 * 1024 * 1024  # 50 MiB
+_MAX_ALTCHUNK_PARTS: int = 64
+_MAX_ALTCHUNK_PART_BYTES: int = 20 * 1024 * 1024  # 20 MiB mỗi phần nhúng
+_MAX_ALTCHUNK_TOTAL_BYTES: int = 50 * 1024 * 1024  # 50 MiB tổng phần nhúng mỗi DOCX
+_MAX_MIME_PARTS: int = 128
+_MAX_HTML_DEPTH: int = 256
 _READ_CHUNK_SIZE: int = 1024 * 1024  # 1 MiB
 _CONTENT_TYPES_NS = "http://schemas.openxmlformats.org/package/2006/content-types"
 _RELATIONSHIPS_NS = "http://schemas.openxmlformats.org/package/2006/relationships"
+_OFFICE_DOCUMENT_REL_TYPE = (
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument"
+)
+_AFCHUNK_REL_TYPE = (
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/aFChunk"
+)
+
+_MHTML_CONTENT_TYPES = frozenset({"message/rfc822", "multipart/related"})
+_HTML_CONTENT_TYPES = frozenset({"text/html", "application/xhtml+xml"})
+_MIME_CONTAINER_TYPES = frozenset(
+    {"multipart/related", "multipart/alternative", "multipart/mixed"}
+)
+_SAFE_PASSTHROUGH_CTES = frozenset({"", "7bit", "8bit", "binary"})
+
+_HTML_SKIP_TAGS = frozenset(
+    {
+        "head",
+        "title",
+        "style",
+        "script",
+        "noscript",
+        "template",
+        "meta",
+        "link",
+        "iframe",
+        "object",
+        "embed",
+        "svg",
+        "math",
+        "canvas",
+        "audio",
+        "video",
+    }
+)
+_HTML_BLOCK_TAGS = frozenset(
+    {
+        "address",
+        "article",
+        "aside",
+        "blockquote",
+        "dd",
+        "details",
+        "dialog",
+        "div",
+        "dl",
+        "dt",
+        "fieldset",
+        "figcaption",
+        "figure",
+        "footer",
+        "form",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+        "header",
+        "hgroup",
+        "hr",
+        "li",
+        "main",
+        "nav",
+        "ol",
+        "p",
+        "pre",
+        "section",
+        "summary",
+        "ul",
+    }
+)
+
+_INVALID_QP_RE = re.compile(rb"=(?![0-9A-Fa-f]{2}|\r?\n)")
+_META_CHARSET_RE = re.compile(
+    r"""<meta\b[^>]*\bcharset\s*=\s*["']?\s*([A-Za-z0-9._-]+)""",
+    re.IGNORECASE,
+)
+_XML_ENCODING_RE = re.compile(
+    r"""<\?xml\b[^>]*\bencoding\s*=\s*["']([A-Za-z0-9._-]+)["']""",
+    re.IGNORECASE,
+)
+_DISPLAY_NONE_RE = re.compile(r"(?:^|;)\s*display\s*:\s*none\b", re.IGNORECASE)
+_STYLE_INLINE_WHITESPACE = " \t\r\n"
 
 DocxKind = Literal["original", "edited"]
 SourceChangeReason = Literal[
@@ -909,6 +1006,10 @@ def _validate_opc_package_xml(payload: bytes) -> None:
                         "DOCX relationships XML has an invalid root element.",
                         is_corrupt=True,
                     )
+                rel_prefix, rel_sep, rel_tail = rel_name.rpartition("/_rels/")
+                base_part = (
+                    f"{rel_prefix}/{rel_tail.removesuffix('.rels')}" if rel_sep else ""
+                )
                 for child in rel_root:
                     if child.tag == rel_item_tag:
                         rel_id = child.get("Id")
@@ -920,6 +1021,16 @@ def _validate_opc_package_xml(payload: bytes) -> None:
                                 "DOCX relationship entry is missing required attributes.",
                                 is_corrupt=True,
                             )
+                        if rel_type == _AFCHUNK_REL_TYPE:
+                            if (
+                                child.get("TargetMode") or "Internal"
+                            ).casefold() == "external":
+                                raise DocxExtractionError(
+                                    "invalid_docx_structure",
+                                    "External w:altChunk relationship targets are forbidden.",
+                                    is_corrupt=True,
+                                )
+                            _resolve_opc_target(base_part, rel_target)
     except (
         zipfile.BadZipFile,
         zipfile.LargeZipFile,
@@ -983,23 +1094,807 @@ def _open_docx_document(stream: BinaryIO) -> DocumentObject:
         ) from None
 
 
-def _iter_block_items(container: DocumentObject | _Cell) -> Iterator[Paragraph | Table]:
-    """Duyệt các block trực tiếp (`Paragraph` và `Table`) đúng thứ tự thân tài liệu/ô."""
-    inner_content = getattr(container, "iter_inner_content", None)
-    if callable(inner_content):
-        yield from inner_content()
-        return
+@dataclass(frozen=True)
+class _AltChunkBlock:
+    """Đại diện khối `<w:altChunk r:id="..."/>` theo đúng thứ tự trong XML Word."""
 
-    # Fallback OOXML trực tiếp cho phiên bản python-docx thiếu iter_inner_content().
+    rel_id: str | None
+
+
+@dataclass(frozen=True)
+class _OpcRelationship:
+    """Thông tin một quan hệ OPC đã phân giải từ tệp `.rels`."""
+
+    rel_type: str
+    target: str
+    target_mode: str | None
+
+
+def _iter_block_items(
+    container: DocumentObject | _Cell,
+) -> Iterator[Paragraph | Table | _AltChunkBlock]:
+    """Duyệt các block trực tiếp (`Paragraph`, `Table`, `_AltChunkBlock`) đúng thứ tự XML."""
+    alt_chunk_tag = qn("w:altChunk")
+    p_tag = qn("w:p")
+    tbl_tag = qn("w:tbl")
+    rel_attr = qn("r:id")
+
     if hasattr(container, "_tc"):
         parent_elm = container._tc
     else:
-        parent_elm = container.element.body
+        body = getattr(container.element, "body", None)
+        if body is None:
+            inner_content = getattr(container, "iter_inner_content", None)
+            if callable(inner_content):
+                yield from inner_content()
+            return
+        parent_elm = body
+
     for child in parent_elm.iterchildren():
-        if child.tag == qn("w:p"):
+        tag = child.tag
+        if tag == p_tag:
             yield Paragraph(child, container)
-        elif child.tag == qn("w:tbl"):
+        elif tag == tbl_tag:
             yield Table(child, container)
+        elif tag == alt_chunk_tag:
+            yield _AltChunkBlock(rel_id=child.get(rel_attr))
+
+
+def _resolve_opc_target(base_part_path: str, target: str) -> str:
+    """Giải quyết `Target` nội bộ theo quy tắc OPC, chặn URL ngoài và thoát khỏi gói ZIP."""
+    if not target or "\x00" in target or "\\" in target or ":" in target:
+        raise DocxExtractionError(
+            "invalid_docx_structure",
+            "DOCX altChunk relationship target is empty or uses an invalid URI/path.",
+            is_corrupt=True,
+        )
+
+    if target.startswith("/"):
+        raw_segments = target.lstrip("/").split("/")
+    else:
+        base_dir = base_part_path.rpartition("/")[0]
+        base_segments = [seg for seg in base_dir.split("/") if seg]
+        raw_segments = base_segments + target.split("/")
+
+    stack: list[str] = []
+    for seg in raw_segments:
+        if not seg or seg == ".":
+            continue
+        if seg == "..":
+            if not stack:
+                raise DocxExtractionError(
+                    "invalid_docx_structure",
+                    "DOCX altChunk relationship target escapes package root.",
+                    is_corrupt=True,
+                )
+            stack.pop()
+        else:
+            stack.append(seg)
+
+    if not stack or target.endswith("/"):
+        raise DocxExtractionError(
+            "invalid_docx_structure",
+            "DOCX altChunk relationship target does not resolve to a package file.",
+            is_corrupt=True,
+        )
+    return "/".join(stack)
+
+
+def _split_media_type(raw_content_type: str) -> tuple[str, str | None]:
+    """Tách media type và tham số `charset` (nếu có) từ header `[Content_Types].xml`."""
+    parts = [segment.strip() for segment in raw_content_type.split(";")]
+    media_type = parts[0].casefold()
+    charset: str | None = None
+    for param in parts[1:]:
+        if "=" in param:
+            key, _, val = param.partition("=")
+            if key.strip().casefold() == "charset":
+                cleaned = val.strip().strip('"').strip("'")
+                if cleaned:
+                    charset = cleaned
+    return media_type, charset
+
+
+class _AltChunkContext:
+    """Bộ giải mã `w:altChunk` khép kín từ `payload` bytes đã kiểm định, không đọc lại đĩa."""
+
+    def __init__(self, payload: bytes) -> None:
+        self._payload = payload
+        self._zip: zipfile.ZipFile | None = None
+        self._info_by_name: dict[str, zipfile.ZipInfo] = {}
+        self._main_part_path = "word/document.xml"
+        self._rels: dict[str, _OpcRelationship] = {}
+        self._duplicate_rids: set[str] = set()
+        self._override_types: dict[str, tuple[str, str | None]] = {}
+        self._default_types: dict[str, tuple[str, str | None]] = {}
+        self._parts_seen = 0
+        self._total_bytes_read = 0
+        self._initialized = False
+
+    def close(self) -> None:
+        if self._zip is not None:
+            self._zip.close()
+            self._zip = None
+
+    def _ensure_initialized(self) -> None:
+        if self._initialized:
+            return
+        try:
+            zf = zipfile.ZipFile(io.BytesIO(self._payload), "r")
+        except (
+            zipfile.BadZipFile,
+            zipfile.LargeZipFile,
+            zlib.error,
+            EOFError,
+            struct.error,
+        ):
+            raise DocxExtractionError(
+                "corrupt_zip",
+                "File is not a valid ZIP/OPC archive.",
+                is_corrupt=True,
+            ) from None
+
+        self._zip = zf
+        self._info_by_name = {info.filename: info for info in zf.infolist()}
+
+        # Đọc bảng Content-Types
+        ct_bytes = self._read_zip_member_bytes(
+            "[Content_Types].xml", max_bytes=DEFAULT_MAX_DOCX_BYTES
+        )
+        ct_root = _parse_opc_xml(ct_bytes)
+        override_tag = f"{{{_CONTENT_TYPES_NS}}}Override"
+        default_tag = f"{{{_CONTENT_TYPES_NS}}}Default"
+        for child in ct_root:
+            if child.tag == override_tag:
+                part_name = child.get("PartName")
+                raw_ct = child.get("ContentType")
+                if part_name and raw_ct:
+                    self._override_types[part_name.lstrip("/").casefold()] = (
+                        _split_media_type(raw_ct)
+                    )
+            elif child.tag == default_tag:
+                ext = child.get("Extension")
+                raw_ct = child.get("ContentType")
+                if ext and raw_ct:
+                    self._default_types[ext.lstrip(".").casefold()] = _split_media_type(
+                        raw_ct
+                    )
+
+        # Xác định part tài liệu chính từ `_rels/.rels`
+        if "_rels/.rels" in self._info_by_name:
+            pkg_rels_bytes = self._read_zip_member_bytes(
+                "_rels/.rels", max_bytes=DEFAULT_MAX_DOCX_BYTES
+            )
+            pkg_rels_root = _parse_opc_xml(pkg_rels_bytes)
+            for child in pkg_rels_root:
+                if (
+                    child.tag == f"{{{_RELATIONSHIPS_NS}}}Relationship"
+                    and child.get("Type") == _OFFICE_DOCUMENT_REL_TYPE
+                    and child.get("TargetMode", "Internal").casefold() != "external"
+                ):
+                    target = child.get("Target")
+                    if target:
+                        candidate = _resolve_opc_target("", target)
+                        if candidate in self._info_by_name:
+                            self._main_part_path = candidate
+                            break
+
+        # Đọc tệp `.rels` tương ứng của tài liệu chính
+        parent_dir, _, doc_name = self._main_part_path.rpartition("/")
+        doc_rels_path = (
+            f"{parent_dir}/_rels/{doc_name}.rels"
+            if parent_dir
+            else f"_rels/{doc_name}.rels"
+        )
+        if doc_rels_path in self._info_by_name:
+            doc_rels_bytes = self._read_zip_member_bytes(
+                doc_rels_path, max_bytes=DEFAULT_MAX_DOCX_BYTES
+            )
+            doc_rels_root = _parse_opc_xml(doc_rels_bytes)
+            rel_tag = f"{{{_RELATIONSHIPS_NS}}}Relationship"
+            for child in doc_rels_root:
+                if child.tag != rel_tag:
+                    continue
+                rid = child.get("Id")
+                rel_type = child.get("Type")
+                target = child.get("Target")
+                target_mode = child.get("TargetMode")
+                if not rid or not rel_type or not target:
+                    continue
+                if rid in self._rels:
+                    self._duplicate_rids.add(rid)
+                else:
+                    self._rels[rid] = _OpcRelationship(
+                        rel_type=rel_type,
+                        target=target,
+                        target_mode=target_mode,
+                    )
+
+        self._initialized = True
+
+    def _read_zip_member_bytes(self, part_name: str, *, max_bytes: int) -> bytes:
+        assert self._zip is not None
+        info = self._info_by_name.get(part_name)
+        if info is None:
+            raise DocxExtractionError(
+                "missing_docx_part",
+                "DOCX package is missing a referenced internal part.",
+                is_corrupt=True,
+            )
+        if info.file_size > max_bytes:
+            raise DocxExtractionError(
+                "file_too_large",
+                "DOCX internal part exceeds the configured maximum size limit.",
+                is_corrupt=False,
+            )
+        try:
+            with self._zip.open(info, "r") as stream:
+                return _read_bounded_binary_stream(stream, max_docx_bytes=max_bytes)
+        except DocxExtractionError:
+            raise
+        except (
+            zipfile.BadZipFile,
+            zipfile.LargeZipFile,
+            zlib.error,
+            EOFError,
+            struct.error,
+            RuntimeError,
+        ):
+            raise DocxExtractionError(
+                "corrupt_zip",
+                "Failed to decompress embedded part from DOCX ZIP archive.",
+                is_corrupt=True,
+            ) from None
+
+    def _lookup_content_type(self, part_name: str) -> tuple[str | None, str | None]:
+        override = self._override_types.get(part_name.casefold())
+        if override is not None:
+            return override
+        leaf = part_name.rsplit("/", 1)[-1]
+        if "." in leaf:
+            ext = leaf.rsplit(".", 1)[-1].casefold()
+            default_ct = self._default_types.get(ext)
+            if default_ct is not None:
+                return default_ct
+        return None, None
+
+    def extract_altchunk(
+        self,
+        block: _AltChunkBlock,
+        *,
+        table_cell_separator: str,
+    ) -> tuple[str, str, bool]:
+        self._ensure_initialized()
+        if self._parts_seen >= _MAX_ALTCHUNK_PARTS:
+            raise DocxExtractionError(
+                "invalid_docx_structure",
+                "DOCX contains too many altChunk elements.",
+                is_corrupt=True,
+            )
+
+        rel_id = block.rel_id
+        if not rel_id or not rel_id.strip():
+            raise DocxExtractionError(
+                "invalid_docx_structure",
+                "DOCX w:altChunk element is missing r:id attribute.",
+                is_corrupt=True,
+            )
+        if rel_id in self._duplicate_rids:
+            raise DocxExtractionError(
+                "invalid_docx_structure",
+                "DOCX altChunk references a duplicated relationship Id.",
+                is_corrupt=True,
+            )
+        rel = self._rels.get(rel_id)
+        if rel is None:
+            raise DocxExtractionError(
+                "missing_docx_part",
+                "DOCX altChunk references a missing relationship.",
+                is_corrupt=True,
+            )
+        if rel.rel_type != _AFCHUNK_REL_TYPE:
+            raise DocxExtractionError(
+                "invalid_docx_structure",
+                "DOCX altChunk references a non-aFChunk relationship type.",
+                is_corrupt=True,
+            )
+        if rel.target_mode is not None and rel.target_mode.casefold() == "external":
+            raise DocxExtractionError(
+                "invalid_docx_structure",
+                "External w:altChunk relationship targets are forbidden.",
+                is_corrupt=True,
+            )
+
+        part_name = _resolve_opc_target(self._main_part_path, rel.target)
+        remaining_total = _MAX_ALTCHUNK_TOTAL_BYTES - self._total_bytes_read
+        if remaining_total <= 0:
+            raise DocxExtractionError(
+                "file_too_large",
+                "Total DOCX altChunk payload exceeds the configured size limit.",
+                is_corrupt=False,
+            )
+        part_limit = min(_MAX_ALTCHUNK_PART_BYTES, remaining_total)
+
+        media_type, ct_charset = self._lookup_content_type(part_name)
+        if media_type is None or (
+            media_type not in _MHTML_CONTENT_TYPES
+            and media_type not in _HTML_CONTENT_TYPES
+        ):
+            raise DocxExtractionError(
+                "invalid_docx_content_type",
+                "DOCX altChunk uses an unsupported embedded content type.",
+                is_corrupt=True,
+            )
+
+        raw_part_bytes = self._read_zip_member_bytes(part_name, max_bytes=part_limit)
+        self._parts_seen += 1
+        self._total_bytes_read += len(raw_part_bytes)
+
+        if media_type in _MHTML_CONTENT_TYPES:
+            html_bytes, mime_charset = _extract_html_bytes_from_mhtml(raw_part_bytes)
+            effective_charset = mime_charset or ct_charset
+        else:
+            html_bytes = raw_part_bytes
+            effective_charset = ct_charset
+
+        html_text = _decode_html_bytes(html_bytes, declared_charset=effective_charset)
+        return _extract_html_text(html_text, table_cell_separator=table_cell_separator)
+
+
+def _extract_raw_mime_body_bytes(part: Message) -> bytes:
+    """Lấy nguyên văn byte phần thân của một leaf MIME part trước bước chuyển đổi `decode=False`."""
+    raw_msg = part.as_bytes(policy=email.policy.default.clone(linesep="\n"))
+    if b"\n\n" not in raw_msg:
+        raise DocxExtractionError(
+            "invalid_docx_structure",
+            "MHTML leaf part is missing MIME header/body separator.",
+            is_corrupt=True,
+        )
+    return raw_msg.split(b"\n\n", 1)[1]
+
+
+def _decode_mime_part_bytes(part: Message) -> bytes:
+    """Giải mã nghiêm ngặt `Content-Transfer-Encoding` của một MIME part chứa HTML."""
+    cte = (part.get("Content-Transfer-Encoding") or "").strip().casefold()
+    if cte not in _SAFE_PASSTHROUGH_CTES and cte not in ("quoted-printable", "base64"):
+        raise DocxExtractionError(
+            "encoding_error",
+            "MHTML HTML part specifies an unsupported Content-Transfer-Encoding.",
+            is_corrupt=True,
+        )
+
+    if cte == "base64":
+        raw_b64 = _extract_raw_mime_body_bytes(part)
+        compact = b"".join(raw_b64.split())
+        try:
+            decoded = base64.b64decode(compact, validate=True)
+        except (binascii.Error, ValueError):
+            raise DocxExtractionError(
+                "encoding_error",
+                "MHTML base64 HTML part contains malformed base64 data.",
+                is_corrupt=True,
+            ) from None
+    elif cte == "quoted-printable":
+        raw_qp = _extract_raw_mime_body_bytes(part)
+        if _INVALID_QP_RE.search(raw_qp) is not None:
+            raise DocxExtractionError(
+                "encoding_error",
+                "MHTML quoted-printable HTML part contains malformed escape sequences.",
+                is_corrupt=True,
+            )
+        decoded = quopri.decodestring(raw_qp)
+    else:
+        payload = part.get_payload(decode=True)
+        if not isinstance(payload, bytes):
+            raise DocxExtractionError(
+                "invalid_docx_structure",
+                "MHTML HTML part could not be decoded to bytes.",
+                is_corrupt=True,
+            )
+        decoded = payload
+
+    if len(decoded) > _MAX_ALTCHUNK_PART_BYTES:
+        raise DocxExtractionError(
+            "file_too_large",
+            "Decoded MHTML HTML payload exceeds the maximum size limit.",
+            is_corrupt=False,
+        )
+    return decoded
+
+
+def _collect_bounded_mime_parts(root: Message) -> list[Message]:
+    """Duyệt cây MIME với giới hạn số lượng part và bắt mọi `defects` từ `email.parser`."""
+    parts: list[Message] = []
+    for part in root.walk():
+        if len(parts) >= _MAX_MIME_PARTS:
+            raise DocxExtractionError(
+                "invalid_docx_structure",
+                "MHTML container exceeds maximum MIME part count.",
+                is_corrupt=True,
+            )
+        if part.defects:
+            raise DocxExtractionError(
+                "invalid_docx_structure",
+                "MHTML container contains MIME syntax or structure defects.",
+                is_corrupt=True,
+            )
+        parts.append(part)
+    return parts
+
+
+def _is_attachment_disposition(part: Message) -> bool:
+    disposition = part.get_content_disposition()
+    return disposition == "attachment"
+
+
+def _normalize_cid(value: str | None) -> str | None:
+    if value is None:
+        return None
+    cleaned = value.strip()
+    if cleaned.startswith("<") and cleaned.endswith(">"):
+        cleaned = cleaned[1:-1].strip()
+    return cleaned or None
+
+
+def _select_html_part_from_mime(part: Message) -> Message | None:
+    """Chọn đúng một part HTML chính từ cấu trúc MIME, bỏ qua `text/plain` và đính kèm."""
+    if _is_attachment_disposition(part):
+        return None
+
+    content_type = part.get_content_type().casefold()
+    if content_type in _HTML_CONTENT_TYPES:
+        return part
+
+    if content_type == "multipart/related":
+        subparts = part.get_payload()
+        if not isinstance(subparts, list) or not subparts:
+            return None
+        start_cid = _normalize_cid(part.get_param("start"))
+        if isinstance(start_cid, str):
+            for child in subparts:
+                if (
+                    isinstance(child, Message)
+                    and _normalize_cid(child.get("Content-ID")) == start_cid
+                ):
+                    return _select_html_part_from_mime(child)
+            raise DocxExtractionError(
+                "missing_docx_part",
+                "MHTML multipart/related start Content-ID target is missing.",
+                is_corrupt=True,
+            )
+        for child in subparts:
+            if isinstance(child, Message) and not _is_attachment_disposition(child):
+                return _select_html_part_from_mime(child)
+        return None
+
+    if content_type in ("multipart/alternative", "multipart/mixed"):
+        subparts = part.get_payload()
+        if not isinstance(subparts, list):
+            return None
+        for child in subparts:
+            if isinstance(child, Message):
+                candidate = _select_html_part_from_mime(child)
+                if candidate is not None:
+                    return candidate
+        return None
+
+    return None
+
+
+def _extract_html_bytes_from_mhtml(raw_bytes: bytes) -> tuple[bytes, str | None]:
+    """Parse MHTML bằng `email.parser.BytesParser` và trích xuất HTML chính + charset."""
+    parser = email.parser.BytesParser(policy=email.policy.default)
+    msg = parser.parsebytes(raw_bytes)
+    if msg.get("Content-Type") is None:
+        raise DocxExtractionError(
+            "invalid_docx_content_type",
+            "MHTML container is missing a top-level Content-Type header.",
+            is_corrupt=True,
+        )
+
+    all_parts = _collect_bounded_mime_parts(msg)
+    top_ct = msg.get_content_type().casefold()
+
+    target_root: Message = msg
+    if top_ct == "message/rfc822":
+        inner = next((p for p in all_parts[1:] if not p.is_multipart()), None)
+        multipart_inner = next((p for p in all_parts[1:] if p.is_multipart()), None)
+        if multipart_inner is not None:
+            target_root = multipart_inner
+        elif inner is not None:
+            target_root = inner
+    elif top_ct not in _MIME_CONTAINER_TYPES and top_ct not in _HTML_CONTENT_TYPES:
+        raise DocxExtractionError(
+            "invalid_docx_content_type",
+            "MHTML container does not declare a supported HTML or multipart content type.",
+            is_corrupt=True,
+        )
+
+    html_part = _select_html_part_from_mime(target_root)
+    if html_part is None:
+        raise DocxExtractionError(
+            "missing_docx_part",
+            "MHTML container does not contain an extractable HTML body part.",
+            is_corrupt=True,
+        )
+
+    html_bytes = _decode_mime_part_bytes(html_part)
+    declared_charset = html_part.get_content_charset()
+    return html_bytes, declared_charset
+
+
+def _detect_html_charset(raw_bytes: bytes, declared_charset: str | None) -> str:
+    """Xác định charset theo thứ tự: BOM -> MIME/CT header -> `<meta>`/`<?xml?>` -> `utf-8`."""
+    if raw_bytes.startswith(codecs.BOM_UTF8):
+        return "utf-8-sig"
+    if raw_bytes.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        return "utf-16"
+
+    candidate = declared_charset.strip() if declared_charset else None
+    if not candidate:
+        head_ascii = raw_bytes[:4096].decode("ascii", errors="ignore")
+        meta_match = _META_CHARSET_RE.search(head_ascii)
+        if meta_match is not None:
+            candidate = meta_match.group(1).strip()
+        else:
+            xml_match = _XML_ENCODING_RE.search(head_ascii)
+            if xml_match is not None:
+                candidate = xml_match.group(1).strip()
+
+    return candidate or "utf-8"
+
+
+def _decode_html_bytes(raw_bytes: bytes, *, declared_charset: str | None) -> str:
+    """Giải mã nghiêm ngặt HTML bytes sang `str`, từ chối byte hỏng hoặc charset lạ."""
+    encoding = _detect_html_charset(raw_bytes, declared_charset)
+    try:
+        codecs.lookup(encoding)
+    except LookupError:
+        raise DocxExtractionError(
+            "encoding_error",
+            "HTML/MHTML specifies an unknown character encoding.",
+            is_corrupt=True,
+        ) from None
+
+    try:
+        text = raw_bytes.decode(encoding, errors="strict")
+    except UnicodeDecodeError:
+        raise DocxExtractionError(
+            "encoding_error",
+            "HTML/MHTML contains invalid byte sequences for its character encoding.",
+            is_corrupt=True,
+        ) from None
+
+    if encoding == "utf-16" and text.startswith("\ufeff"):
+        text = text[1:]
+    return text
+
+
+def _is_hidden_html_element(element: etree._Element) -> bool:
+    if element.get("hidden") is not None:
+        return True
+    style = element.get("style")
+    return bool(style and _DISPLAY_NONE_RE.search(style) is not None)
+
+
+def _collapse_html_source_newlines(text: str, *, preserve_pre: bool) -> str:
+    if preserve_pre:
+        return text.replace("\r\n", "\n").replace("\r", "\n")
+    return text.replace("\r\n", " ").replace("\r", " ").replace("\n", " ")
+
+
+class _HtmlTextExtractor:
+    """Trình trích xuất DOM HTML bảo toàn thứ tự khối, thẻ inline, `tail`, thực thể và bảng."""
+
+    def __init__(self, *, table_cell_separator: str) -> None:
+        self._table_cell_separator = table_cell_separator
+        self._raw_blocks: list[str] = []
+        self._effective_blocks: list[str] = []
+        self._inline_parts: list[str] = []
+        self._has_tables = False
+
+    def _flush_inline(self, *, force_line: bool = False) -> None:
+        if not self._inline_parts:
+            if force_line:
+                self._raw_blocks.append("")
+                self._effective_blocks.append("")
+            return
+        combined = "".join(self._inline_parts)
+        self._inline_parts.clear()
+        stripped = combined.strip(_STYLE_INLINE_WHITESPACE)
+        if stripped or force_line:
+            self._raw_blocks.append(stripped)
+            self._effective_blocks.append(stripped)
+
+    def _append_inline_text(self, text: str | None, *, preserve_pre: bool) -> None:
+        if text:
+            self._inline_parts.append(
+                _collapse_html_source_newlines(text, preserve_pre=preserve_pre)
+            )
+
+    def _collect_table_rows(
+        self, table_el: etree._Element, *, depth: int
+    ) -> list[etree._Element]:
+        if depth > _MAX_HTML_DEPTH:
+            raise DocxExtractionError(
+                "invalid_docx_structure",
+                "HTML nesting depth exceeds the supported limit.",
+                is_corrupt=True,
+            )
+        rows: list[etree._Element] = []
+        for child in table_el:
+            tag = child.tag.casefold() if isinstance(child.tag, str) else ""
+            if tag == "tr":
+                rows.append(child)
+            elif tag in ("thead", "tbody", "tfoot"):
+                rows.extend(self._collect_table_rows(child, depth=depth + 1))
+        return rows
+
+    def _extract_html_table(
+        self, table_el: etree._Element, *, depth: int
+    ) -> tuple[str, str]:
+        if depth > _MAX_HTML_DEPTH:
+            raise DocxExtractionError(
+                "invalid_docx_structure",
+                "HTML table nesting depth exceeds the supported limit.",
+                is_corrupt=True,
+            )
+        self._has_tables = True
+        raw_rows: list[str] = []
+        effective_rows: list[str] = []
+
+        for row_el in self._collect_table_rows(table_el, depth=depth + 1):
+            cell_raw_values: list[str] = []
+            cell_effective_values: list[str] = []
+            for cell_el in row_el:
+                cell_tag = (
+                    cell_el.tag.casefold() if isinstance(cell_el.tag, str) else ""
+                )
+                if cell_tag not in ("td", "th"):
+                    continue
+                sub_extractor = _HtmlTextExtractor(
+                    table_cell_separator=self._table_cell_separator
+                )
+                sub_extractor.visit_children(
+                    cell_el, depth=depth + 2, preserve_pre=False
+                )
+                cell_raw, cell_effective, _ = sub_extractor.finalize()
+                cell_raw_values.append(cell_raw)
+                if cell_effective.strip():
+                    cell_effective_values.append(cell_effective)
+
+            if cell_raw_values:
+                raw_rows.append(self._table_cell_separator.join(cell_raw_values))
+            if cell_effective_values:
+                effective_rows.append(" ".join(cell_effective_values))
+
+        return "\n".join(raw_rows), "\n".join(effective_rows)
+
+    def visit_children(
+        self, element: etree._Element, *, depth: int, preserve_pre: bool
+    ) -> None:
+        if depth > _MAX_HTML_DEPTH:
+            raise DocxExtractionError(
+                "invalid_docx_structure",
+                "HTML DOM depth exceeds the supported limit.",
+                is_corrupt=True,
+            )
+        self._append_inline_text(element.text, preserve_pre=preserve_pre)
+        for child in element:
+            self.visit_node(child, depth=depth + 1, preserve_pre=preserve_pre)
+
+    def visit_node(self, node: Any, *, depth: int, preserve_pre: bool = False) -> None:
+        if depth > _MAX_HTML_DEPTH:
+            raise DocxExtractionError(
+                "invalid_docx_structure",
+                "HTML DOM depth exceeds the supported limit.",
+                is_corrupt=True,
+            )
+        if not isinstance(node.tag, str):
+            # Comment hoặc ProcessingInstruction: bỏ nội dung thẻ, giữ nguyên `.tail`.
+            self._append_inline_text(node.tail, preserve_pre=preserve_pre)
+            return
+
+        tag = node.tag.casefold()
+        if tag in _HTML_SKIP_TAGS or _is_hidden_html_element(node):
+            self._append_inline_text(node.tail, preserve_pre=preserve_pre)
+            return
+
+        if tag == "br":
+            self._flush_inline(force_line=True)
+            self._append_inline_text(node.tail, preserve_pre=preserve_pre)
+            return
+
+        if tag == "table":
+            self._flush_inline()
+            tbl_raw, tbl_effective = self._extract_html_table(node, depth=depth)
+            self._raw_blocks.append(tbl_raw)
+            if tbl_effective:
+                self._effective_blocks.append(tbl_effective)
+            self._append_inline_text(node.tail, preserve_pre=preserve_pre)
+            return
+
+        if tag in _HTML_BLOCK_TAGS or tag in ("html", "body"):
+            self._flush_inline()
+            child_preserve_pre = preserve_pre or tag == "pre"
+            self.visit_children(node, depth=depth, preserve_pre=child_preserve_pre)
+            self._flush_inline()
+            self._append_inline_text(node.tail, preserve_pre=preserve_pre)
+            return
+
+        # Thẻ inline (`span`, `b`, `i`, `a`, `strong`, ...): nối liên tiếp không tạo dòng/khoảng trắng giả
+        self._append_inline_text(node.text, preserve_pre=preserve_pre)
+        for child in node:
+            self.visit_node(child, depth=depth + 1, preserve_pre=preserve_pre)
+        self._append_inline_text(node.tail, preserve_pre=preserve_pre)
+
+    def finalize(self) -> tuple[str, str, bool]:
+        self._flush_inline()
+        return (
+            "\n".join(self._raw_blocks),
+            "\n".join(self._effective_blocks),
+            self._has_tables,
+        )
+
+
+def _extract_html_text(
+    html_text: str,
+    *,
+    table_cell_separator: str,
+) -> tuple[str, str, bool]:
+    """Trích xuất `(raw_text, effective_text, has_tables)` từ chuỗi HTML đầy đủ hoặc fragment."""
+    if not html_text or all(ch in _STYLE_INLINE_WHITESPACE for ch in html_text):
+        return "", "", False
+
+    parser = lxml_html.HTMLParser(no_network=True, huge_tree=False)
+    try:
+        root = lxml_html.fromstring(html_text, parser=parser)
+    except etree.ParserError:
+        try:
+            fragments = lxml_html.fragments_fromstring(html_text, parser=parser)
+        except (etree.XMLSyntaxError, etree.ParserError, ValueError, AssertionError):
+            raise DocxExtractionError(
+                "corrupt_xml",
+                "Embedded HTML payload could not be parsed.",
+                is_corrupt=True,
+            ) from None
+        extractor = _HtmlTextExtractor(table_cell_separator=table_cell_separator)
+        for frag in fragments:
+            if isinstance(frag, str):
+                extractor._append_inline_text(frag, preserve_pre=False)
+            else:
+                extractor.visit_node(frag, depth=1)
+        return extractor.finalize()
+    except (etree.XMLSyntaxError, ValueError):
+        raise DocxExtractionError(
+            "corrupt_xml",
+            "Embedded HTML payload could not be parsed.",
+            is_corrupt=True,
+        ) from None
+
+    extractor = _HtmlTextExtractor(table_cell_separator=table_cell_separator)
+    root_tag = root.tag.casefold() if isinstance(root.tag, str) else ""
+    if root_tag == "html":
+        body_nodes = [
+            child
+            for child in root
+            if isinstance(child.tag, str) and child.tag.casefold() == "body"
+        ]
+        if body_nodes:
+            for body_el in body_nodes:
+                extractor.visit_node(body_el, depth=1)
+        else:
+            for child in root:
+                if (
+                    isinstance(child.tag, str)
+                    and child.tag.casefold() in _HTML_SKIP_TAGS
+                ):
+                    continue
+                extractor.visit_node(child, depth=1)
+    else:
+        extractor.visit_node(root, depth=1)
+
+    return extractor.finalize()
 
 
 def _validate_table_xml(table: Table) -> None:
@@ -1118,6 +2013,8 @@ def _get_row_cells(row: Any) -> Any:
 def _extract_cell_blocks(
     cell: _Cell,
     table_cell_separator: str,
+    *,
+    altchunk_ctx: _AltChunkContext | None = None,
 ) -> tuple[str, str]:
     """Trích xuất chuỗi thô và chuỗi nội dung thực (không separator) của một ô bảng."""
     raw_parts: list[str] = []
@@ -1129,10 +2026,26 @@ def _extract_cell_blocks(
             raw_parts.append(text)
             effective_parts.append(text)
         elif isinstance(item, Table):
-            tbl_raw, tbl_effective = _extract_table_block(item, table_cell_separator)
+            tbl_raw, tbl_effective = _extract_table_block(
+                item, table_cell_separator, altchunk_ctx=altchunk_ctx
+            )
             raw_parts.append(tbl_raw)
             if tbl_effective:
                 effective_parts.append(tbl_effective)
+        elif isinstance(item, _AltChunkBlock):
+            if altchunk_ctx is None:
+                raise DocxExtractionError(
+                    "invalid_docx_structure",
+                    "DOCX altChunk encountered without package context.",
+                    is_corrupt=True,
+                )
+            alt_raw, alt_effective, alt_has_tables = altchunk_ctx.extract_altchunk(
+                item, table_cell_separator=table_cell_separator
+            )
+            if alt_raw or alt_has_tables:
+                raw_parts.append(alt_raw)
+            if alt_effective:
+                effective_parts.append(alt_effective)
 
     return "\n".join(raw_parts), "\n".join(effective_parts)
 
@@ -1140,6 +2053,8 @@ def _extract_cell_blocks(
 def _extract_table_block(
     table: Table,
     table_cell_separator: str,
+    *,
+    altchunk_ctx: _AltChunkContext | None = None,
 ) -> tuple[str, str]:
     """Trích xuất bảng theo hàng và ô từ trái sang phải, khử ô gộp bằng XML `<w:tc>`."""
     _validate_table_xml(table)
@@ -1158,7 +2073,9 @@ def _extract_table_block(
                 continue
             seen_tcs.add(tc)
 
-            cell_raw, cell_effective = _extract_cell_blocks(cell, table_cell_separator)
+            cell_raw, cell_effective = _extract_cell_blocks(
+                cell, table_cell_separator, altchunk_ctx=altchunk_ctx
+            )
             row_raw_cells.append(cell_raw)
             if cell_effective.strip():
                 row_effective_cells.append(cell_effective)
@@ -1190,20 +2107,36 @@ def _extract_docx_payload(
             is_corrupt=True,
         )
 
+    altchunk_ctx = _AltChunkContext(payload)
     raw_blocks: list[str] = []
     effective_blocks: list[str] = []
     has_tables = False
-    for block in _iter_block_items(doc):
-        if isinstance(block, Paragraph):
-            text = _read_paragraph_text(block)
-            raw_blocks.append(text)
-            effective_blocks.append(text)
-        elif isinstance(block, Table):
-            has_tables = True
-            tbl_raw, tbl_effective = _extract_table_block(block, table_cell_separator)
-            raw_blocks.append(tbl_raw)
-            if tbl_effective:
-                effective_blocks.append(tbl_effective)
+    try:
+        for block in _iter_block_items(doc):
+            if isinstance(block, Paragraph):
+                text = _read_paragraph_text(block)
+                raw_blocks.append(text)
+                effective_blocks.append(text)
+            elif isinstance(block, Table):
+                has_tables = True
+                tbl_raw, tbl_effective = _extract_table_block(
+                    block, table_cell_separator, altchunk_ctx=altchunk_ctx
+                )
+                raw_blocks.append(tbl_raw)
+                if tbl_effective:
+                    effective_blocks.append(tbl_effective)
+            elif isinstance(block, _AltChunkBlock):
+                alt_raw, alt_effective, alt_has_tables = altchunk_ctx.extract_altchunk(
+                    block, table_cell_separator=table_cell_separator
+                )
+                if alt_has_tables:
+                    has_tables = True
+                if alt_raw or alt_has_tables:
+                    raw_blocks.append(alt_raw)
+                if alt_effective:
+                    effective_blocks.append(alt_effective)
+    finally:
+        altchunk_ctx.close()
 
     return "\n".join(raw_blocks), "\n".join(effective_blocks), has_tables
 

@@ -28,7 +28,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 SCHEMA_VERSION = "1.0.0"
 INTERIM_SCHEMA_VERSION = "2.0.0"
-EXTRACTION_LOGIC_VERSION = "1.0.0"
+EXTRACTION_LOGIC_VERSION = "1.1.0"
 PIPELINE_VERSION = "0.1.0"
 
 REPO_ROOT = Path(__file__).resolve().parent.parent

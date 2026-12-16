@@ -26,6 +26,10 @@ from tests.preprocessing.test_deduplicator import (
     TEXT_B2,
     TEXT_C,
 )
+from tests.preprocessing.test_docx_extractor import (
+    _build_altchunk_docx_bytes,
+    _make_mhtml_bytes,
+)
 from vov_data_preprocessing import docx_extractor, pipeline
 from vov_data_preprocessing.config import PreprocessingConfig, load_config
 from vov_data_preprocessing.exporter import (
@@ -1321,3 +1325,104 @@ def test_p1_run_pipeline_rollback_when_replace_and_pending_backup_unlink_both_fa
         ).total_records
         == 10
     )
+
+
+def test_altchunk_pipeline_cache_1_0_0_rejected_and_1_1_0_full_integration(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Kiểm thử cache 1.0.0 bị từ chối và luồng đầy đủ Bước 2–7 cho DOCX w:altChunk (1.1.0)."""
+    repo = _create_isolated_repo(tmp_path, "altchunk_pipe")
+    raw_dir = repo / "vov_data_collector" / "data"
+
+    orig_html = (
+        "<!DOCTYPE html><html><head><title>TITLE_SENTINEL_HIDE</title></head><body>"
+        "<p><span>Bản tin </span><span>thời sự phát thanh</span> tiếng Việt có dấu, "
+        "dài hơn ngưỡng năm mươi ký tự.</p>"
+        "<table><tr><td>Mục</td><td>Giá trị</td></tr></table>"
+        "</body></html>"
+    )
+    edited_html = (
+        "<!DOCTYPE html><html><body>"
+        "<p><span>Bản tin </span><span>thời sự phát thanh</span> tiếng Việt đã biên tập, "
+        "đủ dài và chuẩn hóa.</p>"
+        "<table><tr><td>Mục</td><td>Giá trị</td></tr></table>"
+        "</body></html>"
+    )
+    orig_bytes = _build_altchunk_docx_bytes(
+        chunks=[
+            {"part_name": "word/afchunk.mht", "payload": _make_mhtml_bytes(orig_html)}
+        ]
+    )
+    edited_bytes = _build_altchunk_docx_bytes(
+        chunks=[
+            {"part_name": "word/afchunk.mht", "payload": _make_mhtml_bytes(edited_html)}
+        ]
+    )
+
+    line = _make_manifest_line(
+        "f10000000000000000000001",
+        title="Bản tin altChunk tổng hợp",
+        files={
+            "original": _write_asset(raw_dir, "original/r1.docx", orig_bytes),
+            "edited": _write_asset(raw_dir, "edited/r1.docx", edited_bytes),
+            "audio": _write_asset(raw_dir, "audio/r1.mp3", b"FAKE_MP3_ALT"),
+        },
+    )
+    (raw_dir / "manifest.jsonl").write_text(line + "\n", encoding="utf-8")
+
+    # 1. Chạy fresh với cache 1.1.0
+    cfg_fresh = _load_cfg(repo)
+    res_fresh = run_pipeline(cfg_fresh, repo_root=repo)
+    assert res_fresh.mode == "official"
+    assert res_fresh.source_mode == "fresh"
+    assert res_fresh.is_official_eligible is True
+    assert res_fresh.total_records == 1
+
+    meta_path = repo / "data" / "interim" / "records_interim.meta.json"
+    proc_path = repo / "data" / "processed" / "records_v1.jsonl"
+    sum_path = repo / "data" / "processed" / "preprocessing_summary.json"
+    meta_obj = json.loads(meta_path.read_text(encoding="utf-8"))
+    assert meta_obj["extraction_logic_version"] == "1.1.0"
+
+    fresh_proc_bytes = proc_path.read_bytes()
+    row = ProcessedRecord.model_validate_json(fresh_proc_bytes.decode("utf-8").strip())
+    assert row.original_text == (
+        "Bản tin thời sự phát thanh tiếng Việt có dấu, dài hơn ngưỡng năm mươi ký tự.\n"
+        "Mục | Giá trị"
+    )
+    assert row.edited_text == (
+        "Bản tin thời sự phát thanh tiếng Việt đã biên tập, đủ dài và chuẩn hóa.\n"
+        "Mục | Giá trị"
+    )
+    assert row.has_paired_transcripts is True
+    assert row.pair_char_similarity is not None
+    assert row.pair_cer_proxy is not None
+    assert row.pair_wer_proxy is not None
+    assert row.pair_length_ratio is not None
+    assert QualityFlag.EMPTY_ORIGINAL not in row.quality_flags
+    assert QualityFlag.EMPTY_EDITED not in row.quality_flags
+    assert "TITLE_SENTINEL_HIDE" not in fresh_proc_bytes.decode("utf-8")
+
+    # 2. --from-interim dùng cache 1.1.0 khớp từng byte và không gọi extract_manifest_docx_records
+    cfg_cache = _load_cfg(repo, cli_overrides={"runtime": {"from_interim": True}})
+    monkeypatch.setattr(
+        pipeline,
+        "extract_manifest_docx_records",
+        lambda *a, **kw: pytest.fail("Should not re-parse DOCX on --from-interim"),
+    )
+    res_cache = run_pipeline(cfg_cache, repo_root=repo)
+    assert res_cache.mode == "official"
+    assert res_cache.source_mode == "from_interim"
+    assert proc_path.read_bytes() == fresh_proc_bytes
+    monkeypatch.undo()
+
+    # 3. Hạ metadata xuống cache cũ 1.0.0 -> bị từ chối và không làm hỏng bộ output đang có
+    old_sum_bytes = sum_path.read_bytes()
+    meta_old = dict(meta_obj)
+    meta_old["extraction_logic_version"] = "1.0.0"
+    meta_path.write_text(json.dumps(meta_old), encoding="utf-8")
+    with pytest.raises(CacheError):
+        run_pipeline(cfg_cache, repo_root=repo)
+    assert proc_path.read_bytes() == fresh_proc_bytes
+    assert sum_path.read_bytes() == old_sum_bytes

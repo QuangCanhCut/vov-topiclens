@@ -14,11 +14,13 @@ import logging
 import traceback
 import unicodedata
 import zipfile
+from email.message import EmailMessage
 from pathlib import Path
 from typing import Any
 
 import docx
 import pytest
+from lxml import etree
 
 from vov_data_preprocessing import docx_extractor
 from vov_data_preprocessing.config import PreprocessingConfig, load_config
@@ -1467,3 +1469,696 @@ def test_effective_text_forwarding_distinguishes_tables_from_paragraphs(
     )
     assert rec_mixed.original_raw_text == "Đoạn mở đầu\nÔ một | Ô hai"
     assert rec_mixed.original_effective_text == "Đoạn mở đầu\nÔ một Ô hai"
+
+
+_W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+_R_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+_REL_NS = "http://schemas.openxmlformats.org/package/2006/relationships"
+_CT_NS = "http://schemas.openxmlformats.org/package/2006/content-types"
+_AFCHUNK_TYPE = (
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/aFChunk"
+)
+
+
+def _make_mhtml_bytes(
+    html_body: str | bytes,
+    *,
+    cte: str = "quoted-printable",
+    charset: str = "utf-8",
+    include_text_plain: str | None = None,
+    include_image: bool = False,
+    start_cid: str | None = None,
+    html_cid: str | None = None,
+) -> bytes:
+    msg = EmailMessage()
+    subtype = "related"
+    if start_cid is not None:
+        msg.add_header("Content-Type", f'multipart/related; start="{start_cid}"')
+    else:
+        msg.make_related()
+    assert msg.get_content_subtype() == subtype
+
+    if include_image:
+        img = EmailMessage()
+        img.set_content(b"\x89PNG\r\n\x1a\nFAKEPNG", maintype="image", subtype="png")
+        img.add_header("Content-ID", "<img-1@vov.local>")
+        msg.attach(img)
+
+    if include_text_plain is not None:
+        txt = EmailMessage()
+        txt.set_content(include_text_plain, subtype="plain", charset="utf-8")
+        msg.attach(txt)
+
+    html_part = EmailMessage()
+    if isinstance(html_body, str):
+        html_part.set_content(html_body, subtype="html", charset=charset, cte=cte)
+    else:
+        html_part.set_content(html_body, maintype="text", subtype="html", cte=cte)
+        html_part.set_param("charset", charset)
+    if html_cid is not None:
+        html_part.add_header("Content-ID", html_cid)
+    msg.attach(html_part)
+    return msg.as_bytes()
+
+
+def _build_altchunk_docx_bytes(
+    *,
+    paragraphs_before: list[str] | None = None,
+    paragraphs_after: list[str] | None = None,
+    chunks: list[dict[str, Any]] | None = None,
+) -> bytes:
+    """Tạo DOCX tổng hợp có tùy chọn đoạn Word trước/sau và một hoặc nhiều phần tử `w:altChunk`."""
+    doc = docx.Document()
+    for text in paragraphs_before or []:
+        doc.add_paragraph(text)
+    before_count = len(doc.paragraphs)
+    for text in paragraphs_after or []:
+        doc.add_paragraph(text)
+    base_bytes = _save_doc_bytes(doc)
+
+    chunk_specs = chunks or []
+    with zipfile.ZipFile(io.BytesIO(base_bytes), "r") as zin:
+        files = {name: zin.read(name) for name in zin.namelist()}
+
+    doc_root = etree.fromstring(files["word/document.xml"])
+    body = doc_root.find(f"{{{_W_NS}}}body")
+    assert body is not None
+
+    rels_root = etree.fromstring(files["word/_rels/document.xml.rels"])
+    ct_root = etree.fromstring(files["[Content_Types].xml"])
+
+    existing_p = body.findall(f"{{{_W_NS}}}p")
+    insert_index = (
+        list(body).index(existing_p[before_count])
+        if before_count < len(existing_p)
+        else next(
+            (i for i, el in enumerate(body) if el.tag == f"{{{_W_NS}}}sectPr"),
+            len(body),
+        )
+    )
+
+    for idx, spec in enumerate(chunk_specs, start=1):
+        rid = spec.get("rid", f"rIdAlt{idx}")
+        part_name = spec.get("part_name", f"word/afchunk_{idx}.mht")
+        target = spec.get("target", part_name.removeprefix("word/"))
+        rel_type = spec.get("rel_type", _AFCHUNK_TYPE)
+        target_mode = spec.get("target_mode")
+        content_type = spec.get("content_type", "message/rfc822")
+        payload = spec.get("payload", b"")
+        add_rel = spec.get("add_rel", True)
+        add_zip_part = spec.get("add_zip_part", True)
+        add_override = spec.get("add_override", True)
+
+        alt_el = etree.Element(f"{{{_W_NS}}}altChunk", nsmap={"r": _R_NS})
+        if spec.get("set_rid", True):
+            alt_el.set(f"{{{_R_NS}}}id", rid)
+        body.insert(insert_index, alt_el)
+        insert_index += 1
+
+        if add_rel:
+            rel_el = etree.SubElement(rels_root, f"{{{_REL_NS}}}Relationship")
+            rel_el.set("Id", rid)
+            rel_el.set("Type", rel_type)
+            rel_el.set("Target", target)
+            if target_mode is not None:
+                rel_el.set("TargetMode", target_mode)
+
+        if add_zip_part:
+            files[part_name] = payload
+
+        if add_override and content_type is not None:
+            ct_override = etree.SubElement(ct_root, f"{{{_CT_NS}}}Override")
+            ct_override.set("PartName", f"/{part_name.lstrip('/')}")
+            ct_override.set("ContentType", content_type)
+
+    files["word/document.xml"] = etree.tostring(
+        doc_root, xml_declaration=True, encoding="UTF-8"
+    )
+    files["word/_rels/document.xml.rels"] = etree.tostring(
+        rels_root, xml_declaration=True, encoding="UTF-8"
+    )
+    files["[Content_Types].xml"] = etree.tostring(
+        ct_root, xml_declaration=True, encoding="UTF-8"
+    )
+
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as zout:
+        for name, data in files.items():
+            zout.writestr(name, data)
+    return out.getvalue()
+
+
+def test_altchunk_mhtml_only_document_extracts_vietnamese_text(
+    tmp_repo: Path,
+) -> None:
+    """Tái hiện lỗi 1: DOCX chỉ có một `w:altChunk` MHTML chứa đoạn tiếng Việt."""
+    mhtml = _make_mhtml_bytes("<html><body><p>Tiếng Việt có dấu</p></body></html>")
+    docx_bytes = _build_altchunk_docx_bytes(
+        chunks=[{"part_name": "word/afchunk.mht", "payload": mhtml}]
+    )
+
+    # 1. API trực tiếp extract_docx_text
+    assert extract_docx_text(io.BytesIO(docx_bytes)) == "Tiếng Việt có dấu"
+
+    # 2. Nhánh pipeline có kiểm định SHA-256
+    raw_dir = tmp_repo / "vov_data_collector" / "data"
+    _write_docx_bytes(raw_dir / "original/alt_only.docx", docx_bytes)
+    res = extract_verified_docx_file(
+        _make_ok_state_for_bytes("original/alt_only.docx", docx_bytes),
+        "original",
+        raw_data_dir=raw_dir,
+        min_char_length=5,
+    )
+    assert res.outcome == "extracted"
+    assert res.file_state.extraction_succeeded is True
+    assert res.raw_text == "Tiếng Việt có dấu"
+
+
+def test_altchunk_mixed_word_and_mhtml_preserves_document_order(
+    tmp_repo: Path,
+) -> None:
+    """Tái hiện lỗi 2: Đoạn trước -> w:altChunk -> Đoạn sau phải giữ đủ 3 đoạn đúng thứ tự."""
+    mhtml = _make_mhtml_bytes("<html><body><p>Đoạn giữa tiếng Việt</p></body></html>")
+    docx_bytes = _build_altchunk_docx_bytes(
+        paragraphs_before=["Đoạn trước"],
+        paragraphs_after=["Đoạn sau"],
+        chunks=[{"part_name": "word/afchunk.mht", "payload": mhtml}],
+    )
+    expected = "Đoạn trước\nĐoạn giữa tiếng Việt\nĐoạn sau"
+
+    assert extract_docx_text(io.BytesIO(docx_bytes)) == expected
+
+    raw_dir = tmp_repo / "vov_data_collector" / "data"
+    _write_docx_bytes(raw_dir / "edited/alt_mixed.docx", docx_bytes)
+    res = extract_verified_docx_file(
+        _make_ok_state_for_bytes("edited/alt_mixed.docx", docx_bytes),
+        "edited",
+        raw_data_dir=raw_dir,
+        min_char_length=5,
+    )
+    assert res.outcome == "extracted"
+    assert res.file_state.extraction_succeeded is True
+    assert res.raw_text == expected
+
+
+def _build_nested_altchunk_table_docx_bytes(
+    *,
+    html_payload: bytes,
+    cell_prefix: str = "Tiền tố ô",
+) -> bytes:
+    """Tạo DOCX có bảng Word chứa `<w:altChunk>` ngay trong ô `<w:tc>` để kiểm tra thứ tự ô."""
+    doc = docx.Document()
+    tbl = doc.add_table(rows=1, cols=2)
+    tbl.cell(0, 0).text = "Ô chữ thường"
+    tbl.cell(0, 1).text = cell_prefix
+    base_bytes = _save_doc_bytes(doc)
+    with zipfile.ZipFile(io.BytesIO(base_bytes), "r") as zin:
+        files = {name: zin.read(name) for name in zin.namelist()}
+
+    doc_root = etree.fromstring(files["word/document.xml"])
+    tcs = doc_root.findall(f".//{{{_W_NS}}}tc")
+    assert len(tcs) >= 2
+    target_tc = tcs[1]
+    alt_el = etree.Element(f"{{{_W_NS}}}altChunk", nsmap={"r": _R_NS})
+    alt_el.set(f"{{{_R_NS}}}id", "rIdCellChunk")
+    target_tc.append(alt_el)
+
+    rels_root = etree.fromstring(files["word/_rels/document.xml.rels"])
+    rel_el = etree.SubElement(rels_root, f"{{{_REL_NS}}}Relationship")
+    rel_el.set("Id", "rIdCellChunk")
+    rel_el.set("Type", _AFCHUNK_TYPE)
+    rel_el.set("Target", "cell_chunk.html")
+
+    ct_root = etree.fromstring(files["[Content_Types].xml"])
+    ct_override = etree.SubElement(ct_root, f"{{{_CT_NS}}}Override")
+    ct_override.set("PartName", "/word/cell_chunk.html")
+    ct_override.set("ContentType", "text/html")
+
+    files["word/document.xml"] = etree.tostring(
+        doc_root, xml_declaration=True, encoding="UTF-8"
+    )
+    files["word/_rels/document.xml.rels"] = etree.tostring(
+        rels_root, xml_declaration=True, encoding="UTF-8"
+    )
+    files["[Content_Types].xml"] = etree.tostring(
+        ct_root, xml_declaration=True, encoding="UTF-8"
+    )
+    files["word/cell_chunk.html"] = html_payload
+
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as zout:
+        for name, data in files.items():
+            zout.writestr(name, data)
+    return out.getvalue()
+
+
+def test_altchunk_both_sides_multiple_chunks_custom_targets_and_cell_chunk(
+    tmp_repo: Path,
+) -> None:
+    """Bao phủ cả original/edited, nhiều altChunk, đường dẫn tương đối/tuyệt đối nội bộ và ô bảng."""
+    raw_dir = tmp_repo / "vov_data_collector" / "data"
+    cfg = _load_tmp_config(tmp_repo, cli_overrides={"quality": {"min_char_length": 5}})
+
+    # Original: 2 altChunk xen kẽ đoạn Word + target tương đối ../chunks/.. và tuyệt đối /embedded/..
+    mhtml_1 = _make_mhtml_bytes(
+        "<p>Phần nhúng một (bên trên)</p>", cte="quoted-printable"
+    )
+    html_2 = "<p>Phần nhúng hai ở thư mục khác</p>".encode()
+    orig_bytes = _build_altchunk_docx_bytes(
+        paragraphs_before=["Mở đầu Word"],
+        paragraphs_after=["Kết thúc Word"],
+        chunks=[
+            {
+                "rid": "rIdCustom1",
+                "part_name": "chunks/rel_part.mht",
+                "target": "../chunks/rel_part.mht",
+                "payload": mhtml_1,
+            },
+            {
+                "rid": "rIdCustom2",
+                "part_name": "embedded/abs_part.html",
+                "target": "/embedded/abs_part.html",
+                "content_type": "text/html",
+                "payload": html_2,
+            },
+        ],
+    )
+
+    # Edited: altChunk nằm trong ô bảng Word
+    edited_bytes = _build_nested_altchunk_table_docx_bytes(
+        html_payload="<p>Nội dung HTML trong ô bảng</p>".encode()
+    )
+
+    _write_docx_bytes(raw_dir / "original/multi_alt.docx", orig_bytes)
+    _write_docx_bytes(raw_dir / "edited/cell_alt.docx", edited_bytes)
+    rec = extract_record_docx(
+        _make_verified_record(
+            "a10000000000000000000001",
+            original_file=_make_ok_state_for_bytes(
+                "original/multi_alt.docx", orig_bytes
+            ),
+            edited_file=_make_ok_state_for_bytes("edited/cell_alt.docx", edited_bytes),
+        ),
+        raw_data_dir=raw_dir,
+        config=cfg,
+    )
+    assert rec.original_outcome == "extracted"
+    assert rec.original_raw_text == (
+        "Mở đầu Word\nPhần nhúng một (bên trên)\n"
+        "Phần nhúng hai ở thư mục khác\nKết thúc Word"
+    )
+    assert rec.edited_outcome == "extracted"
+    assert rec.edited_raw_text == "Ô chữ thường | Tiền tố ô\nNội dung HTML trong ô bảng"
+    assert (
+        rec.edited_effective_text
+        == "Ô chữ thường Tiền tố ô\nNội dung HTML trong ô bảng"
+    )
+
+
+def test_altchunk_html_fidelity_inline_entities_nfd_tables_and_invisible_tags(
+    tmp_repo: Path,
+) -> None:
+    """Bảo toàn NFD, thẻ inline/tail, thực thể, loại head/script/style/comment và tách bảng HTML."""
+    nfd_phrase = unicodedata.normalize("NFD", "Đoạn tiếng Việt NFD với lỗi cô vít")
+    html_doc = (
+        "<!DOCTYPE html><html>"
+        "<head><title>TIÊU ĐỀ HEAD KHÔNG ĐƯỢC LỌT</title>"
+        "<style>body { color: red; }</style></head>"
+        "<body>"
+        "<script>var hidden_secret = 'NO_LEAK_SCRIPT';</script>"
+        "<!-- comment ẩn không lọt -->"
+        f"<p>Mở đầu | thật: <span>{nfd_phrase}</span> <b>đậm</b>và<i>liền</i>.<br/>"
+        "Dòng&nbsp;thứ &amp; hai &#35;1.</p>"
+        "<ul><li>Mục một</li><li>Mục hai</li></ul>"
+        "<div hidden>Khối hidden không lọt</div>"
+        '<div style="display: none">Khối display none không lọt</div>'
+        "<table><tr><th>Cột 1</th><th>Cột 2</th></tr>"
+        "<tr><td>Giá trị A</td><td>Giá trị B</td></tr></table>"
+        "</body></html>"
+    )
+    mhtml = _make_mhtml_bytes(
+        html_doc,
+        cte="base64",
+        include_text_plain="TEXT PLAIN KHÔNG ĐƯỢC CHÈN VÀO",
+        include_image=True,
+        start_cid="<main-html@vov.local>",
+        html_cid="<main-html@vov.local>",
+    )
+    docx_bytes = _build_altchunk_docx_bytes(
+        chunks=[{"part_name": "word/rich_content.mht", "payload": mhtml}]
+    )
+
+    raw_dir = tmp_repo / "vov_data_collector" / "data"
+    _write_docx_bytes(raw_dir / "original/rich.docx", docx_bytes)
+    res = extract_verified_docx_file(
+        _make_ok_state_for_bytes("original/rich.docx", docx_bytes),
+        "original",
+        raw_data_dir=raw_dir,
+        table_cell_separator=" :: ",
+        min_char_length=10,
+    )
+    assert res.outcome == "extracted"
+    assert res.raw_text == (
+        f"Mở đầu | thật: {nfd_phrase} đậmvàliền.\n"
+        "Dòng\xa0thứ & hai #1.\n"
+        "Mục một\nMục hai\n"
+        "Cột 1 :: Cột 2\n"
+        "Giá trị A :: Giá trị B"
+    )
+    assert res.effective_text == (
+        f"Mở đầu | thật: {nfd_phrase} đậmvàliền.\n"
+        "Dòng\xa0thứ & hai #1.\n"
+        "Mục một\nMục hai\n"
+        "Cột 1 Cột 2\n"
+        "Giá trị A Giá trị B"
+    )
+    for forbidden in (
+        "TIÊU ĐỀ HEAD",
+        "color: red",
+        "NO_LEAK_SCRIPT",
+        "comment ẩn",
+        "TEXT PLAIN",
+        "FAKEPNG",
+        "Khối hidden",
+        "display none",
+    ):
+        assert forbidden not in res.raw_text
+
+
+def test_altchunk_fragment_windows1258_and_empty_html_variants(
+    tmp_repo: Path,
+) -> None:
+    """Hỗ trợ HTML fragment không có wrapper, charset khai báo trong `<meta>` và phân loại rỗng thực."""
+    raw_dir = tmp_repo / "vov_data_collector" / "data"
+    frag_bytes = '<meta charset="windows-1258"><p>Ban tin ngan</p>'.encode(
+        "windows-1258"
+    )
+    frag_docx = _build_altchunk_docx_bytes(
+        chunks=[
+            {
+                "part_name": "word/frag.html",
+                "content_type": "text/html",
+                "payload": frag_bytes,
+            }
+        ]
+    )
+    assert extract_docx_text(io.BytesIO(frag_docx)) == "Ban tin ngan"
+
+    empty_mhtml = _make_mhtml_bytes(
+        "<html><head><title>Chỉ có head</title></head><body><!-- trống -->   </body></html>"
+    )
+    empty_docx = _build_altchunk_docx_bytes(
+        chunks=[{"part_name": "word/empty.mht", "payload": empty_mhtml}]
+    )
+    _write_docx_bytes(raw_dir / "original/empty_html.docx", empty_docx)
+    res_empty = extract_verified_docx_file(
+        _make_ok_state_for_bytes("original/empty_html.docx", empty_docx),
+        "original",
+        raw_data_dir=raw_dir,
+    )
+    assert res_empty.outcome == "empty"
+    assert res_empty.raw_text == ""
+    assert res_empty.effective_text is None
+    assert res_empty.added_flags == [QualityFlag.EMPTY_ORIGINAL]
+
+    empty_tbl_docx = _build_altchunk_docx_bytes(
+        chunks=[
+            {
+                "part_name": "word/empty_tbl.html",
+                "content_type": "text/html",
+                "payload": b"<table><tr><td></td><td>   </td></tr></table>",
+            }
+        ]
+    )
+    _write_docx_bytes(raw_dir / "edited/empty_tbl.docx", empty_tbl_docx)
+    res_empty_tbl = extract_verified_docx_file(
+        _make_ok_state_for_bytes("edited/empty_tbl.docx", empty_tbl_docx),
+        "edited",
+        raw_data_dir=raw_dir,
+    )
+    assert res_empty_tbl.outcome == "empty"
+    assert res_empty_tbl.effective_text == ""
+    assert res_empty_tbl.added_flags == [QualityFlag.EMPTY_EDITED]
+
+
+@pytest.mark.parametrize(
+    ("case_name", "expected_error_code"),
+    [
+        ("missing_rid_attr", "invalid_docx_structure"),
+        ("missing_rel_entry", "missing_docx_part"),
+        ("duplicate_rel_id", "invalid_docx_structure"),
+        ("wrong_rel_type", "invalid_docx_structure"),
+        ("external_target_mode", "invalid_docx_structure"),
+        ("traversal_target", "invalid_docx_structure"),
+        ("uri_scheme_target", "invalid_docx_structure"),
+        ("missing_zip_member", "missing_docx_part"),
+        ("unsupported_rtf_content_type", "invalid_docx_content_type"),
+        ("unsupported_image_content_type", "invalid_docx_content_type"),
+        ("mime_missing_end_boundary", "invalid_docx_structure"),
+        ("invalid_base64_payload", "encoding_error"),
+        ("invalid_quoted_printable_payload", "encoding_error"),
+        ("invalid_utf8_bytes", "encoding_error"),
+        ("unknown_charset", "encoding_error"),
+    ],
+)
+def test_altchunk_rejects_corrupt_or_unsafe_opc_mime_and_encoding_variants(
+    tmp_repo: Path,
+    case_name: str,
+    expected_error_code: str,
+) -> None:
+    """Từ chối rõ ràng các lỗi OPC/quan hệ/MIME/encoding, không trả rỗng sai và giữ phía edited."""
+    valid_mhtml = _make_mhtml_bytes(
+        "<html><body><p>Bản edited hợp lệ.</p></body></html>"
+    )
+    edited_bytes = _build_altchunk_docx_bytes(
+        chunks=[{"part_name": "word/ok_edited.mht", "payload": valid_mhtml}]
+    )
+
+    if case_name == "missing_rid_attr":
+        bad_bytes = _build_altchunk_docx_bytes(
+            chunks=[
+                {
+                    "set_rid": False,
+                    "add_rel": False,
+                    "add_zip_part": False,
+                    "add_override": False,
+                }
+            ]
+        )
+    elif case_name == "missing_rel_entry":
+        bad_bytes = _build_altchunk_docx_bytes(
+            chunks=[{"add_rel": False, "add_zip_part": False, "add_override": False}]
+        )
+    elif case_name == "duplicate_rel_id":
+        bad_bytes = _build_altchunk_docx_bytes(
+            chunks=[
+                {"rid": "rIdDup", "part_name": "word/a1.mht", "payload": valid_mhtml},
+                {"rid": "rIdDup", "part_name": "word/a2.mht", "payload": valid_mhtml},
+            ]
+        )
+    elif case_name == "wrong_rel_type":
+        bad_bytes = _build_altchunk_docx_bytes(
+            chunks=[
+                {
+                    "rel_type": "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image",
+                    "payload": valid_mhtml,
+                }
+            ]
+        )
+    elif case_name == "external_target_mode":
+        bad_bytes = _build_altchunk_docx_bytes(
+            chunks=[
+                {
+                    "target": "afchunk.mht",
+                    "target_mode": "External",
+                    "payload": valid_mhtml,
+                }
+            ]
+        )
+    elif case_name == "traversal_target":
+        bad_bytes = _build_altchunk_docx_bytes(
+            chunks=[
+                {
+                    "target": "../../secret.mht",
+                    "add_zip_part": False,
+                    "add_override": False,
+                }
+            ]
+        )
+    elif case_name == "uri_scheme_target":
+        bad_bytes = _build_altchunk_docx_bytes(
+            chunks=[
+                {
+                    "target": "https://example.invalid/chunk.html",
+                    "add_zip_part": False,
+                    "add_override": False,
+                }
+            ]
+        )
+    elif case_name == "missing_zip_member":
+        bad_bytes = _build_altchunk_docx_bytes(
+            chunks=[{"part_name": "word/missing.mht", "add_zip_part": False}]
+        )
+    elif case_name == "unsupported_rtf_content_type":
+        bad_bytes = _build_altchunk_docx_bytes(
+            chunks=[
+                {
+                    "part_name": "word/chunk.rtf",
+                    "content_type": "application/rtf",
+                    "payload": rb"{\rtf1 Hello}",
+                }
+            ]
+        )
+    elif case_name == "unsupported_image_content_type":
+        bad_bytes = _build_altchunk_docx_bytes(
+            chunks=[
+                {
+                    "part_name": "word/chunk.png",
+                    "content_type": "image/png",
+                    "payload": b"\x89PNG\r\n\x1a\n",
+                }
+            ]
+        )
+    elif case_name == "mime_missing_end_boundary":
+        bad_bytes = _build_altchunk_docx_bytes(
+            chunks=[
+                {
+                    "payload": (
+                        b'Content-Type: multipart/related; boundary="b1"\r\n\r\n'
+                        b"--b1\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>Hi</p>\r\n"
+                    )
+                }
+            ]
+        )
+    elif case_name == "invalid_base64_payload":
+        bad_bytes = _build_altchunk_docx_bytes(
+            chunks=[
+                {
+                    "payload": (
+                        b"Content-Type: text/html; charset=utf-8\r\n"
+                        b"Content-Transfer-Encoding: base64\r\n\r\nNOT!VALID!BASE64!\r\n"
+                    )
+                }
+            ]
+        )
+    elif case_name == "invalid_quoted_printable_payload":
+        bad_bytes = _build_altchunk_docx_bytes(
+            chunks=[
+                {
+                    "payload": (
+                        b"Content-Type: text/html; charset=utf-8\r\n"
+                        b"Content-Transfer-Encoding: quoted-printable\r\n\r\n<p>Bad=ZZ</p>\r\n"
+                    )
+                }
+            ]
+        )
+    elif case_name == "invalid_utf8_bytes":
+        bad_bytes = _build_altchunk_docx_bytes(
+            chunks=[
+                {
+                    "part_name": "word/bad_utf8.html",
+                    "content_type": "text/html",
+                    "payload": b"<p>\xff\xfe</p>",
+                }
+            ]
+        )
+    else:
+        assert case_name == "unknown_charset"
+        bad_bytes = _build_altchunk_docx_bytes(
+            chunks=[
+                {
+                    "part_name": "word/bad_cs.html",
+                    "content_type": "text/html; charset=x-unknown-charset-999",
+                    "payload": b"<p>Test</p>",
+                }
+            ]
+        )
+
+    with pytest.raises(DocxExtractionError) as direct_exc:
+        extract_docx_text(io.BytesIO(bad_bytes))
+    assert direct_exc.value.error_code == expected_error_code
+
+    raw_dir = tmp_repo / "vov_data_collector" / "data"
+    cfg = _load_tmp_config(tmp_repo, cli_overrides={"quality": {"min_char_length": 5}})
+    _write_docx_bytes(raw_dir / f"original/{case_name}.docx", bad_bytes)
+    _write_docx_bytes(raw_dir / f"edited/{case_name}_ok.docx", edited_bytes)
+    rec = extract_record_docx(
+        _make_verified_record(
+            "b10000000000000000000001",
+            original_file=_make_ok_state_for_bytes(
+                f"original/{case_name}.docx", bad_bytes
+            ),
+            edited_file=_make_ok_state_for_bytes(
+                f"edited/{case_name}_ok.docx", edited_bytes
+            ),
+        ),
+        raw_data_dir=raw_dir,
+        config=cfg,
+    )
+    assert rec.original_outcome == "corrupt"
+    assert rec.original_raw_text is None
+    assert rec.original_file.extraction_succeeded is False
+    assert rec.original_file.error_code == expected_error_code
+    assert QualityFlag.CORRUPT_ORIGINAL_DOCX in rec.quality_flags
+    assert QualityFlag.EMPTY_ORIGINAL not in rec.quality_flags
+    assert rec.edited_outcome == "extracted"
+    assert rec.edited_raw_text == "Bản edited hợp lệ."
+
+
+def test_altchunk_enforces_embedded_part_size_limit(
+    tmp_repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Từ chối phần nhúng altChunk vượt giới hạn kích thước giải nén."""
+    monkeypatch.setattr(docx_extractor, "_MAX_ALTCHUNK_PART_BYTES", 128)
+    big_mhtml = _make_mhtml_bytes(
+        "<p>" + ("Nội dung dài vượt quá giới hạn giải nén. " * 20) + "</p>"
+    )
+    docx_bytes = _build_altchunk_docx_bytes(
+        chunks=[{"part_name": "word/big.mht", "payload": big_mhtml}]
+    )
+
+    raw_dir = tmp_repo / "vov_data_collector" / "data"
+    _write_docx_bytes(raw_dir / "original/big_alt.docx", docx_bytes)
+    res = extract_verified_docx_file(
+        _make_ok_state_for_bytes("original/big_alt.docx", docx_bytes),
+        "original",
+        raw_data_dir=raw_dir,
+    )
+    assert res.outcome == "corrupt"
+    assert res.error_code == "file_too_large"
+    assert QualityFlag.CORRUPT_ORIGINAL_DOCX in res.added_flags
+
+
+def test_altchunk_quoted_printable_allows_valid_raw_utf8_and_rejects_bad_bytes() -> (
+    None
+):
+    """Hỗ trợ ký tự UTF-8 hợp lệ xen `=3D`/soft-break trong quoted-printable, nhưng chặn byte hỏng."""
+    mixed_qp_mhtml = (
+        'Content-Type: multipart/related; boundary="b_qp"\r\n\r\n'
+        "--b_qp\r\n"
+        "Content-Type: text/html; charset=utf-8\r\n"
+        "Content-Transfer-Encoding: quoted-printable\r\n\r\n"
+        '<p class=3D"lead">Bản tin =\r\n'
+        "Tiếng Việt có dấu (=3D1)</p>\r\n"
+        "--b_qp--\r\n"
+    ).encode()
+    ok_docx = _build_altchunk_docx_bytes(
+        chunks=[{"part_name": "word/afchunk.mht", "payload": mixed_qp_mhtml}]
+    )
+    assert extract_docx_text(io.BytesIO(ok_docx)) == "Bản tin Tiếng Việt có dấu (=1)"
+
+    corrupt_qp_mhtml = (
+        b'Content-Type: multipart/related; boundary="b_qp"\r\n\r\n'
+        b"--b_qp\r\n"
+        b"Content-Type: text/html; charset=utf-8\r\n"
+        b"Content-Transfer-Encoding: quoted-printable\r\n\r\n"
+        b"<p>Byte loi \xff\xfe</p>\r\n"
+        b"--b_qp--\r\n"
+    )
+    bad_docx = _build_altchunk_docx_bytes(
+        chunks=[{"part_name": "word/afchunk.mht", "payload": corrupt_qp_mhtml}]
+    )
+    with pytest.raises(DocxExtractionError) as exc_info:
+        extract_docx_text(io.BytesIO(bad_docx))
+    assert exc_info.value.error_code == "encoding_error"
