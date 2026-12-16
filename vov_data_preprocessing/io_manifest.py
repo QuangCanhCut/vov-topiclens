@@ -775,26 +775,6 @@ def _stats_match(stat_a: os.stat_result, stat_b: os.stat_result) -> bool:
     return True
 
 
-def _reject_duplicate_json_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    obj: dict[str, Any] = {}
-    for key, value in pairs:
-        if key in obj:
-            raise _DuplicateJsonKeyError("Duplicate JSON object key detected.")
-        obj[key] = value
-    return obj
-
-
-def _stats_match(stat_a: os.stat_result, stat_b: os.stat_result) -> bool:
-    if (
-        stat_a.st_size != stat_b.st_size
-        or stat_a.st_mtime_ns != stat_b.st_mtime_ns
-    ):
-        return False
-    if stat_a.st_ino and stat_b.st_ino:
-        return stat_a.st_dev == stat_b.st_dev and stat_a.st_ino == stat_b.st_ino
-    return True
-
-
 def _record_line_issue(
     line_issues: list[ManifestLineIssue],
     diagnostics: ManifestDiagnostics,
@@ -1027,19 +1007,6 @@ def _iter_manifest_entries(
             )
         if (reached_eof or compute_full_sha256) and (
             bytes_hashed != before_fstat.st_size or bytes_hashed != after_fstat.st_size
-        ):
-            raise ManifestSourceError(
-                "manifest_modified_during_read",
-                "Manifest byte length changed while reading.",
-            )
-        if not _stats_match(before_fstat, after_fstat):
-            raise ManifestSourceError(
-                "manifest_modified_during_read",
-                "Manifest file metadata changed while reading.",
-            )
-        if (reached_eof or compute_full_sha256) and (
-            bytes_hashed != before_fstat.st_size
-            or bytes_hashed != after_fstat.st_size
         ):
             raise ManifestSourceError(
                 "manifest_modified_during_read",

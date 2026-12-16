@@ -1,6 +1,6 @@
 # VOV Data Preprocessing (`vov_data_preprocessing`)
 
-**Trạng thái:** Đang triển khai — Đã hoàn tất Bước 1 (Foundation & Data Contracts) và Bước 2 (Manifest Loading & File Integrity Verification); Bước 3–7 ở trạng thái khung (skeleton) — Giai đoạn 02 của [VOV-TopicLens](../README.md)
+**Trạng thái:** Đang triển khai — Đã hoàn tất Bước 1 (Foundation & Data Contracts), Bước 2 (Manifest Loading & File Integrity Verification) và Bước 3 (DOCX Extraction & Corruption Detection); Bước 4–7 ở trạng thái khung (skeleton) — Giai đoạn 02 của [VOV-TopicLens](../README.md)
 
 ---
 
@@ -9,9 +9,9 @@
 `vov_data_preprocessing` chịu trách nhiệm chuyển đổi dữ liệu thô trong `vov_data_collector/data/` (truy cập **chỉ đọc tuyệt đối**) thành các bản ghi JSONL (và tùy chọn Parquet về sau) đã kiểm định, chuẩn hóa tiếng Việt, khử trùng lặp và đúng schema tại `data/interim/` và `data/processed/`.
 
 - **Hiện trạng đầu vào (Giai đoạn 01 — Hoàn tất):** Kho dữ liệu thô cục bộ hiện có **2.611 bản ghi** (`2.605` tệp `original` DOCX, `2.569` tệp `edited` DOCX, `2.151` tệp `audio`), kèm `state.sqlite3` và `manifest.jsonl` (mỗi dòng gồm `local_key`, `title`, `visible_cells` và `files` chứa `path`, `bytes`, `sha256`, `status`, `note`).
-- **Hiện trạng Giai đoạn 02 (Sau Bước 2):**
-  - **Đã triển khai hoàn chỉnh:** Môi trường `.venv/` tại gốc dự án, [`requirements.txt`](requirements.txt), [`configs/preprocessing.example.yaml`](../configs/preprocessing.example.yaml), [`__init__.py`](__init__.py) (lazy re-export theo PEP 562), [`config.py`](config.py) (nạp cấu hình nhiều tầng + bảo vệ đường dẫn & chống xung đột đầu ra), [`schemas.py`](schemas.py) (hợp đồng dữ liệu Pydantic + 28 cờ `QualityFlag`), [`schemas/preprocessed_record.schema.json`](../schemas/preprocessed_record.schema.json), [`io_manifest.py`](io_manifest.py) (đọc streaming `manifest.jsonl` chỉ đọc, kiểm tra an toàn đường dẫn, đối chiếu tồn tại/`bytes`/SHA-256 cho `original`/`edited`/`audio`, trích xuất `existing_category` và bàn giao `VerifiedManifestRecord`), CLI skeleton [`scripts/run_preprocessing.py`](../scripts/run_preprocessing.py) (`--help` và kiểm tra cấu hình), fixture tổng hợp [`tests/fixtures/synthetic/manifest_sample.jsonl`](../tests/fixtures/synthetic/manifest_sample.jsonl), cùng [`tests/preprocessing/conftest.py`](../tests/preprocessing/conftest.py), [`tests/preprocessing/test_config.py`](../tests/preprocessing/test_config.py), [`tests/preprocessing/test_schemas.py`](../tests/preprocessing/test_schemas.py) và [`tests/preprocessing/test_io_manifest.py`](../tests/preprocessing/test_io_manifest.py).
-  - **Mới ở trạng thái khung (skeleton — Bước 3–7):** [`docx_extractor.py`](docx_extractor.py), [`normalizer.py`](normalizer.py), [`quality.py`](quality.py), [`deduplicator.py`](deduplicator.py), [`exporter.py`](exporter.py), [`pipeline.py`](pipeline.py) và 6 tệp kiểm thử tương ứng trong `tests/preprocessing/` (`test_docx_extractor.py`, `test_normalizer.py`, `test_quality.py`, `test_deduplicator.py`, `test_exporter.py`, `test_pipeline_e2e.py`).
+- **Hiện trạng Giai đoạn 02 (Sau Bước 3):**
+  - **Đã triển khai hoàn chỉnh:** Môi trường `.venv/` tại gốc dự án, [`requirements.txt`](requirements.txt), [`configs/preprocessing.example.yaml`](../configs/preprocessing.example.yaml), [`__init__.py`](__init__.py) (lazy re-export theo PEP 562), [`config.py`](config.py) (nạp cấu hình nhiều tầng + bảo vệ đường dẫn & chống xung đột đầu ra), [`schemas.py`](schemas.py) (hợp đồng dữ liệu Pydantic + 28 cờ `QualityFlag`), [`schemas/preprocessed_record.schema.json`](../schemas/preprocessed_record.schema.json), [`io_manifest.py`](io_manifest.py) (đọc streaming `manifest.jsonl` chỉ đọc, kiểm tra an toàn đường dẫn, đối chiếu tồn tại/`bytes`/SHA-256 cho `original`/`edited`/`audio`, trích xuất `existing_category` và bàn giao `VerifiedManifestRecord`), [`docx_extractor.py`](docx_extractor.py) (trích xuất văn bản DOCX cho `original` và `edited` theo đúng thứ tự đoạn văn & bảng, kiểm định lại trước khi mở, phát hiện ZIP/XML hỏng, tài liệu rỗng và quá ngắn), CLI skeleton [`scripts/run_preprocessing.py`](../scripts/run_preprocessing.py) (`--help` và kiểm tra cấu hình), fixture tổng hợp [`tests/fixtures/synthetic/manifest_sample.jsonl`](../tests/fixtures/synthetic/manifest_sample.jsonl), cùng [`tests/preprocessing/conftest.py`](../tests/preprocessing/conftest.py), [`tests/preprocessing/test_config.py`](../tests/preprocessing/test_config.py), [`tests/preprocessing/test_schemas.py`](../tests/preprocessing/test_schemas.py), [`tests/preprocessing/test_io_manifest.py`](../tests/preprocessing/test_io_manifest.py) và [`tests/preprocessing/test_docx_extractor.py`](../tests/preprocessing/test_docx_extractor.py).
+  - **Mới ở trạng thái khung (skeleton — Bước 4–7):** [`normalizer.py`](normalizer.py), [`quality.py`](quality.py), [`deduplicator.py`](deduplicator.py), [`exporter.py`](exporter.py), [`pipeline.py`](pipeline.py) và 5 tệp kiểm thử tương ứng trong `tests/preprocessing/` (`test_normalizer.py`, `test_quality.py`, `test_deduplicator.py`, `test_exporter.py`, `test_pipeline_e2e.py`).
 - **Vai trò chiến lược trong pipeline:**
   1. Cung cấp dữ liệu sạch cùng thống kê thiếu/lỗi làm đầu vào trực tiếp cho **Giai đoạn 03 (EDA)** nhằm tạo bằng chứng thực nghiệm chốt Taxonomy v1.0 ở **Giai đoạn 04**.
   2. Sinh trường `duplicate_cluster_id` tất định và gắn chặt cặp transcript `original` ↔ `edited` theo `local_key`, bảo đảm **Giai đoạn 05** chia tập `Gold Train/Val/Test` và `Unlabeled Pool` không bị rò rỉ dữ liệu.
@@ -74,7 +74,7 @@ data/processed/                   (JSONL chuẩn + báo cáo tổng hợp; chạ
 ### Quy tắc Đọc Manifest, Kiểm định Toàn vẹn & Trích xuất Nhãn Cũ (`io_manifest.py`)
 
 - **Quy ước đường dẫn từ `collector.py`:** Tệp `manifest.jsonl` nằm trực tiếp trong `raw_data_dir` (mặc định `vov_data_collector/data/manifest.jsonl`). Trường `files[kind].path` khi `status == "ok"` luôn là đường dẫn POSIX tương đối tính từ `raw_data_dir` (ví dụ `original/<local_key>.docx`, `audio/<local_key>.mp3` hoặc `.m4a`/`.wav`...). Bước 2 luôn dùng trực tiếp `entry.path`, tuyệt đối không suy đoán tên/đuôi tệp từ `local_key` và không ghép `raw_data_dir` hai lần.
-- **Tính nhất quán snapshot một lượt đọc, dòng trắng & `limit`:** `load_manifest_records()` và `load_and_verify_manifest()` mở `manifest.jsonl` một lượt duy nhất ở chế độ chỉ đọc (`rb`), băm SHA-256 theo từng byte thô ngay trong luồng đọc và đối chiếu `fstat`/`stat`/digest sau đọc. Nếu phát hiện tệp manifest bị sửa, thay thế hoặc xóa trong lúc đọc, hàm lập tức báo lỗi `ManifestSourceError` với `error_code="manifest_modified_during_read"` (không dùng `from exc` để tránh lộ đường dẫn nội bộ trong traceback). Khi bật `runtime.limit`, pipeline chỉ kiểm định tài nguyên cho tối đa `N` bản ghi hợp lệ (`duplicate_check_scope="prefix_until_limit"`), đồng thời rút hết phần byte còn lại trên cùng file handle đang mở để tính `source_manifest_sha256` của toàn bộ tệp manifest.
+- **Tính nhất quán snapshot một lượt đọc, dòng trắng & `limit`:** `load_manifest_records()` và `load_and_verify_manifest()` mở `manifest.jsonl` ở chế độ chỉ đọc (`rb`), băm SHA-256 theo từng byte thô ngay trong lúc parse và đối chiếu `fstat`/`stat`; khi bật hash toàn nguồn (`compute_full_sha256=True`), mã hiện tại băm trong lúc parse (và rút tiếp phần byte còn lại nếu dừng bởi `--limit`) rồi mở lại tệp một lần nữa để đối chiếu digest hậu đọc nhằm phát hiện thay đổi ngoài luồng. Nếu phát hiện tệp manifest bị sửa, thay thế hoặc xóa trong lúc đọc, hàm lập tức báo lỗi `ManifestSourceError` với `error_code="manifest_modified_during_read"` (không dùng `from exc` để tránh lộ đường dẫn nội bộ trong traceback). Khi bật `runtime.limit`, pipeline chỉ kiểm định tài nguyên cho tối đa `N` bản ghi hợp lệ (`duplicate_check_scope="prefix_until_limit"`).
 - **Phát hiện khóa JSON trùng & dòng lỗi:** Dùng `object_pairs_hook` khi parse JSON từng dòng để bắt khóa trùng lặp ở cả cấp bản ghi lẫn object lồng trong `files` (`error_code="duplicate_json_key"`), bên cạnh `invalid_utf8`, `invalid_json`, `invalid_schema`, `empty_local_key`, `invalid_local_key` và `duplicate_local_key`. Các dòng hợp lệ khác vẫn được kiểm định tiếp và lượt đọc bị đánh dấu `incomplete`. Log và thông báo lỗi chỉ ghi số dòng vật lý và `error_code`, tuyệt đối không lộ tên trường, `local_key`, `title`, `visible_cells`, `note` hay đường dẫn tuyệt đối.
 - **Phân biệt rõ 4 mức hoàn thành (`ManifestVerificationResult`):**
 
@@ -141,6 +141,67 @@ for verified in result.records:
     )
 ```
 
+### Quy tắc Trích xuất DOCX & Phát hiện Tệp Hỏng/Rỗng (`docx_extractor.py`)
+
+- **API công khai (chỉ sử dụng trên `VerifiedManifestRecord` hoặc dữ liệu tổng hợp):**
+  - `should_extract_docx(file_state, kind, *, record_flags=(), is_trial_run=False, skip_sha256_used=False) -> DocxEligibilityDecision`
+  - `extract_docx_text(docx_path, *, table_cell_separator=" | ", max_docx_bytes=50 MiB) -> str`
+  - `classify_extracted_docx_text(raw_text, effective_text, kind, *, min_char_length) -> tuple[outcome, added_flags]`
+  - `extract_verified_docx_file(...) -> DocxFileExtractionResult`
+  - `extract_record_docx(record, *, raw_data_dir, config, ...) -> ExtractedDocxRecord`
+  - `iter_extracted_docx_records(verified_records, config, ...) -> Iterator[ExtractedDocxRecord]` *(truyền nguyên lỗi `ManifestIntegrityError` / `ManifestSourceError` từ Bước 2)*
+  - `extract_manifest_docx_records(manifest_result, config, ...) -> DocxExtractionResult`
+- **Điều kiện mở tệp & tách biệt chế độ chạy thử (`trial`):**
+  - Áp dụng độc lập cho từng bản `original` và `edited`; không mở lại hoặc băm lại `audio` (`audio_file.extraction_succeeded` luôn giữ `None`).
+  - **Chế độ chính thức (`official`):** Chỉ trích xuất khi `collector_status == "ok"`, `file_exists=True`, `error_code is None`, đủ `relative_path`/`manifest_bytes`/`manifest_sha256`/`actual_bytes`, không có `size_mismatch_*`/`sha256_mismatch_*`, `sha256_checked=True` và `integrity_passed=True`.
+  - **Trial chỉ đặt `--limit`:** Áp dụng đúng chuẩn kiểm định đầy đủ từng tệp như lượt chính thức nhưng giữ `is_trial_run=True`, `is_official_eligible=False`.
+  - **Trial bật `--skip-sha256`:** Chỉ cho phép đọc thử khi **cả** `is_trial_run=True` và `skip_sha256_used=True`, đồng thời tệp `ok`, đường dẫn an toàn, đủ metadata, khớp `bytes`, không có `sha256_mismatch_*` và chưa kiểm SHA-256 (`sha256_checked=False`). Luôn giữ `sha256_checked=False`, `integrity_passed=False` và `is_official_eligible=False`.
+  - **Chống thay đổi tệp sau Bước 2 (anti-TOCTOU):** Trước khi parse, Bước 3 kiểm tra lại đường dẫn an toàn qua `_resolve_safe_resource_path()`, đọc `bytes` trong giới hạn `DEFAULT_MAX_DOCX_BYTES` (50 MiB), đối chiếu lại kích thước và SHA-256 (ở chế độ `official`). Nếu tệp bị thay đổi/xóa, parser không chạy; tệp nhận `outcome="source_changed"`, `error_code="source_modified_after_verification"` với metadata có cấu trúc (`manifest_bytes` giữ nguyên, `actual_bytes` phản ánh kích thước mới quan sát được hoặc `None` nếu tệp bị xóa/không còn là file thường, `sha256_checked` phản ánh đúng việc đã đối chiếu hash của phiên bản hiện tại hay chưa, `integrity_passed=False`, `extraction_succeeded=False`, không gắn nhầm `corrupt_*_docx`) và `DocxExtractionResult.requires_reverification=True`, `is_official_eligible=False`.
+- **Quy ước trích xuất đoạn văn, bảng & kiểm định cấu trúc XML:**
+  - Trước khi duyệt nội dung, Bước 3 xác thực cấu trúc XML gói OPC (`[Content_Types].xml`, `_rels/.rels`, `*.rels` gồm thuộc tính `Target`) và cấu trúc XML bảng (`w:gridSpan` có `w:val` nguyên `>= 1`, `w:vMerge` hợp lệ không đặt tiếp nối ở hàng đầu tiên); mọi lỗi cấu trúc đều ánh xạ sạch về `DocxExtractionError` (`corrupt_*_docx`).
+  - Dùng `python-docx` (`1.2.0`) ưu tiên `iter_inner_content()` trên `Document` và `_Cell`, kèm nhánh fallback OOXML trực tiếp (`w:p` và `w:tbl` con trực tiếp của `w:body` / `w:tc`) để giữ đúng thứ tự văn bản.
+  - Bảo toàn nguyên trạng dấu tiếng Việt (kể cả dấu tổ hợp NFD), chữ hoa/thường, dấu câu, khoảng trắng, tab, ngắt dòng, đoạn trống và lỗi ASR ban đầu (không NFC/strip/lowercase ở Bước 3); ghép block bằng `"\n"`, không thêm dòng cuối.
+  - Các ô trong một hàng bảng nối bằng `config.normalization.table_cell_separator` (mặc định `" | "`); các đoạn trong ô và các hàng nối bằng `"\n"`; hỗ trợ bảng lồng đúng thứ tự và khử trùng lặp ô gộp ngang/dọc bằng identity phần tử XML `<w:tc>` trong phạm vi từng bảng (giữ nguyên các ô độc lập có nội dung giống nhau).
+  - Đánh giá rỗng/ngắn dùng `quality.min_char_length` (mặc định `50`) trên phần văn bản thực đã loại bỏ `table_cell_separator` nhân tạo và trim tạm thời hai đầu (không làm biến đổi `*_raw_text`). Bảng toàn ô trống là `empty_*`, không bao giờ vừa gắn `empty_*` vừa gắn `too_short_*`.
+- **Bảng ánh xạ kết quả trích xuất, `extraction_succeeded`, `QualityFlag` và `error_code`:**
+
+| Tình huống Bước 3 | `*_raw_text` | `extraction_succeeded` | `outcome` | `QualityFlag` thêm mới | `error_code` |
+| --- | --- | --- | --- | --- | --- |
+| Không đủ điều kiện ở Bước 2 (`missing`, `unavailable`, `error`, lệch `bytes`/SHA-256, thiếu metadata, `unsafe_path`...) | `None` | `None` (giữ Bước 2) | `skipped` | Không thêm (giữ cờ Bước 2) | Giữ Bước 2 |
+| Đường dẫn thoát root khi kiểm tra lại trước mở / lỗi quyền / lỗi đọc hệ thống / vượt quá 50 MiB | `None` | `False` | `io_error` | Không gắn `corrupt_*_docx` | `unsafe_path` / `permission_denied` / `read_error` / `file_too_large` |
+| Tệp bị sửa, thay thế hoặc xóa sau Bước 2 | `None` | `False` | `source_changed` | Không gắn `corrupt_*_docx` | `source_modified_after_verification` |
+| Gói ZIP/OPC hỏng, thiếu part XML bắt buộc, sai content-type Word, lỗi XML hoặc encoding | `None` | `False` | `corrupt` | `corrupt_original_docx` / `corrupt_edited_docx` | `corrupt_zip` / `missing_docx_part` / `invalid_docx_content_type` / `corrupt_xml` / `invalid_docx_structure` / `encoding_error` |
+| Mở thành công nhưng văn bản thực (không tính separator bảng) rỗng hoặc chỉ khoảng trắng | Giữ nguyên chuỗi thô | `True` | `empty` | `empty_original` / `empty_edited` | `None` |
+| Mở thành công, có chữ thực nhưng `len(trimmed_effective) < min_char_length` | Giữ nguyên chuỗi thô | `True` | `too_short` | `too_short_original` / `too_short_edited` | `None` |
+| Mở thành công và `len(trimmed_effective) >= min_char_length` | Giữ nguyên chuỗi thô | `True` | `extracted` | Không thêm | `None` |
+
+- **Giới hạn phạm vi Bước 3:** Chỉ trích xuất phần thân chính (`w:body`) của `.docx`. Header, footer, textbox, chú thích/tracked changes và ảnh/OCR không được đọc trong Bước 3.
+- **Ví dụ gọi API Bước 2 → Bước 3 với dữ liệu tổng hợp:**
+
+```python
+from pathlib import Path
+from vov_data_preprocessing.config import load_config
+from vov_data_preprocessing.docx_extractor import extract_manifest_docx_records
+from vov_data_preprocessing.io_manifest import load_and_verify_manifest
+
+cfg = load_config(
+    Path("configs/preprocessing.example.yaml"),
+    cli_overrides={"runtime": {"limit": 5, "skip_sha256": False}},
+    repo_root=Path("/path/to/synthetic_repo"),
+)
+step2_result = load_and_verify_manifest(cfg, repo_root=Path("/path/to/synthetic_repo"))
+step3_result = extract_manifest_docx_records(
+    step2_result, cfg, repo_root=Path("/path/to/synthetic_repo")
+)
+for extracted in step3_result.records:
+    _ = (
+        extracted.record_id,
+        extracted.original_outcome,
+        extracted.edited_outcome,
+        extracted.quality_flags,
+    )
+```
+
 ### Ba mức chuẩn hóa văn bản (`normalizer.py`) & Quy ước chỉ số (`quality.py`)
 1. `normalize_display_text`: Chuẩn hóa Unicode **NFC**, xuống dòng, ký tự điều khiển/zero-width và khoảng trắng thừa; **giữ nguyên chữ hoa/thường, dấu câu và lỗi ASR** trên `original_text`.
 2. `normalize_for_exact_dedup`: NFC + chữ thường + gom khoảng trắng, **giữ nguyên dấu câu** để tính `exact_text_hash` (SHA-256).
@@ -164,9 +225,9 @@ for verified in result.records:
 - [x] Ghi nhận mọi trường hợp thiếu tệp, `status` là `unavailable`/`error`, hoặc sai lệch `sha256` vào `FileVerificationState` và `quality_flags` thay vì làm dừng pipeline hay chỉnh sửa dữ liệu thô.
 
 ### Bước 3: Trích xuất DOCX & Phát hiện tệp rỗng/hỏng (`docx_extractor.py`)
-- [ ] Dùng `python-docx` trích xuất sạch cả đoạn văn (`paragraphs`) lẫn bảng (`tables`) theo đúng thứ tự thân tài liệu cho cả `original` và `edited` (loại bỏ trùng ô do merge cell).
-- [ ] Bắt tường minh các lỗi cấu trúc ZIP/XML hỏng (`BadZipFile`, lỗi parse XML), lỗi mã hóa ký tự, tài liệu rỗng hoặc quá ngắn.
-- [ ] Gắn `quality_flags` chuẩn hóa (`corrupt_original_docx`, `corrupt_edited_docx`, `empty_original`, `empty_edited`, `too_short_original`, `too_short_edited`...).
+- [x] Dùng `python-docx` trích xuất sạch cả đoạn văn (`paragraphs`) lẫn bảng (`tables`) theo đúng thứ tự thân tài liệu cho cả `original` và `edited` (loại bỏ trùng ô do merge cell).
+- [x] Bắt tường minh các lỗi cấu trúc ZIP/XML hỏng (`BadZipFile`, lỗi parse XML), lỗi mã hóa ký tự, tài liệu rỗng hoặc quá ngắn.
+- [x] Gắn `quality_flags` chuẩn hóa (`corrupt_original_docx`, `corrupt_edited_docx`, `empty_original`, `empty_edited`, `too_short_original`, `too_short_edited`...).
 
 ### Bước 4: Chuẩn hóa Unicode & Văn bản tiếng Việt (`normalizer.py`)
 - [ ] Triển khai `normalize_display_text`: chuẩn hóa Unicode NFC, làm sạch khoảng trắng thừa, ký tự điều khiển (`\u200b`, `\u00a0`) và dấu xuống dòng mà vẫn giữ nguyên tín hiệu nội dung và đặc trưng lỗi ASR.
