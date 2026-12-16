@@ -27,12 +27,13 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 SCHEMA_VERSION = "1.0.0"
-INTERIM_SCHEMA_VERSION = "1.0.0"
+INTERIM_SCHEMA_VERSION = "2.0.0"
+EXTRACTION_LOGIC_VERSION = "1.0.0"
 PIPELINE_VERSION = "0.1.0"
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
-_HEX_SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+_HEX_SHA256_RE = re.compile(r"\A[0-9a-fA-F]{64}\Z")
 _DRIVE_LETTER_RE = re.compile(r"^[A-Za-z]:")
 _POSITIVE_INT_KEY_RE = re.compile(r"^[1-9]\d*$")
 
@@ -100,13 +101,13 @@ def _validate_local_key(value: str) -> str:
 def _validate_optional_sha256(value: str | None) -> str | None:
     if value is None:
         return None
-    if not _HEX_SHA256_RE.match(value):
+    if len(value) != 64 or _HEX_SHA256_RE.fullmatch(value) is None:
         raise ValueError("sha256 must be a 64-character hexadecimal string.")
     return value.lower()
 
 
 def _validate_required_sha256(value: str) -> str:
-    if not _HEX_SHA256_RE.match(value):
+    if len(value) != 64 or _HEX_SHA256_RE.fullmatch(value) is None:
         raise ValueError("sha256 must be a 64-character hexadecimal string.")
     return value.lower()
 

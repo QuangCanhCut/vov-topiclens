@@ -41,7 +41,7 @@ quality:
 
 # Siêu tham số phát hiện trùng lặp chính xác & gần đúng (Bước 6)
 deduplication:
-  shingle_size: 5                           # Số từ mỗi shingle cho MinHash
+  shingle_size: 5                           # Số ký tự Unicode mỗi shingle cho MinHash
   num_perm: 128                             # Số hoán vị MinHash
   near_dup_lsh_threshold: 0.75              # Ngưỡng LSH tìm cặp ứng viên
   near_dup_verify_ratio: 0.85               # Ngưỡng fuzz.ratio / 100 xác minh cặp gần đúng

@@ -20,6 +20,11 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from vov_data_preprocessing.config import DEFAULT_CONFIG_PATH, load_config
+from vov_data_preprocessing.exporter import (
+    OptionalDependencyError,
+    PreprocessingError,
+)
+from vov_data_preprocessing.pipeline import run_pipeline
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -27,7 +32,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
             "CLI tiền xử lý dữ liệu Giai đoạn 02 — VOV-TopicLens "
-            "(Hiện ở Bước 1: đã sẵn sàng nạp/kiểm định cấu hình; pipeline Bước 2–7 đang lên khung)."
+            "(Đọc manifest/DOCX chỉ đọc hoặc tái sử dụng cache interim, "
+            "chuẩn hóa tiếng Việt, tính chỉ số, gom cụm trùng lặp và xuất JSONL/Parquet)."
         )
     )
     parser.add_argument(
@@ -67,7 +73,7 @@ def build_parser() -> argparse.ArgumentParser:
         dest="export_parquet",
         action="store_true",
         default=None,
-        help="Yêu cầu xuất thêm định dạng Parquet (chưa triển khai ở Bước 1).",
+        help="Yêu cầu xuất thêm định dạng Parquet (cần gói tùy chọn 'pyarrow').",
     )
     parquet_group.add_argument(
         "--no-parquet",
@@ -102,7 +108,7 @@ def build_cli_overrides(args: argparse.Namespace) -> dict[str, Any]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Đọc tham số CLI, kiểm định cấu hình nhiều tầng và thông báo trạng thái Bước 1."""
+    """Đọc tham số CLI, nạp cấu hình nhiều tầng, chạy pipeline Bước 2–7 và ánh xạ mã thoát."""
     parser = build_parser()
     args = parser.parse_args(argv)
 
@@ -113,31 +119,57 @@ def main(argv: list[str] | None = None) -> int:
             local_config_path=args.local_config,
             cli_overrides=cli_overrides,
             auto_discover_local=True,
+            repo_root=_REPO_ROOT,
         )
-    except (
-        FileNotFoundError,
-        ValueError,
-        TypeError,
-        ValidationError,
-        yaml.YAMLError,
-    ) as exc:
-        print(f"Lỗi cấu hình: {exc}", file=sys.stderr)
-        return 2
-
-    if cfg.output.export_parquet:
+    except FileNotFoundError:
         print(
-            "Chức năng xuất Parquet (--export-parquet / output.export_parquet=true) chưa được "
-            "triển khai vì các gói tùy chọn (pandas, pyarrow) chưa được cài đặt.",
+            "Lỗi cấu hình: không tìm thấy tệp cấu hình được chỉ định.",
+            file=sys.stderr,
+        )
+        return 2
+    except yaml.YAMLError:
+        print(
+            "Lỗi cấu hình: tệp YAML cấu hình không đúng cú pháp.",
+            file=sys.stderr,
+        )
+        return 2
+    except (ValueError, TypeError, ValidationError, OSError, UnicodeDecodeError):
+        print(
+            "Lỗi cấu hình: không thể đọc hoặc kiểm định cấu hình/đường dẫn.",
             file=sys.stderr,
         )
         return 2
 
-    print(
-        "Pipeline tiền xử lý (Bước 2–7) chưa được triển khai (not implemented). "
-        "Cấu hình Bước 1 đã được nạp và kiểm định hợp lệ.",
-        file=sys.stderr,
+    try:
+        result = run_pipeline(cfg, repo_root=_REPO_ROOT)
+    except OptionalDependencyError as exc:
+        print(
+            f"Thiếu phụ thuộc Parquet: {exc}",
+            file=sys.stderr,
+        )
+        return exc.exit_code
+    except PreprocessingError as exc:
+        print(
+            f"Lỗi thực thi tiền xử lý: {exc}",
+            file=sys.stderr,
+        )
+        return exc.exit_code
+
+    mode_label = "TRIAL" if result.is_trial_run else "OFFICIAL"
+    artifact_names = ", ".join(
+        [
+            *(item.artifact_name for item in result.output_files),
+            result.summary_artifact_name,
+        ]
     )
-    return 1
+    print(
+        f"[{mode_label}] Hoàn tất tiền xử lý ({result.source_mode}): "
+        f"records={result.total_records}, "
+        f"clusters={result.summary.deduplication.total_clusters}, "
+        f"flagged_records={result.records_with_flags_count}, "
+        f"artifacts=[{artifact_names}]"
+    )
+    return 0
 
 
 if __name__ == "__main__":

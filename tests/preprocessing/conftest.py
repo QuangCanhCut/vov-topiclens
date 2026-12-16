@@ -86,6 +86,67 @@ def make_dir_link(monkeypatch: pytest.MonkeyPatch):
 
 
 @pytest.fixture
+def make_file_link(monkeypatch: pytest.MonkeyPatch):
+    """Tạo file symlink thật nếu OS cho phép; nếu bị chặn quyền thì mô phỏng `os.lstat` + `Path.resolve`."""
+    import stat
+
+    simulated_links: dict[str, Path] = {}
+    original_lstat = os.lstat
+    original_resolve = Path.resolve
+    original_exists = Path.exists
+    original_is_file = Path.is_file
+    patched = False
+
+    def _norm(p: Path | str) -> str:
+        return os.path.normcase(os.path.abspath(os.fspath(p)))
+
+    def _patched_lstat(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
+        key = _norm(path)
+        if key in simulated_links:
+            return os.stat_result((stat.S_IFLNK | 0o777, 0, 0, 0, 0, 0, 0, 0, 0, 0))
+        return original_lstat(path, *args, **kwargs)
+
+    def _patched_resolve(self: Path, strict: bool = False) -> Path:
+        key = _norm(self)
+        if key in simulated_links:
+            target = simulated_links[key]
+            if strict and not target.exists():
+                raise FileNotFoundError(target)
+            return target
+        return original_resolve(self, strict=strict)
+
+    def _patched_exists(self: Path, **kwargs: Any) -> bool:
+        key = _norm(self)
+        if key in simulated_links:
+            return simulated_links[key].exists()
+        return original_exists(self, **kwargs)
+
+    def _patched_is_file(self: Path, **kwargs: Any) -> bool:
+        key = _norm(self)
+        if key in simulated_links:
+            return simulated_links[key].is_file()
+        return original_is_file(self, **kwargs)
+
+    def _create(link_path: Path, target_path: Path) -> bool:
+        nonlocal patched
+        try:
+            os.symlink(target_path, link_path, target_is_directory=False)
+            return True
+        except OSError:
+            pass
+        simulated_links[_norm(link_path)] = original_resolve(target_path, strict=False)
+        if not patched:
+            monkeypatch.setattr(os, "lstat", _patched_lstat)
+            monkeypatch.setattr(Path, "resolve", _patched_resolve)
+            monkeypatch.setattr(Path, "exists", _patched_exists)
+            monkeypatch.setattr(Path, "is_file", _patched_is_file)
+            patched = True
+        return False
+
+    return _create
+
+
+@pytest.fixture
 def synthetic_fixtures_dir() -> Path:
     """Trả về đường dẫn thư mục chứa fixture tổng hợp đã đưa lên Git."""
     return SYNTHETIC_FIXTURES_DIR

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -9,8 +10,15 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
+from scripts import run_preprocessing as cli_script
 from scripts.run_preprocessing import build_cli_overrides, build_parser, main
-from vov_data_preprocessing.config import DEFAULT_CONFIG_PATH, load_config
+from vov_data_preprocessing.config import (
+    DEFAULT_CONFIG_PATH,
+    is_reserved_lock_filename,
+    load_config,
+    normalize_artifact_alias,
+)
+from vov_data_preprocessing.exporter import resolve_output_targets
 
 
 def test_load_example_config_defaults(tmp_repo: Path) -> None:
@@ -339,31 +347,168 @@ def test_safe_snapshot_excludes_sensitive_paths_and_indices(tmp_repo: Path) -> N
 
 def test_cli_isolated_with_tmp_repo_and_parquet_override(
     tmp_repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Kiểm tra CLI trong `tmp_repo` độc lập khỏi `preprocessing.local.yaml` trên máy cá nhân."""
+    """Kiểm tra CLI trong `tmp_repo` cô lập khỏi `preprocessing.local.yaml` và tách khỏi trạng thái cài PyArrow."""
+    monkeypatch.setattr(cli_script, "_REPO_ROOT", tmp_repo)
+    (tmp_repo / "vov_data_collector" / "data" / "manifest.jsonl").write_text(
+        "", encoding="utf-8"
+    )
     base_cfg = tmp_repo / "configs" / "preprocessing.example.yaml"
     local_cfg = tmp_repo / "configs" / "preprocessing.local.yaml"
     local_cfg.write_text("output:\n  export_parquet: true\n", encoding="utf-8")
 
-    # Không truyền cờ CLI -> giữ nguyên export_parquet=true từ local YAML -> thoát mã 2
-    code_keep_yaml = main(["--config", str(base_cfg)])
-    err_keep_yaml = capsys.readouterr().err
-    assert code_keep_yaml == 2
-    assert "Parquet" in err_keep_yaml
+    # Tách kiểm tra precedence + thiếu pyarrow bằng monkeypatch có phạm vi riêng
+    with monkeypatch.context() as mp:
+        mp.setitem(sys.modules, "pyarrow", None)
+        code_keep_yaml = main(["--config", str(base_cfg)])
+        err_keep_yaml = capsys.readouterr().err
+        assert code_keep_yaml == 2
+        assert "Parquet" in err_keep_yaml
 
-    # Truyền --no-parquet -> ghi đè thành False -> đi qua bước kiểm tra Parquet, báo chưa triển khai Bước 2–7
-    code_override = main(["--config", str(base_cfg), "--no-parquet"])
-    err_override = capsys.readouterr().err
-    assert code_override == 1
-    assert "not implemented" in err_override
+        # Truyền --no-parquet -> ghi đè thành False -> không yêu cầu PyArrow -> thoát mã 0
+        code_override = main(["--config", str(base_cfg), "--no-parquet"])
+        out_override = capsys.readouterr().out
+        assert code_override == 0
+        assert "OFFICIAL" in out_override
+        assert (tmp_repo / "data" / "processed" / "records_v1.jsonl").is_file()
+
+
+def test_cli_isolated_parquet_yaml_succeeds_when_pyarrow_installed(
+    tmp_repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Khi PyArrow đã được cài và YAML bật `export_parquet: true`, CLI không ghi đè phải thoát mã 0."""
+    pytest.importorskip("pyarrow")
+    monkeypatch.setattr(cli_script, "_REPO_ROOT", tmp_repo)
+    (tmp_repo / "vov_data_collector" / "data" / "manifest.jsonl").write_text(
+        "", encoding="utf-8"
+    )
+    base_cfg = tmp_repo / "configs" / "preprocessing.example.yaml"
+    local_cfg = tmp_repo / "configs" / "preprocessing.local.yaml"
+    local_cfg.write_text("output:\n  export_parquet: true\n", encoding="utf-8")
+
+    code = main(["--config", str(base_cfg)])
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "OFFICIAL" in out
+    assert (tmp_repo / "data" / "processed" / "records_v1.parquet").is_file()
+
+
+def test_p0_reserved_lock_filename_and_windows_aliases_rejected(
+    tmp_repo: Path,
+) -> None:
+    """P0: Tên khóa dành riêng `.preprocessing.lock` và alias Windows bị từ chối ở mọi trường output."""
+    base_path = tmp_repo / "configs" / "preprocessing.example.yaml"
+    for field_name in ("interim_filename", "processed_filename", "summary_filename"):
+        for bad_name in (
+            ".preprocessing.lock",
+            ".PREPROCESSING.LOCK",
+            ".preprocessing.lock.",
+        ):
+            with pytest.raises(ValidationError):
+                load_config(
+                    base_path,
+                    cli_overrides={"output": {field_name: bad_name}},
+                    repo_root=tmp_repo,
+                )
+
+    # Alias hoa/thường hoặc dấu chấm cuối trùng basename trong cùng SummaryReport
+    with pytest.raises(ValidationError, match="distinct"):
+        load_config(
+            base_path,
+            cli_overrides={
+                "output": {
+                    "processed_filename": "Shared_Output.JSONL",
+                    "interim_filename": "shared_output.jsonl.",
+                }
+            },
+            repo_root=tmp_repo,
+        )
+
+
+@pytest.mark.parametrize(
+    "lock_variant",
+    [
+        ".preprocessing.lock",
+        ".PREPROCESSING.LOCK",
+        ".PreProcessing.Lock",
+        ".preprocessing.lock.",
+        ".PREPROCESSING.LOCK.",
+    ],
+)
+def test_p2_cross_platform_reserved_lock_aliases(
+    tmp_repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    lock_variant: str,
+) -> None:
+    """P2: Alias khóa dành riêng phải bị chặn độc lập hệ điều hành (kể cả normcase dạng POSIX)."""
+    monkeypatch.setattr(os.path, "normcase", lambda s: s)
+    assert is_reserved_lock_filename(lock_variant) is True
+    assert normalize_artifact_alias(lock_variant) == ".preprocessing.lock"
+
+    base_path = tmp_repo / "configs" / "preprocessing.example.yaml"
+    for field_name in ("interim_filename", "processed_filename", "summary_filename"):
+        with pytest.raises(ValidationError):
+            load_config(
+                base_path,
+                cli_overrides={"output": {field_name: lock_variant}},
+                repo_root=tmp_repo,
+            )
+
+
+def test_p2_cross_platform_basename_collision_and_case_preservation(
+    tmp_repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """P2: Chặn xung đột basename chỉ khác hoa/thường hoặc dấu chấm cuối dưới normcase POSIX; giữ tên gốc hợp lệ."""
+    monkeypatch.setattr(os.path, "normcase", lambda s: s)
+    base_path = tmp_repo / "configs" / "preprocessing.example.yaml"
+
+    with pytest.raises(ValidationError, match="identical"):
+        load_config(
+            base_path,
+            cli_overrides={
+                "output": {
+                    "processed_filename": "Records_V1.jsonl",
+                    "summary_filename": "records_v1.jsonl",
+                }
+            },
+            repo_root=tmp_repo,
+        )
+
+    with pytest.raises(ValidationError, match="distinct"):
+        load_config(
+            base_path,
+            cli_overrides={
+                "output": {
+                    "processed_filename": "records_v1.jsonl",
+                    "interim_filename": "records_v1.jsonl.",
+                }
+            },
+            repo_root=tmp_repo,
+        )
+
+    # Tên hợp lệ có chữ hoa phải được giữ nguyên khi resolve target
+    cfg_mixed = load_config(
+        base_path,
+        cli_overrides={"output": {"processed_filename": "Custom_Records_V1.jsonl"}},
+        repo_root=tmp_repo,
+    )
+    targets = resolve_output_targets(cfg_mixed, repo_root=tmp_repo)
+    assert targets.processed_jsonl_path is not None
+    assert targets.processed_jsonl_path.name == "Custom_Records_V1.jsonl"
 
 
 def test_cli_rejects_invalid_config_and_invalid_limit(
     tmp_repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Kiểm tra CLI từ chối cấu hình vi phạm P0 hoặc `--limit <= 0` với exit code 2."""
+    monkeypatch.setattr(cli_script, "_REPO_ROOT", tmp_repo)
     base_cfg = tmp_repo / "configs" / "preprocessing.example.yaml"
     bad_local = tmp_repo / "configs" / "bad.local.yaml"
     bad_local.write_text(

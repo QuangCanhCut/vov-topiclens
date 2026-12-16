@@ -35,8 +35,19 @@ from vov_data_preprocessing.schemas import SafeConfigSnapshot
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CONFIG_PATH = Path("configs/preprocessing.example.yaml")
 DEFAULT_LOCAL_CONFIG_FILENAME = "preprocessing.local.yaml"
+LOCK_FILENAME = ".preprocessing.lock"
 
 _DRIVE_LETTER_RE = re.compile(r"^[A-Za-z]:")
+
+
+def normalize_artifact_alias(name: str) -> str:
+    """Chuẩn hóa tên tệp độc lập hệ điều hành (chống alias hoa/thường và dấu chấm/khoảng trắng cuối)."""
+    return name.rstrip(". ").casefold()
+
+
+def is_reserved_lock_filename(name: str) -> bool:
+    """Kiểm tra tên tệp có trùng với tên khóa dành riêng `.preprocessing.lock` hay không."""
+    return normalize_artifact_alias(name) == normalize_artifact_alias(LOCK_FILENAME)
 
 
 def _validate_relative_repo_path(value: str, field_name: str) -> str:
@@ -184,7 +195,12 @@ class OutputConfig(BaseModel):
     @field_validator("interim_filename", "processed_filename", "summary_filename")
     @classmethod
     def _check_filenames(cls, value: str, info: Any) -> str:
-        return _validate_filename(value, info.field_name)
+        cleaned = _validate_filename(value, info.field_name)
+        if is_reserved_lock_filename(cleaned):
+            raise ValueError(
+                f"{info.field_name} must not use reserved lock filename {LOCK_FILENAME!r}."
+            )
+        return cleaned
 
     @model_validator(mode="after")
     def _check_at_least_one_format(self) -> OutputConfig:
@@ -192,7 +208,25 @@ class OutputConfig(BaseModel):
             raise ValueError(
                 "At least one of output.export_jsonl or output.export_parquet must be True."
             )
+        for derived_name in (
+            self.interim_meta_filename,
+            self.processed_parquet_filename,
+        ):
+            if is_reserved_lock_filename(derived_name):
+                raise ValueError(
+                    f"Derived output artifact filename must not use reserved lock filename {LOCK_FILENAME!r}."
+                )
         return self
+
+    @property
+    def interim_meta_filename(self) -> str:
+        """Tên tệp metadata cache dẫn xuất từ stem của `interim_filename`."""
+        return f"{Path(self.interim_filename).stem}.meta.json"
+
+    @property
+    def processed_parquet_filename(self) -> str:
+        """Tên tệp Parquet dẫn xuất từ stem của `processed_filename`."""
+        return f"{Path(self.processed_filename).stem}.parquet"
 
 
 class RuntimeConfig(BaseModel):
@@ -303,12 +337,34 @@ class PreprocessingConfig(BaseModel):
             raise ValueError(
                 "paths.processed_dir and paths.trial_processed_dir must resolve to distinct directories."
             )
-        if (
-            self.output.processed_filename.lower()
-            == self.output.summary_filename.lower()
-        ):
+        if normalize_artifact_alias(
+            self.output.processed_filename
+        ) == normalize_artifact_alias(self.output.summary_filename):
             raise ValueError(
                 "output.processed_filename and output.summary_filename must not be identical."
+            )
+
+        active_basenames = [
+            self.output.interim_filename,
+            self.output.interim_meta_filename,
+            self.output.summary_filename,
+        ]
+        if self.output.export_jsonl:
+            active_basenames.append(self.output.processed_filename)
+        if self.output.export_parquet:
+            active_basenames.append(self.output.processed_parquet_filename)
+        for basename in active_basenames:
+            if is_reserved_lock_filename(basename):
+                raise ValueError(
+                    f"Output artifact filename must not use reserved lock filename {LOCK_FILENAME!r}."
+                )
+        normalized_basenames = [
+            normalize_artifact_alias(name) for name in active_basenames
+        ]
+        if len(normalized_basenames) != len(set(normalized_basenames)):
+            raise ValueError(
+                "Active output artifact filenames (including derived .meta.json/.parquet names) "
+                "must remain distinct so SummaryReport basenames do not collide."
             )
 
         artifact_targets = [
@@ -316,8 +372,10 @@ class PreprocessingConfig(BaseModel):
             (trial_interim_resolved / self.output.interim_filename).resolve(
                 strict=False
             ),
-            (processed_resolved / self.output.processed_filename).resolve(strict=False),
-            (trial_processed_resolved / self.output.processed_filename).resolve(
+            (interim_resolved / self.output.interim_meta_filename).resolve(
+                strict=False
+            ),
+            (trial_interim_resolved / self.output.interim_meta_filename).resolve(
                 strict=False
             ),
             (processed_resolved / self.output.summary_filename).resolve(strict=False),
@@ -325,7 +383,36 @@ class PreprocessingConfig(BaseModel):
                 strict=False
             ),
         ]
-        normalized_targets = [os.path.normcase(str(path)) for path in artifact_targets]
+        if self.output.export_jsonl:
+            artifact_targets.extend(
+                [
+                    (processed_resolved / self.output.processed_filename).resolve(
+                        strict=False
+                    ),
+                    (trial_processed_resolved / self.output.processed_filename).resolve(
+                        strict=False
+                    ),
+                ]
+            )
+        if self.output.export_parquet:
+            artifact_targets.extend(
+                [
+                    (
+                        processed_resolved / self.output.processed_parquet_filename
+                    ).resolve(strict=False),
+                    (
+                        trial_processed_resolved
+                        / self.output.processed_parquet_filename
+                    ).resolve(strict=False),
+                ]
+            )
+        normalized_targets = [
+            (
+                os.path.normcase(str(path.parent)),
+                normalize_artifact_alias(path.name),
+            )
+            for path in artifact_targets
+        ]
         if len(normalized_targets) != len(set(normalized_targets)):
             raise ValueError(
                 "Output artifact paths collide after path resolution; official and trial outputs must remain distinct."
