@@ -1,6 +1,6 @@
 # VOV Data Preprocessing (`vov_data_preprocessing`)
 
-**Trạng thái:** Đang triển khai — Đã hoàn tất Bước 1 (Foundation & Data Contracts), Bước 2 (Manifest Loading & File Integrity Verification), Bước 3 (DOCX Extraction & Corruption Detection) và Bước 4 (Unicode NFC & Vietnamese Text Normalization); Bước 5–7 ở trạng thái khung (skeleton) — Giai đoạn 02 của [VOV-TopicLens](../README.md)
+**Trạng thái:** Đang triển khai — Đã hoàn tất Bước 1 (Foundation & Data Contracts), Bước 2 (Manifest Loading & File Integrity Verification), Bước 3 (DOCX Extraction & Corruption Detection), Bước 4 (Unicode NFC & Vietnamese Text Normalization) và Bước 5 (Pair Alignment & Quality Metrics); Bước 6–7 ở trạng thái khung (skeleton) — Giai đoạn 02 của [VOV-TopicLens](../README.md)
 
 ---
 
@@ -9,9 +9,9 @@
 `vov_data_preprocessing` chịu trách nhiệm chuyển đổi dữ liệu thô trong `vov_data_collector/data/` (truy cập **chỉ đọc tuyệt đối**) thành các bản ghi JSONL (và tùy chọn Parquet về sau) đã kiểm định, chuẩn hóa tiếng Việt, khử trùng lặp và đúng schema tại `data/interim/` và `data/processed/`.
 
 - **Hiện trạng đầu vào (Giai đoạn 01 — Hoàn tất):** Kho dữ liệu thô cục bộ hiện có **2.611 bản ghi** (`2.605` tệp `original` DOCX, `2.569` tệp `edited` DOCX, `2.151` tệp `audio`), kèm `state.sqlite3` và `manifest.jsonl` (mỗi dòng gồm `local_key`, `title`, `visible_cells` và `files` chứa `path`, `bytes`, `sha256`, `status`, `note`).
-- **Hiện trạng Giai đoạn 02 (Sau Bước 4):**
-  - **Đã triển khai hoàn chỉnh:** Môi trường `.venv/` tại gốc dự án, [`requirements.txt`](requirements.txt), [`configs/preprocessing.example.yaml`](../configs/preprocessing.example.yaml), [`__init__.py`](__init__.py) (lazy re-export theo PEP 562), [`config.py`](config.py) (nạp cấu hình nhiều tầng + bảo vệ đường dẫn & chống xung đột đầu ra), [`schemas.py`](schemas.py) (hợp đồng dữ liệu Pydantic + 28 cờ `QualityFlag`), [`schemas/preprocessed_record.schema.json`](../schemas/preprocessed_record.schema.json), [`io_manifest.py`](io_manifest.py) (đọc streaming `manifest.jsonl` chỉ đọc, kiểm tra an toàn đường dẫn, đối chiếu tồn tại/`bytes`/SHA-256 cho `original`/`edited`/`audio`, trích xuất `existing_category` và bàn giao `VerifiedManifestRecord`), [`docx_extractor.py`](docx_extractor.py) (trích xuất văn bản DOCX cho `original` và `edited` theo đúng thứ tự đoạn văn & bảng, chuyển tiếp `effective_text` cho tài liệu có bảng, kiểm định lại trước khi mở, phát hiện ZIP/XML hỏng, tài liệu rỗng và quá ngắn), [`normalizer.py`](normalizer.py) (chuẩn hóa Unicode NFC, ký tự ẩn/điều khiển, khoảng trắng/xuống dòng cho `title_normalized`, `original_basic_text`, `edited_basic_text`, helper `exact`/`near` cho Bước 6, tính lại 4 cờ phụ thuộc văn bản và adapter `InterimRecord` trong bộ nhớ), CLI skeleton [`scripts/run_preprocessing.py`](../scripts/run_preprocessing.py) (`--help` và kiểm tra cấu hình), fixture tổng hợp [`tests/fixtures/synthetic/manifest_sample.jsonl`](../tests/fixtures/synthetic/manifest_sample.jsonl), cùng [`tests/preprocessing/conftest.py`](../tests/preprocessing/conftest.py), [`tests/preprocessing/test_config.py`](../tests/preprocessing/test_config.py), [`tests/preprocessing/test_schemas.py`](../tests/preprocessing/test_schemas.py), [`tests/preprocessing/test_io_manifest.py`](../tests/preprocessing/test_io_manifest.py), [`tests/preprocessing/test_docx_extractor.py`](../tests/preprocessing/test_docx_extractor.py) và [`tests/preprocessing/test_normalizer.py`](../tests/preprocessing/test_normalizer.py).
-  - **Mới ở trạng thái khung (skeleton — Bước 5–7):** [`quality.py`](quality.py), [`deduplicator.py`](deduplicator.py), [`exporter.py`](exporter.py), [`pipeline.py`](pipeline.py) và 4 tệp kiểm thử tương ứng trong `tests/preprocessing/` (`test_quality.py`, `test_deduplicator.py`, `test_exporter.py`, `test_pipeline_e2e.py`).
+- **Hiện trạng Giai đoạn 02 (Sau Bước 5):**
+  - **Đã triển khai hoàn chỉnh:** Môi trường `.venv/` tại gốc dự án, [`requirements.txt`](requirements.txt), [`configs/preprocessing.example.yaml`](../configs/preprocessing.example.yaml), [`__init__.py`](__init__.py) (lazy re-export theo PEP 562), [`config.py`](config.py) (nạp cấu hình nhiều tầng + bảo vệ đường dẫn & chống xung đột đầu ra), [`schemas.py`](schemas.py) (hợp đồng dữ liệu Pydantic + 28 cờ `QualityFlag`), [`schemas/preprocessed_record.schema.json`](../schemas/preprocessed_record.schema.json), [`io_manifest.py`](io_manifest.py) (đọc streaming `manifest.jsonl` chỉ đọc, kiểm tra an toàn đường dẫn, đối chiếu tồn tại/`bytes`/SHA-256 cho `original`/`edited`/`audio`, trích xuất `existing_category` và bàn giao `VerifiedManifestRecord`), [`docx_extractor.py`](docx_extractor.py) (trích xuất văn bản DOCX cho `original` và `edited` theo đúng thứ tự đoạn văn & bảng, chuyển tiếp `effective_text` cho tài liệu có bảng, kiểm định lại trước khi mở, phát hiện ZIP/XML hỏng, tài liệu rỗng và quá ngắn), [`normalizer.py`](normalizer.py) (chuẩn hóa Unicode NFC, ký tự ẩn/điều khiển, khoảng trắng/xuống dòng cho `title_normalized`, `original_basic_text`, `edited_basic_text`, helper `exact`/`near` cho Bước 6, tính lại 4 cờ phụ thuộc văn bản và adapter `InterimRecord` trong bộ nhớ), [`quality.py`](quality.py) (căn chỉnh cặp `original` ↔ `edited` theo `local_key`, đo 8 chỉ số đơn bản ghi + 4 chỉ số cặp theo `edited` làm reference + `has_paired_transcripts`, cập nhật 4 cờ Bước 5 và streaming diagnostics), CLI skeleton [`scripts/run_preprocessing.py`](../scripts/run_preprocessing.py) (`--help` và kiểm tra cấu hình), fixture tổng hợp [`tests/fixtures/synthetic/manifest_sample.jsonl`](../tests/fixtures/synthetic/manifest_sample.jsonl), cùng [`tests/preprocessing/conftest.py`](../tests/preprocessing/conftest.py), [`tests/preprocessing/test_config.py`](../tests/preprocessing/test_config.py), [`tests/preprocessing/test_schemas.py`](../tests/preprocessing/test_schemas.py), [`tests/preprocessing/test_io_manifest.py`](../tests/preprocessing/test_io_manifest.py), [`tests/preprocessing/test_docx_extractor.py`](../tests/preprocessing/test_docx_extractor.py), [`tests/preprocessing/test_normalizer.py`](../tests/preprocessing/test_normalizer.py) và [`tests/preprocessing/test_quality.py`](../tests/preprocessing/test_quality.py).
+  - **Mới ở trạng thái khung (skeleton — Bước 6–7):** [`deduplicator.py`](deduplicator.py), [`exporter.py`](exporter.py), [`pipeline.py`](pipeline.py) và 3 tệp kiểm thử tương ứng trong `tests/preprocessing/` (`test_deduplicator.py`, `test_exporter.py`, `test_pipeline_e2e.py`).
 - **Vai trò chiến lược trong pipeline:**
   1. Cung cấp dữ liệu sạch cùng thống kê thiếu/lỗi làm đầu vào trực tiếp cho **Giai đoạn 03 (EDA)** nhằm tạo bằng chứng thực nghiệm chốt Taxonomy v1.0 ở **Giai đoạn 04**.
   2. Sinh trường `duplicate_cluster_id` tất định và gắn chặt cặp transcript `original` ↔ `edited` theo `local_key`, bảo đảm **Giai đoạn 05** chia tập `Gold Train/Val/Test` và `Unlabeled Pool` không bị rò rỉ dữ liệu.
@@ -235,8 +235,50 @@ near  : "vov hà nội ngân hàng nhà nức công bố lải xuất xuất vn 
 
 - **Chưa áp dụng ở Bước 4 (dành cho Bước 5–7):** Không sửa chính tả/ASR, không xóa lặp từ, không tự xóa template lời dẫn chưa có bằng chứng EDA, không tính CER/WER/metrics (Bước 5), không tính `exact_text_hash`/MinHash/LSH (Bước 6), không ghi JSONL/Parquet hay CLI `--from-interim` (Bước 7).
 
-### Quy ước chỉ số chất lượng (`quality.py` — Bước 5)
-- **Chỉ số chất lượng:** `word_count_*` là đếm từ mức word/khoảng trắng (không phải subword token của PhoBERT/Encoder); `pair_char_similarity = fuzz.ratio(original, edited) / 100.0`; `pair_cer_proxy` và `pair_wer_proxy` lấy `edited` làm reference (có thể `> 1.0`); mẫu số bằng `0` hoặc thiếu một bên thì các chỉ số liên quan nhận `None`.
+### Căn chỉnh Cặp `original` ↔ `edited` & Chỉ số Chất lượng (`quality.py` — Bước 5)
+
+- **Luồng bàn giao Bước 4 → Bước 5 → Bước 6:**
+  - Đầu vào Bước 5 là `NormalizedRecord` / `NormalizationResult` của Bước 4 (không dùng `InterimRecord` vì `InterimRecord` chưa lưu `*_effective_basic_text` của bảng; bước ghi/khôi phục cache `--from-interim` thuộc Bước 7).
+  - Đầu ra Bước 5 là `QualityAssessedRecord` / `QualityAssessmentResult` giữ nguyên toàn bộ metadata, trạng thái kiểm định, `raw`/`basic`/`effective_basic` và cờ Bước 2–4, đồng thời cung cấp đầy đủ **13 trường chỉ số chất lượng** đúng tên trong `ProcessedRecord` để bàn giao sang Bước 6 (`deduplicator.py`).
+  - **Lưu ý cho Bước 7:** Cần bảo toàn cùng một `NormalizationResult` cho adapter theo lô (tránh truyền `InterimRunContext` từ lượt khác vào `to_interim_record` đơn lẻ khi tích hợp pipeline Bước 7).
+- **API công khai (`quality.py`):**
+  - Hàm thuần: `tokenize_words(text)`, `compute_repetition_ratio(text)`, `compute_non_vietnamese_char_ratio(text)`, `compute_transcript_metrics(basic_text, *, effective_text=None)`, `compute_single_transcript_metrics(text, *, effective_text=None)`, `compute_pair_metrics(original_text, edited_text)`.
+  - Xử lý bản ghi & streaming: `assess_record_quality(record, config) -> QualityAssessedRecord`, `iter_quality_records(records, config, ...) -> Iterator[QualityAssessedRecord]`, `assess_normalization_result(norm_result, config) -> QualityAssessmentResult`.
+- **Chính sách dữ liệu bảng (`B_i` vs `X_i`) & điều kiện khả dụng:**
+  - Với mỗi phía `i` ∈ `{original, edited}`: gọi `B_i = *_basic_text`, và `X_i = *_effective_basic_text` nếu khác `None` (tài liệu có bảng), ngược lại `B_i`.
+  - `char_count_* = len(B_i)` và `word_count_* = len(B_i.split())` đo trên `B_i` để khớp chính xác với văn bản lưu về sau (tính cả `\n` và dấu câu, **không** đếm byte UTF-8 và **không** phải subword token của PhoBERT/Encoder).
+  - `word_repetition_ratio_*`, `non_vietnamese_char_ratio_*` và cả 4 `pair_*` đo trên `X_i` nhằm loại bỏ ảnh hưởng của `table_cell_separator` nhân tạo; vì vậy với tài liệu có bảng, độ dài mẫu số trong `pair_*` đo trực tiếp trên `X`, có thể nhỏ hơn `char_count_*` trên `B`.
+  - Một phía được tính là dùng được khi `extraction_succeeded is True`, `file_exists=True`, `B_i` và `X_i` khác rỗng sau `.strip()`. Bản `too_short` nhưng không rỗng **vẫn được giữ và ghép cặp** (`has_paired_transcripts = usable_original and usable_edited`).
+- **Định nghĩa 13 trường chỉ số chất lượng & quy tắc `None`:**
+
+| Nhóm / Trường | Công thức & Quy ước | Khi thiếu / rỗng / mẫu số = 0 |
+| --- | --- | --- |
+| `char_count_{original,edited}` | `len(B_i)` (code point NFC, gồm cả space/LF/dấu câu) | `0` |
+| `word_count_{original,edited}` | `len(B_i.split())` (word-level theo khoảng trắng) | `0` |
+| `word_repetition_ratio_{original,edited}` | Chuẩn hóa từng token (`lower()` + NFC + bỏ dấu câu `P*` hai đầu, bỏ rỗng); đánh dấu hợp các khối lặp liền kề độ dài `k ∈ {1, 2, 3}` (`T[j-k:j] == T[j:j+k]`); `số_vị_trí_đánh_dấu / (n - 1)` nằm trong `[0.0, 1.0]` | `None` nếu `n < 2` hoặc không dùng được |
+| `non_vietnamese_char_ratio_{original,edited}` | Trên `X_i` NFC: `số_ký_tự_bất_thường / số_ký_tự_khác_whitespace`. Chấp nhận chữ cái tiếng Việt (`aăâeêioôơuưy` + 5 dấu thanh + `Đđ`), `A-Z/a-z`, `Nd`, `P*`, `Sc`, `Sm` và ngoại lệ `{"°", "²", "³"}`; luôn coi `U+FFFD` là bất thường | `None` nếu không có ký tự khác whitespace |
+| `has_paired_transcripts` | `usable_original and usable_edited` (chỉ `True` ở nhóm `both_usable`) | `False` |
+| `pair_char_similarity` | `rapidfuzz.fuzz.ratio(E, O, processor=None) / 100.0` trong `[0.0, 1.0]` (`E = X_edited`, `O = X_original`) | `None` |
+| `pair_cer_proxy` | `Levenshtein.distance(E, O) / len(E)` (chi phí đồng nhất `1,1,1`, có thể `> 1.0`, không clamp) | `None` |
+| `pair_wer_proxy` | `Levenshtein.distance(E.split(), O.split()) / len(E.split())` (tách token bằng `split()` nguyên bản, có thể `> 1.0`, không clamp) | `None` |
+| `pair_length_ratio` | `len(O) / len(E)` (`> 0.0`, có thể `> 1.0`) | `None` |
+
+- **Ngưỡng & thứ tự cập nhật 4 cờ Bước 5:**
+  - Dùng ngưỡng từ `config.quality`: `high_repetition_threshold` (`0.30`) và `high_non_vn_char_ratio_threshold` (`0.15`) với phép so sánh nghiêm ngặt `ratio > threshold` (bằng ngưỡng không gắn cờ, `None` không gắn cờ, không làm tròn trước khi so sánh).
+  - Xóa 4 cờ Bước 5 cũ trước khi tính lại; giữ nguyên thứ tự và giá trị cờ Bước 2–4; gắn cờ mới theo thứ tự: `HIGH_REPETITION_ORIGINAL`, `HIGH_NON_VN_RATIO_ORIGINAL`, `HIGH_REPETITION_EDITED`, `HIGH_NON_VN_RATIO_EDITED`.
+- **Ví dụ tính tay kiểm chứng (dữ liệu tổng hợp, `E = edited`, `O = original`):**
+
+| `original` (`O`) | `edited` (`E`) | `pair_char_similarity` | `pair_cer_proxy` | `pair_wer_proxy` | `pair_length_ratio` |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `"Hà Nội đẹp đẹp"` | `"Hà Nội đẹp"` | `5/6 ≈ 0.8333` | `4/10 = 0.4` | `1/3 ≈ 0.3333` | `14/10 = 1.4` |
+| `"lải xuất"` | `"lãi suất"` | `3/4 = 0.75` | `2/8 = 0.25` | `2/2 = 1.0` | `8/8 = 1.0` |
+| `"a b c"` | `"a"` | `1/3 ≈ 0.3333` | `4/1 = 4.0` | `2/1 = 2.0` | `5/1 = 5.0` |
+| `"Tin"` | `""` | `None` | `None` | `None` | `None` |
+
+- **Giới hạn phương pháp Bước 5:**
+  - `pair_cer_proxy` và `pair_wer_proxy` là chỉ số proxy đo độ lệch giữa bản ASR (`original`) và bản biên tập (`edited`), không phải WER/CER chuẩn của hệ thống ASR (vì biên tập viên có thể đổi dấu câu, rút gọn hoặc viết lại câu).
+  - `non_vietnamese_char_ratio_*` là bộ chỉ báo dựa trên tập ký tự quy ước, không phải mô hình nhận diện ngôn ngữ (emoji, chữ hệ khác hoặc tên riêng có dấu ngoại ngữ có thể tăng chỉ số hợp lệ về mặt kỹ thuật).
+  - `word_repetition_ratio_*` chỉ phát hiện lặp liền kề độ dài `1..3` token (chưa bao quát lặp cụm dài hơn hoặc lặp cách xa).
 
 ---
 
@@ -265,9 +307,9 @@ near  : "vov hà nội ngân hàng nhà nức công bố lải xuất xuất vn 
 - [x] Triển khai `normalize_for_near_match` / `normalize_for_near_dedup`: hỗ trợ tùy chọn lược dấu câu `P*` cho bước shingling/so khớp mờ, cùng chuẩn hóa cấp bản ghi (`normalize_record`, `iter_normalized_records`) và tính lại cờ `empty_*` / `too_short_*`.
 
 ### Bước 5: Căn chỉnh cặp `original` ↔ `edited` & Tính chỉ số chất lượng (`quality.py`)
-- [ ] Ghép cặp `original` (ASR) và `edited` theo cùng `local_key`, xử lý đầy đủ mọi tổ hợp thiếu một trong hai bản.
-- [ ] Tính đầy đủ chỉ số chất lượng đơn bản ghi cho cả `original` và `edited` (`char_count_*`, `word_count_*`, `word_repetition_ratio_*`, `non_vietnamese_char_ratio_*`).
-- [ ] Với các bản ghi có `has_paired_transcripts=True`, tính `pair_char_similarity` (`fuzz.ratio / 100.0`), `pair_cer_proxy`, `pair_wer_proxy` (`edited` làm reference) và `pair_length_ratio`.
+- [x] Ghép cặp `original` (ASR) và `edited` theo cùng `local_key`, xử lý đầy đủ mọi tổ hợp thiếu một trong hai bản (`both_usable`, `original_only`, `edited_only`, `neither_usable`).
+- [x] Tính đầy đủ chỉ số chất lượng đơn bản ghi cho cả `original` và `edited` (`char_count_*`, `word_count_*`, `word_repetition_ratio_*`, `non_vietnamese_char_ratio_*`).
+- [x] Với các bản ghi có `has_paired_transcripts=True`, tính `pair_char_similarity` (`fuzz.ratio / 100.0`), `pair_cer_proxy`, `pair_wer_proxy` (`edited` làm reference) và `pair_length_ratio`, cùng cập nhật 4 cờ chất lượng Bước 5.
 
 ### Bước 6: Khử trùng lặp chính xác & gần đúng (`deduplicator.py`)
 - [ ] **Trùng lặp chính xác:** Tính SHA-256 (`exact_text_hash`) trên kết quả `normalize_for_exact_dedup` với chính sách ưu tiên `original` hợp lệ, fallback sang `edited` hợp lệ.
