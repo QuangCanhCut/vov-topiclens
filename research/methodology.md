@@ -1,6 +1,6 @@
 # Phương pháp Nghiên cứu — VOV-TopicLens
 
-**Trạng thái:** Bản thiết kế Phương pháp Dự kiến (Các giai đoạn 02–09 chưa triển khai)
+**Trạng thái:** Giai đoạn 01 đã hoàn tất; Giai đoạn 02 đã chốt mã nguồn & kiểm thử tổng hợp (chờ nghiệm thu dữ liệu VOV thật); các giai đoạn 03–09 ở trạng thái bản thiết kế phương pháp dự kiến.
 
 ## 1. Quy trình Thực nghiệm Tổng thể
 
@@ -20,10 +20,11 @@ GĐ 09: CPU API Demo ◀── GĐ 08: Đánh giá & Độ bền ASR ◀── G
 
 ## 2. Chuẩn bị Dữ liệu và Khử trùng lặp (Giai đoạn 02–03)
 
-1. Đọc tệp DOCX/audio và `manifest.jsonl` theo chế độ chỉ đọc tuyệt đối từ `vov_data_collector/data/`.
-2. Chuẩn hóa văn bản DOCX (Unicode NFC, xử lý khoảng trắng, phát hiện tài liệu hỏng) và ghép cặp transcript `original` với `edited` theo `local_key`.
-3. Phân cụm bản ghi trùng lặp chính xác và gần đúng (`duplicate_cluster_id`) trước mọi bước lấy mẫu hay chia tập.
-4. Thực hiện EDA Giai đoạn 03 (phân bố độ dài, phương thức bị thiếu, kiểm toán nhãn cũ, khám phá chủ đề, sai khác giữa bản ASR và bản đã sửa) trước khi xây dựng Taxonomy v1.0.
+1. Đọc tệp DOCX/audio và `manifest.jsonl` theo chế độ chỉ đọc tuyệt đối từ `vov_data_collector/data/` kèm kiểm định tồn tại, dung lượng `bytes` và SHA-256 (chế độ `--skip-sha256` chỉ dùng cho `trial/`).
+2. Trích xuất thân tài liệu DOCX (`w:body`) giữ thứ tự đoạn văn & bảng (`table_cell_separator = " | "`), chuẩn hóa Unicode NFC về văn bản hiển thị `*_basic_text` (giữ nguyên hoa/thường, dấu tiếng Việt và toàn bộ lỗi ASR) và lưu tách riêng `*_effective_text` / `*_effective_basic_text` cho tài liệu có bảng để không tính ký tự phân tách ô vào ngưỡng rỗng/ngắn (`min_char_length = 50`) và các chỉ số chất lượng.
+3. Căn chỉnh cặp `original` ↔ `edited` theo `local_key`, lấy **`edited` làm reference** khi tính chỉ số proxy `pair_cer_proxy` và `pair_wer_proxy` (không cắt/clamp giá trị `> 1.0`), và áp dụng phép so sánh nghiêm ngặt (`>`) đối với ngưỡng cờ `high_repetition_threshold` (`0.30`) và `high_non_vn_char_ratio_threshold` (`0.15`).
+4. Khử trùng lặp theo thứ tự ưu tiên văn bản đại diện `original` → fallback `edited` → `"none"` (cô lập thành singleton), băm SHA-256 trên chuỗi exact NFC chữ thường giữ dấu câu, và lập chỉ mục gần đúng bằng **character 5-gram Unicode**, MinHash LSH (`datasketch`, `num_perm=128`, `seed=42`, `threshold=0.75`), xác minh ứng viên bằng `rapidfuzz.fuzz.ratio / 100.0 >= 0.85` trên chuỗi exact giữ dấu câu, rồi gom cụm bắc cầu bằng Union-Find trước mọi bước chia tập. *(Lưu ý giới hạn phương pháp: gom cụm bắc cầu LSH có thể bỏ sót một phần cặp gần ngưỡng và cần rà soát các cụm kích thước lớn ở EDA; các kết quả recall/đo lường trên bộ tổng hợp không đại diện cho chất lượng trên dữ liệu VOV thật).*
+5. Thực hiện EDA Giai đoạn 03 (phân bố độ dài, phương thức bị thiếu, kiểm toán nhãn cũ, khám phá chủ đề, sai khác giữa bản ASR và bản đã sửa) sau khi nghiệm thu đầu ra Giai đoạn 02 trên dữ liệu thật, trước khi xây dựng Taxonomy v1.0.
 
 ## 3. Xây dựng Taxonomy và Tập Chuẩn Vàng Gold Standard (Giai đoạn 04–05)
 

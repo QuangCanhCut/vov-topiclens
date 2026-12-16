@@ -1,0 +1,388 @@
+{
+  "$defs": {
+    "FileStateSummary": {
+      "additionalProperties": false,
+      "description": "Bản tóm tắt 4 trạng thái kiểm định của một tệp được lưu trong `ProcessedRecord`.",
+      "properties": {
+        "collector_status": {
+          "enum": [
+            "ok",
+            "unavailable",
+            "error",
+            "missing"
+          ],
+          "title": "Collector Status",
+          "type": "string"
+        },
+        "file_exists": {
+          "title": "File Exists",
+          "type": "boolean"
+        },
+        "integrity_passed": {
+          "title": "Integrity Passed",
+          "type": "boolean"
+        },
+        "extraction_succeeded": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Extraction Succeeded"
+        }
+      },
+      "required": [
+        "collector_status",
+        "file_exists",
+        "integrity_passed"
+      ],
+      "title": "FileStateSummary",
+      "type": "object"
+    },
+    "QualityFlag": {
+      "description": "Các cờ chuẩn hóa ghi nhận lỗi toàn vẹn, thiếu phương thức và cảnh báo chất lượng.",
+      "enum": [
+        "missing_original",
+        "missing_edited",
+        "missing_audio",
+        "unavailable_original",
+        "unavailable_edited",
+        "unavailable_audio",
+        "error_original",
+        "error_edited",
+        "error_audio",
+        "file_not_found_original",
+        "file_not_found_edited",
+        "file_not_found_audio",
+        "size_mismatch_original",
+        "size_mismatch_edited",
+        "size_mismatch_audio",
+        "sha256_mismatch_original",
+        "sha256_mismatch_edited",
+        "sha256_mismatch_audio",
+        "corrupt_original_docx",
+        "corrupt_edited_docx",
+        "empty_original",
+        "empty_edited",
+        "too_short_original",
+        "too_short_edited",
+        "high_repetition_original",
+        "high_repetition_edited",
+        "high_non_vn_ratio_original",
+        "high_non_vn_ratio_edited"
+      ],
+      "title": "QualityFlag",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Hợp đồng đầu ra chính thức của Giai đoạn 02 tại `data/processed/`, nuôi cho GĐ 03–08.",
+  "properties": {
+    "schema_version": {
+      "default": "1.0.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "record_id": {
+      "title": "Record Id",
+      "type": "string"
+    },
+    "local_key": {
+      "title": "Local Key",
+      "type": "string"
+    },
+    "duplicate_cluster_id": {
+      "pattern": "^dup_\\d{4,}$",
+      "title": "Duplicate Cluster Id",
+      "type": "string"
+    },
+    "duplicate_cluster_size": {
+      "minimum": 1,
+      "title": "Duplicate Cluster Size",
+      "type": "integer"
+    },
+    "duplicate_match_type": {
+      "enum": [
+        "unique",
+        "exact",
+        "near"
+      ],
+      "title": "Duplicate Match Type",
+      "type": "string"
+    },
+    "dedup_source_variant": {
+      "enum": [
+        "original",
+        "edited",
+        "none"
+      ],
+      "title": "Dedup Source Variant",
+      "type": "string"
+    },
+    "exact_text_hash": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Exact Text Hash"
+    },
+    "title": {
+      "title": "Title",
+      "type": "string"
+    },
+    "existing_category": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Existing Category"
+    },
+    "has_original_docx": {
+      "title": "Has Original Docx",
+      "type": "boolean"
+    },
+    "has_edited_docx": {
+      "title": "Has Edited Docx",
+      "type": "boolean"
+    },
+    "has_audio": {
+      "title": "Has Audio",
+      "type": "boolean"
+    },
+    "original_state": {
+      "$ref": "#/$defs/FileStateSummary"
+    },
+    "edited_state": {
+      "$ref": "#/$defs/FileStateSummary"
+    },
+    "audio_state": {
+      "$ref": "#/$defs/FileStateSummary"
+    },
+    "audio_rel_path": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Audio Rel Path"
+    },
+    "audio_bytes": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Audio Bytes"
+    },
+    "original_text": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Original Text"
+    },
+    "edited_text": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Edited Text"
+    },
+    "char_count_original": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Char Count Original",
+      "type": "integer"
+    },
+    "word_count_original": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Word Count Original",
+      "type": "integer"
+    },
+    "char_count_edited": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Char Count Edited",
+      "type": "integer"
+    },
+    "word_count_edited": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Word Count Edited",
+      "type": "integer"
+    },
+    "word_repetition_ratio_original": {
+      "anyOf": [
+        {
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Word Repetition Ratio Original"
+    },
+    "word_repetition_ratio_edited": {
+      "anyOf": [
+        {
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Word Repetition Ratio Edited"
+    },
+    "non_vietnamese_char_ratio_original": {
+      "anyOf": [
+        {
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Non Vietnamese Char Ratio Original"
+    },
+    "non_vietnamese_char_ratio_edited": {
+      "anyOf": [
+        {
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Non Vietnamese Char Ratio Edited"
+    },
+    "has_paired_transcripts": {
+      "title": "Has Paired Transcripts",
+      "type": "boolean"
+    },
+    "pair_char_similarity": {
+      "anyOf": [
+        {
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Pair Char Similarity"
+    },
+    "pair_cer_proxy": {
+      "anyOf": [
+        {
+          "minimum": 0.0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Pair Cer Proxy"
+    },
+    "pair_wer_proxy": {
+      "anyOf": [
+        {
+          "minimum": 0.0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Pair Wer Proxy"
+    },
+    "pair_length_ratio": {
+      "anyOf": [
+        {
+          "minimum": 0.0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Pair Length Ratio"
+    },
+    "quality_flags": {
+      "items": {
+        "$ref": "#/$defs/QualityFlag"
+      },
+      "title": "Quality Flags",
+      "type": "array"
+    }
+  },
+  "required": [
+    "record_id",
+    "local_key",
+    "duplicate_cluster_id",
+    "duplicate_cluster_size",
+    "duplicate_match_type",
+    "dedup_source_variant",
+    "title",
+    "has_original_docx",
+    "has_edited_docx",
+    "has_audio",
+    "original_state",
+    "edited_state",
+    "audio_state",
+    "has_paired_transcripts"
+  ],
+  "title": "ProcessedRecord",
+  "type": "object",
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}
