@@ -1147,8 +1147,18 @@ def test_p1_verify_published_outputs_requires_processed_format_and_validates_com
     # 4. Parquet-only hợp lệ (không bật export_jsonl, bật export_parquet)
     data_path.write_bytes(data_bytes)
     parquet_path = processed_dir / "records_v1.parquet"
-    pq_bytes = b"PAR1" + b"\x00" * 16 + b"PAR1"
-    parquet_path.write_bytes(pq_bytes)
+    try:
+        import pyarrow.parquet as pq
+    except ImportError:
+        # Chỉ kiểm tra vai trò, dung lượng và checksum khi thiếu PyArrow.
+        pq_bytes = b"checksum-only fixture"
+        parquet_path.write_bytes(pq_bytes)
+    else:
+        # Fixture JSONL ở trên có đúng một ProcessedRecord.
+        row = ProcessedRecord.model_validate_json(data_bytes)
+        export_parquet([row], parquet_path)
+        assert pq.read_table(parquet_path).to_pylist() == [row.model_dump(mode="json")]
+        pq_bytes = parquet_path.read_bytes()
     pq_entry = {
         "artifact_name": parquet_path.name,
         "format": "parquet",
@@ -1166,7 +1176,6 @@ def test_p1_verify_published_outputs_requires_processed_format_and_validates_com
     summary_path.write_text(json.dumps(pq_only_sum, indent=2) + "\n", encoding="utf-8")
     data_path.unlink()
 
-    # Tạm mô phỏng môi trường kiểm thử checksum Parquet nếu chưa có pyarrow (không thay đổi test pyarrow thật)
     cfg_pq_only = load_config(
         tmp_repo / "configs" / "preprocessing.example.yaml",
         cli_overrides={"output": {"export_jsonl": False, "export_parquet": True}},
@@ -1230,6 +1239,41 @@ def test_p1_verify_published_outputs_requires_processed_format_and_validates_com
         json.dumps(dup_alias_sum, indent=2) + "\n", encoding="utf-8"
     )
     with pytest.raises(ExportError, match="duplicate_output_entry"):
+        verify_published_outputs(summary_path)
+
+
+def test_p1_verify_published_outputs_rejects_corrupt_parquet_when_pyarrow_installed(
+    tmp_repo: Path,
+) -> None:
+    """8.1: Khi có PyArrow, file Parquet 24-byte hỏng vẫn bị từ chối (invalid_output_parquet) dù khớp checksum."""
+    pytest.importorskip("pyarrow")
+    cfg = _load_tmp_config(tmp_repo)
+    processed_dir = tmp_repo / "data" / "processed"
+    _interim_path, _meta_path, data_path, summary_path = _write_complete_output_fixture(
+        tmp_repo, cfg
+    )
+    raw_sum = json.loads(summary_path.read_text(encoding="utf-8"))
+    data_path.unlink()
+
+    corrupt_pq = processed_dir / "records_v1.parquet"
+    corrupt_bytes = b"PAR1" + b"\x00" * 16 + b"PAR1"
+    corrupt_pq.write_bytes(corrupt_bytes)
+
+    corrupt_sum = json.loads(json.dumps(raw_sum))
+    corrupt_sum["safe_config"]["export_jsonl"] = False
+    corrupt_sum["safe_config"]["export_parquet"] = True
+    corrupt_sum["output_files"] = [
+        *[e for e in raw_sum["output_files"] if e["artifact_name"] != data_path.name],
+        {
+            "artifact_name": corrupt_pq.name,
+            "format": "parquet",
+            "bytes": len(corrupt_bytes),
+            "sha256": _sha256_bytes(corrupt_bytes),
+        },
+    ]
+    summary_path.write_text(json.dumps(corrupt_sum, indent=2) + "\n", encoding="utf-8")
+
+    with pytest.raises(ExportError, match="invalid_output_parquet"):
         verify_published_outputs(summary_path)
 
 
