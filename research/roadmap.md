@@ -7,8 +7,8 @@
 | Giai đoạn | Module / Hạng mục | Trạng thái | Khung thời gian Dự kiến | Sản phẩm Bàn giao & Tiêu chí Hoàn thành |
 | --- | --- | --- | --- | --- |
 | **Giai đoạn 01** | `vov_data_collector` | **Hoàn tất** | Quý 4/2026 | Hoàn tất thu thập cục bộ 2.611 bản ghi (2.605 `original` DOCX, 2.569 `edited` DOCX, 2.151 `audio`), đã xác minh `state.sqlite3` và `manifest.jsonl`. |
-| **Giai đoạn 02** | `vov_data_preprocessing` | **Xong mã & test tổng hợp (Chờ chạy thật)** | Quý 4/2026 – Quý 1/2027 | Đã chốt chức năng Bước 01–07 (`io_manifest` → `exporter`/`pipeline`/CLI) và kiểm thử tổng hợp + đồng bộ tài liệu Bước 08; **nghiệm thu trên dữ liệu VOV thật còn mở** trước khi chuyển Giai đoạn 03. |
-| **Giai đoạn 03** | `vov_data_analysis` & `notebooks` | Đã lên kế hoạch | Quý 1/2027 | Thống kê kho dữ liệu, phân tích độ dài transcript & thời lượng audio, kiểm toán nhãn cũ, khám phá chủ đề và chất lượng ASR. |
+| **Giai đoạn 02** | `vov_data_preprocessing` | **Hoàn tất** | Quý 4/2026 – Quý 1/2027 | Đã hoàn thiện Bước 01–08 (kèm trích xuất `<w:altChunk>` `v1.1.0`, `259 passed, 6 skipped`) và **nghiệm thu chính thức `2.611` bản ghi cục bộ** (`2.605/2.605` `original`, `2.569/2.569` `edited`, `2.521` cụm, `0` bản ghi không có chữ, khớp từng byte `fresh` ↔ `--from-interim`). |
+| **Giai đoạn 03** | `vov_data_analysis` & `notebooks` | **Sẵn sàng triển khai** | Quý 1/2027 | Thống kê kho dữ liệu (`2.611` bản ghi đầu vào), phân tích độ dài transcript & thời lượng audio, kiểm toán cụm trùng (`size=4, 8`), khám phá chủ đề và chất lượng ASR. |
 | **Giai đoạn 04** | `vov_taxonomy` | **Bản nháp / Kế hoạch** | Quý 1/2027 | Chốt Taxonomy v1.0 dựa trên EDA (`taxonomy.yaml`), hoàn thiện `annotation_guideline.md`, kiểm chứng độ đồng thuận IAA thí điểm. |
 | **Giai đoạn 05** | `vov_dataset` & `schemas` | Đã lên kế hoạch | Quý 1/2027 | Gán nhãn thủ công Gold Train / Gold Val / Gold Test và đóng gói Unlabeled Pool có phiên bản kèm kiểm tra chống rò rỉ tự động. |
 | **Giai đoạn 06** | `vov_teacher` | Đã lên kế hoạch | Quý 1 – Quý 2/2027 | Benchmark Teacher LLM trên Gold Val, chuẩn hóa prompt JSON có phiên bản, sinh pseudo-label cho Unlabeled Pool và lọc ra Silver Train. |

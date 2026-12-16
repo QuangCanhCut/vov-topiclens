@@ -2,7 +2,7 @@
 
 **VOV-TopicLens** là kho lưu trữ (repository) nghiên cứu AI ứng dụng, tập trung vào **gán nhãn dữ liệu hỗ trợ bởi LLM, tạo nhãn giả (pseudo-labeling) có kiểm soát chất lượng, và chưng cất tri thức (knowledge distillation)** cho bài toán phân loại chủ đề phát thanh tiếng Việt tối ưu tài nguyên.
 
-> **Trạng thái dự án:** Thu thập dữ liệu Giai đoạn 01 đã **Hoàn tất** (2.611 bản ghi cục bộ); Giai đoạn 02 (`vov_data_preprocessing`) đã **Chốt mã nguồn và kiểm thử tổng hợp (Bước 01–08)** trên `.venv` gốc — **còn chờ lượt nghiệm thu chạy thử/chính thức trên dữ liệu VOV thật** trước khi chuyển sang EDA. Các module phía sau (`Phase 03`–`Phase 09`) đang ở trạng thái **Đã lên kế hoạch** (hoặc **Bản nháp** đối với taxonomy). Đây **không** phải hệ thống vận hành chính thức (production) và không chứa số liệu thực nghiệm bịa đặt, danh mục chủ đề chốt trước hay dữ liệu nội bộ của cơ quan.
+> **Trạng thái dự án:** Giai đoạn 01 (`2.611` bản ghi cục bộ) và Giai đoạn 02 (`vov_data_preprocessing`: `2.611` bản ghi chuẩn hóa + `2.521` cụm chống trùng lặp, tái lập từng byte `fresh` ↔ `--from-interim`) đã **Hoàn tất** — sẵn sàng chuyển sang **Giai đoạn 03 (EDA)**. Các module phía sau (`Phase 03`–`Phase 09`) đang ở trạng thái **Đã lên kế hoạch** (hoặc **Bản nháp** đối với taxonomy). Đây **không** phải hệ thống vận hành chính thức (production) và không chứa số liệu thực nghiệm bịa đặt, danh mục chủ đề chốt trước hay dữ liệu nội bộ của cơ quan.
 
 ---
 
@@ -51,7 +51,7 @@ VOV-TopicLens tách biệt **năng lực gán nhãn** (chạy offline) và **tí
 flowchart TD
     A["Giao diện VOV được cấp phép (Giai đoạn 01: Hoàn tất)"] --> B["vov_data_collector (Playwright + SQLite)"]
     B --> C["Kho dữ liệu thô cục bộ: audio + DOCX gốc/đã sửa (Git-ignored)"]
-    C --> D["Giai đoạn 02: vov_data_preprocessing (Xong mã & test tổng hợp; chờ chạy dữ liệu thật)"]
+    C --> D["Giai đoạn 02: vov_data_preprocessing (Hoàn tất: 2.611 bản ghi, 2.521 cụm)"]
     D --> E["Giai đoạn 03: vov_data_analysis & notebooks (Kế hoạch)"]
     E --> F["Giai đoạn 04: vov_taxonomy Bản nháp -> v1.0 (Kế hoạch)"]
     D --> G["Giai đoạn 05: vov_dataset & Chia tập chống rò rỉ (Kế hoạch)"]
@@ -81,7 +81,7 @@ VOV-TopicLens/
 ├── requirements-dev.txt             # Công cụ phát triển (pytest, ruff, pre-commit)
 ├── configs/                         # Mẫu cấu hình tham chiếu sạch
 ├── vov_data_collector/              # Giai đoạn 01: Công cụ tải dữ liệu Playwright (Hoàn tất)
-├── vov_data_preprocessing/          # Giai đoạn 02: Trích xuất DOCX, chuẩn hóa NFC & dedup (Xong mã & test tổng hợp)
+├── vov_data_preprocessing/          # Giai đoạn 02: Trích xuất DOCX/altChunk, chuẩn hóa NFC & dedup (Hoàn tất)
 ├── vov_data_analysis/               # Giai đoạn 03: EDA dữ liệu & phân tích lỗi ASR (Kế hoạch)
 ├── notebooks/                       # Jupyter notebooks phân tích khám phá (Kế hoạch)
 ├── vov_taxonomy/                    # Giai đoạn 04: Taxonomy bản nháp & hướng dẫn gán nhãn (Bản nháp)
@@ -142,8 +142,8 @@ Quy trình đánh giá ở [`vov_evaluation/`](vov_evaluation/README.md) bao g�
 | Giai đoạn | Module | Trạng thái | Ghi chú |
 | --- | --- | --- | --- |
 | 01 | [`vov_data_collector`](vov_data_collector/README.md) | **Hoàn tất** | 2.611 bản ghi cục bộ (2.605 `original`, 2.569 `edited`, 2.151 `audio`) |
-| 02 | [`vov_data_preprocessing`](vov_data_preprocessing/README.md) | **Xong mã & test tổng hợp (Bước 01–08)** | Đã chốt pipeline DOCX, NFC, chỉ số cặp, dedup & CLI trên dữ liệu tổng hợp; **chờ nghiệm thu dữ liệu thật** |
-| 03 | [`vov_data_analysis`](vov_data_analysis/README.md) & [`notebooks`](notebooks/README.md) | Đã lên kế hoạch | Chờ hoàn tất Giai đoạn 01–02 |
+| 02 | [`vov_data_preprocessing`](vov_data_preprocessing/README.md) | **Hoàn tất** | Đã nghiệm thu chính thức `2.611` bản ghi (`5.174/5.174` DOCX hợp lệ trích xuất thành công, `2.521` cụm, `0` bản ghi mất chữ, khớp từng byte `fresh`/`--from-interim`) |
+| 03 | [`vov_data_analysis`](vov_data_analysis/README.md) & [`notebooks`](notebooks/README.md) | **Sẵn sàng triển khai** | Đầu vào `data/processed/records_v1.jsonl` (`2.611` bản ghi) đã sẵn sàng |
 | 04 | [`vov_taxonomy`](vov_taxonomy/README.md) | **Bản nháp / Kế hoạch** | Mới có schema giữ chỗ; chỉ chốt sau khi có kết quả EDA |
 | 05 | [`vov_dataset`](vov_dataset/README.md) & [`schemas`](schemas/README.md) | Đã lên kế hoạch | Đã quy định các bất biến chống rò rỉ dữ liệu |
 | 06 | [`vov_teacher`](vov_teacher/README.md) | Đã lên kế hoạch | Chưa chọn Teacher LLM; chưa gọi API bên ngoài |
@@ -210,7 +210,7 @@ Xem chi tiết các cột mốc và phương án kiểm soát rủi ro tại [`r
 
 ## 16. Giới hạn Hiện tại
 
-- Thu thập dữ liệu thô Giai đoạn 01 đã hoàn tất cục bộ (2.611 bản ghi). Mã nguồn và kiểm thử tổng hợp Giai đoạn 02 (`vov_data_preprocessing`) đã hoàn tất Bước 01–08, **nhưng chưa chạy nghiệm thu trên kho dữ liệu VOV thật và chưa chạy EDA**, nên phân bố độ dài và tỷ lệ lỗi ASR thực tế vẫn chưa được đo đạc.
+- Thu thập dữ liệu thô Giai đoạn 01 (`2.611` bản ghi) và tiền xử lý/khử trùng lặp Giai đoạn 02 (`2.611` bản ghi, `2.521` cụm, tái lập từng byte `fresh` ↔ `--from-interim`) đã **Hoàn tất** cục bộ. Tuy nhiên, **chưa thực hiện Giai đoạn 03 EDA**, nên phân bố độ dài chi tiết, tỷ lệ nhiễu ASR toàn kho và rà soát thủ công các cụm trùng lớn vẫn chưa được tổng kết thành báo cáo EDA.
 - Bộ taxonomy chủ đề mới ở dạng giữ chỗ bản nháp, chưa thể chốt trước khi hoàn thành Giai đoạn 03 EDA.
 - Chưa có Teacher LLM, mô hình Student hay hệ thống triển khai nào được huấn luyện, đo chuẩn hoặc lựa chọn chính thức.
 - Các module phía sau (`Giai đoạn 03`–`Giai đoạn 09`) hiện mới dừng ở khung thư mục, tài liệu thiết kế và template dependency.

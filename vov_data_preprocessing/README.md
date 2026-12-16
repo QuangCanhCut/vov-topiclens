@@ -1,6 +1,6 @@
 # VOV Data Preprocessing (`vov_data_preprocessing`)
 
-**Trạng thái:** Đang triển khai — Đã chốt mã nguồn và kiểm thử tổng hợp Bước 1–8 (`config`, `schemas`, `io_manifest`, `docx_extractor`, `normalizer`, `quality`, `deduplicator`, `exporter`, `pipeline`, CLI `scripts/run_preprocessing.py`); **chờ nghiệm thu thử nghiệm/chính thức trên dữ liệu VOV cục bộ** — Giai đoạn 02 của [VOV-TopicLens](../README.md)
+**Trạng thái:** **Hoàn tất** — Đã chốt mã nguồn, kiểm thử tổng hợp (`259 passed, 6 skipped`), sửa hỗ trợ `<w:altChunk>` MHTML/HTML (`v1.1.0`) và nghiệm thu chính thức (`Official Run`) toàn bộ **2.611 bản ghi** cục bộ (tái lập từng byte `fresh` ↔ `--from-interim`) — Giai đoạn 02 của [VOV-TopicLens](../README.md)
 
 ---
 
@@ -9,10 +9,10 @@
 `vov_data_preprocessing` chịu trách nhiệm chuyển đổi dữ liệu thô trong `vov_data_collector/data/` (truy cập **chỉ đọc tuyệt đối**) thành các bản ghi JSONL (và tùy chọn Parquet về sau) đã kiểm định, chuẩn hóa tiếng Việt, khử trùng lặp và đúng schema tại `data/interim/` và `data/processed/`.
 
 - **Hiện trạng đầu vào (Giai đoạn 01 — Hoàn tất):** Kho dữ liệu thô cục bộ hiện có **2.611 bản ghi** (`2.605` tệp `original` DOCX, `2.569` tệp `edited` DOCX, `2.151` tệp `audio`), kèm `state.sqlite3` và `manifest.jsonl` (mỗi dòng gồm `local_key`, `title`, `visible_cells` và `files` chứa `path`, `bytes`, `sha256`, `status`, `note`).
-- **Hiện trạng Giai đoạn 02 (Sau Bước 8 — Tổng hợp & Tài liệu):**
-  - **Đã triển khai & kiểm chứng trên dữ liệu tổng hợp:** Môi trường `.venv/` tại gốc dự án (`requirements.txt` cho luồng JSONL tối thiểu; `pyarrow>=16.0` tùy chọn cho Parquet), [`configs/preprocessing.example.yaml`](../configs/preprocessing.example.yaml), [`__init__.py`](__init__.py) (lazy re-export theo PEP 562), [`config.py`](config.py), [`schemas.py`](schemas.py) (`INTERIM_SCHEMA_VERSION = "2.0.0"`, `EXTRACTION_LOGIC_VERSION = "1.0.0"`, `PIPELINE_VERSION = "0.1.0"`), [`schemas/preprocessed_record.schema.json`](../schemas/preprocessed_record.schema.json), 6 module xử lý [`io_manifest.py`](io_manifest.py), [`docx_extractor.py`](docx_extractor.py), [`normalizer.py`](normalizer.py), [`quality.py`](quality.py), [`deduplicator.py`](deduplicator.py), [`exporter.py`](exporter.py), bộ điều phối [`pipeline.py`](pipeline.py), CLI [`scripts/run_preprocessing.py`](../scripts/run_preprocessing.py), fixture tổng hợp [`tests/fixtures/synthetic/manifest_sample.jsonl`](../tests/fixtures/synthetic/manifest_sample.jsonl) và đầy đủ bộ kiểm thử Bước 1–8 (`test_config.py`, `test_schemas.py`, `test_io_manifest.py`, `test_docx_extractor.py`, `test_normalizer.py`, `test_quality.py`, `test_deduplicator.py`, `test_exporter.py`, `test_pipeline.py`, `test_cli.py`, `test_pipeline_e2e.py`).
+- **Hiện trạng Giai đoạn 02 (Hoàn tất — Mã nguồn, Kiểm thử Tổng hợp & Nghiệm thu Chính thức):**
+  - **Đã triển khai & kiểm chứng trên dữ liệu tổng hợp:** Môi trường `.venv/` tại gốc dự án (`requirements.txt` cho luồng JSONL tối thiểu; `pyarrow>=16.0` tùy chọn cho Parquet), [`configs/preprocessing.example.yaml`](../configs/preprocessing.example.yaml), [`__init__.py`](__init__.py) (lazy re-export theo PEP 562), [`config.py`](config.py), [`schemas.py`](schemas.py) (`INTERIM_SCHEMA_VERSION = "2.0.0"`, `EXTRACTION_LOGIC_VERSION = "1.1.0"`, `PIPELINE_VERSION = "0.1.0"`), [`schemas/preprocessed_record.schema.json`](../schemas/preprocessed_record.schema.json), 6 module xử lý [`io_manifest.py`](io_manifest.py), [`docx_extractor.py`](docx_extractor.py), [`normalizer.py`](normalizer.py), [`quality.py`](quality.py), [`deduplicator.py`](deduplicator.py), [`exporter.py`](exporter.py), bộ điều phối [`pipeline.py`](pipeline.py), CLI [`scripts/run_preprocessing.py`](../scripts/run_preprocessing.py), fixture tổng hợp [`tests/fixtures/synthetic/manifest_sample.jsonl`](../tests/fixtures/synthetic/manifest_sample.jsonl) và đầy đủ bộ kiểm thử Bước 1–8 (`259 passed, 6 skipped` trong `.venv` tối thiểu).
   - **Cài đặt tối thiểu vs. Parquet tùy chọn:** Môi trường mặc định chỉ cần [`requirements.txt`](requirements.txt) (+ [`requirements-dev.txt`](../requirements-dev.txt) để chạy test/lint) để xuất JSONL; chỉ cài thêm `pyarrow>=16.0` nếu bật `--export-parquet` hoặc `output.export_parquet: true`.
-  - **Nghiệm thu thực tế còn mở:** Chưa chạy pipeline trên dữ liệu VOV thật tại `vov_data_collector/data/` (xem checklist tại Mục 7 bên dưới trước khi đóng Giai đoạn 02).
+  - **Đã hoàn tất nghiệm thu thực tế (`Official Run`):** Đã chạy kiểm chứng theo nấc `Trial 10` → `Trial 100` → `Official Full (2.611 bản ghi)` và xác minh `--from-interim` khớp tuyệt đối từng byte SHA-256 (chi tiết số liệu tại Mục 7 bên dưới và [`EXP-2026-003`](../research/experiment_log.md#exp-2026-003-nghi%E1%BB%87m-thu-ch%C3%ADnh-th%E1%BB%A9c-giai-%C4%91o%E1%BA%A1n-02-tr%C3%AAn-to%C3%A0n-b%E1%BB%99-kho-d%E1%BB%AF-li%E1%BB%87u-c%E1%BB%A5c-b%E1%BB%99-official-run-v110)).
 - **Vai trò chiến lược trong pipeline:**
   1. Cung cấp dữ liệu sạch cùng thống kê thiếu/lỗi làm đầu vào trực tiếp cho **Giai đoạn 03 (EDA)** nhằm tạo bằng chứng thực nghiệm chốt Taxonomy v1.0 ở **Giai đoạn 04**.
   2. Sinh trường `duplicate_cluster_id` tất định và gắn chặt cặp transcript `original` ↔ `edited` theo `local_key`, bảo đảm **Giai đoạn 05** chia tập `Gold Train/Val/Test` và `Unlabeled Pool` không bị rò rỉ dữ liệu.
@@ -405,7 +405,7 @@ near  : "vov hà nội ngân hàng nhà nức công bố lải xuất xuất vn 
 
 ### Bước 8: Kiểm thử tổng hợp, Chất lượng code & Đồng bộ tài liệu
 - [x] Hoàn thiện đầy đủ unit test, integration test và CLI E2E test trong `tests/preprocessing/` (`test_config.py`, `test_schemas.py`, `test_io_manifest.py`, `test_docx_extractor.py`, `test_normalizer.py`, `test_quality.py`, `test_deduplicator.py`, `test_exporter.py`, `test_pipeline.py`, `test_cli.py`, `test_pipeline_e2e.py`) bằng **100% dữ liệu tổng hợp**.
-- [x] Vượt qua toàn bộ `pytest` trên môi trường tối thiểu JSONL (`236 passed, 6 skipped`; `6` ca Parquet thật dùng `pytest.importorskip` bỏ qua do `.venv` thiếu `pyarrow`), `ruff check`, `ruff format --check`.
+- [x] Vượt qua toàn bộ `pytest` trên môi trường tối thiểu JSONL (`259 passed, 6 skipped` sau khi bổ sung test `<w:altChunk>`; `6` ca Parquet thật dùng `pytest.importorskip` bỏ qua do `.venv` thiếu `pyarrow`), `ruff check`, `ruff format --check`.
 - [x] Cập nhật lại tài liệu này (kèm ma trận kiểm định Bước 01–07 và checklist nghiệm thu thực tế), bảng tiến độ tại [`README.md`](../README.md), [`research/roadmap.md`](../research/roadmap.md), [`research/methodology.md`](../research/methodology.md) và ghi nhận kết quả vào [`research/experiment_log.md`](../research/experiment_log.md).
 - [x] Kiểm tra vệ sinh Git từ thư mục gốc (`git status --short`, `git diff --check`, `git diff --cached --name-only`, `git diff --cached --check`, `git check-ignore -v`, `git ls-files`).
 
@@ -458,23 +458,45 @@ near  : "vov hà nội ngân hàng nhà nức công bố lải xuất xuất vn 
 
 ---
 
-## 7. Checklist Nghiệm thu Thực tế sau Bước 08 *(Kế hoạch — Chưa thực thi)*
+## 7. Kết quả Nghiệm thu Thực tế Chính thức (`Official Run` — Hoàn tất)
 
-> **Lưu ý:** Toàn bộ danh sách dưới đây **chưa được thực thi** trong Bước 08; chỉ thực hiện ở lượt riêng bởi người phụ trách sau khi đã review và duyệt xong mã nguồn Phase 02.
+Sau khi kiểm chứng theo từng nấc an toàn trên dữ liệu cục bộ (`Trial 10`: phát hiện và khắc phục triệt để cấu trúc `<w:altChunk>` MHTML/HTML tại bản `1.1.0` → `10/10` cặp đạt; `Trial 100`: `100/100` DOCX `original`/`edited` trích xuất thành công, `0` cờ lỗi, `99` cụm), lượt chạy chính thức (`Official Run`) toàn bộ snapshot Giai đoạn 01 đã hoàn tất vào ngày `2026-12-16 UTC` (cùng cấu hình baseline `configs/preprocessing.example.yaml`, `seed=42`, `skip_sha256=false`, `limit=null`, `existing_category_enabled=false`, `export_jsonl=true`, `export_parquet=false`).
 
-1. **Kiểm tra đầu vào & cấu hình cục bộ:** Xác nhận snapshot Phase 01 đã ổn định (không có tiến trình `vov_data_collector` đang ghi), vùng đĩa đủ dung lượng cho `data/interim/` + `data/processed/`, kiểm tra cấu hình ánh xạ `existing_category` trong `configs/preprocessing.local.yaml` (nếu chưa chắc chắn chỉ số cột `visible_cells`, giữ `existing_category.enabled: false` và ghi nhận giới hạn; không đưa nội dung gốc vào Git).
-2. **Chạy thử (`trial`) theo nấc kiểm soát:** Thực hiện `--limit 10` rồi `--limit 100` (giữ kiểm tra SHA-256 đầy đủ). Rà soát `data/processed/trial/preprocessing_summary.json`, tỷ lệ tồn tại/hỏng của `original`/`edited`/`audio`, cờ bất thường và kiểm tra thủ công một số mẫu bảng/thiếu/lỗi. Không suy rộng kết quả tiền tố `--limit` thành tỷ lệ toàn corpus.
-3. **Chạy chính thức (`official`) toàn bộ snapshot:** Nếu `trial` đạt, chạy `fresh` không đặt `--limit` và không bật `--skip-sha256` với `configs/preprocessing.local.yaml` đã kiểm tra. Lấy tổng `N` trực tiếp từ `manifest.jsonl` đã xác minh trong lượt đó (con số 2.611 chỉ là mốc dự kiến trước đó), đối chiếu 100% khóa, schema, checksum và `verify_published_outputs()`, đảm bảo không mất record nào và nguồn thô không bị thay đổi.
-4. **Kiểm tra tái lập `--from-interim` & chốt giai đoạn:** Lưu mốc dung lượng/SHA-256 của `records_v1.jsonl` sau lượt `official`, chạy lại với `--from-interim` cùng cấu hình và đối chiếu khớp từng byte; dừng ngay nếu có sai lệch chưa giải thích. Chỉ sau khi nghiệm thu thực tế đạt hoàn toàn mới cập nhật hoàn tất Giai đoạn 02 và chuyển sang Giai đoạn 03 (EDA).
+### 7.1. Thông số sản phẩm đầu ra hai tầng (`data/interim/` và `data/processed/`)
+
+| Tệp đầu ra (cục bộ, git-ignored) | Vai trò & Phiên bản | Dung lượng (bytes) | Số bản ghi / Trạng thái | Ghi chú kiểm định |
+| --- | --- | ---: | --- | --- |
+| `data/interim/records_interim.jsonl` | Cache văn bản thô & `basic` + `effective` (`INTERIM_SCHEMA_VERSION = "2.0.0"`) | `85.594.992` (~`81,63 MiB`) | `2.611` dòng | Giữ nguyên từng byte (bất biến) khi chạy `--from-interim` |
+| `data/interim/records_interim.meta.json` | Metadata & vân tay nguồn/cấu hình cache (`EXTRACTION_LOGIC_VERSION = "1.1.0"`) | `794` | `official_complete` (`limit = null`) | Khớp `interim_jsonl_bytes` và `interim_jsonl_sha256`; không đổi khi `--from-interim` |
+| `data/processed/records_v1.jsonl` | Tập dữ liệu chuẩn đầu vào cho Phase 03 EDA (`SCHEMA_VERSION = "1.0.0"`) | `43.820.300` (~`41,79 MiB`) | `2.611` bản ghi (`0` rớt dòng) | SHA-256 của `fresh` và `--from-interim` **khớp tuyệt đối từng byte** |
+| `data/processed/preprocessing_summary.json` | Báo cáo thống kê & kiểm định tổng hợp sạch | `101` dòng JSON | `is_trial_run = false` | Đã qua kiểm định checksum bộ 3 artifact |
+
+### 7.2. Thống kê theo loại tệp (`modalities`), cờ chất lượng và khử trùng lặp
+
+| Loại dữ liệu | Hợp lệ trên manifest (`ok`) | Trạng thái khác từ Phase 01 | Tồn tại & Qua SHA-256 | Trích xuất DOCX thành công |
+| --- | ---: | --- | ---: | ---: |
+| `original` (DOCX ASR) | `2.605` (`99,77%`) | `6` `error` | `2.605 / 2.605` | **`2.605 / 2.605` (`100%`)** |
+| `edited` (DOCX biên tập) | `2.569` (`98,39%`) | `13` `unavailable`, `26` `error`, `3` `missing` | `2.569 / 2.569` | **`2.569 / 2.569` (`100%`)** |
+| `audio` (MP3) | `2.151` (`82,38%`) | `21` `error`, `439` `missing` | `2.151 / 2.151` | `None` *(không giải mã audio ở GĐ 02)* |
+
+- **Tổng hợp cờ chất lượng (`flagged_records = 513 / 2.611`):**
+  - *Cờ từ nguồn GĐ 01:* `missing_audio` (`439`), `error_edited` (`26`), `error_audio` (`21`), `unavailable_edited` (`13`), `error_original` (`6`), `missing_edited` (`3`).
+  - *Cờ trích xuất DOCX GĐ 02:* `0` `corrupt_original_docx`, `0` `corrupt_edited_docx`, `0` `empty_original`, `0` `empty_edited`.
+  - *Cờ chất lượng nội dung (`min_char_length=50`, `high_non_vn=0.15`, `high_rep=0.30`):* `too_short_original` (`11`), `too_short_edited` (`12`), `high_non_vn_ratio_original` (`1`), `high_non_vn_ratio_edited` (`2`), `0` `high_repetition_*`.
+- **Khử trùng lặp tất định (`deduplication`):**
+  - Tổng số cụm: **`2.521` cụm** (từ `2.611` bản ghi), **`0` bản ghi không có văn bản** (`empty_or_unusable_records = 0` — cả 6 bản ghi lỗi `original` đều fallback sang `edited` hợp lệ).
+  - Phân bố loại cụm: `2.444` cụm đơn (`singleton`), **`67` cụm trùng chính xác (`exact`)**, **`10` cụm trùng gần đúng (`near`)**; tổng **`167` bản ghi (`6,40%`)** thuộc các cụm nhiều thành viên.
+  - Biểu đồ kích thước cụm (`cluster_size_histogram`): `{"1": 2444, "2": 70, "3": 5, "4": 1, "8": 1}` *(tổng cụm = `2.521`; tổng thành viên = `2.444 + 70×2 + 5×3 + 1×4 + 1×8 = 2.611`)*.
+- **Lưu ý chuyển giao sang Giai đoạn 03 (EDA):** Cần kiểm toán riêng `1` cụm kích thước `8` và `1` cụm kích thước `4` (để xác nhận phát lại thật hay nối bắc cầu LSH), đồng thời lưu ý `existing_category_enabled=false` trong lượt này (có thể cấu hình `cell_index` ở `configs/preprocessing.local.yaml` nếu cần trích xuất nhãn danh mục cũ về sau).
 
 ---
 
 ## 8. Tiêu chí Nghiệm thu (Definition of Done)
 
-- [x] Toàn bộ kiểm thử `pytest` (trên dữ liệu tổng hợp) và kiểm tra `ruff` đạt trên môi trường tối thiểu, không có rò rỉ dữ liệu nhạy cảm trong `git diff`.
-- [x] Tài liệu module (gồm ma trận kiểm định & checklist), bảng tiến độ ở [`README.md`](../README.md), [`research/roadmap.md`](../research/roadmap.md), [`research/methodology.md`](../research/methodology.md) và [`research/experiment_log.md`](../research/experiment_log.md) đã được cập nhật đúng thực tế.
-- [ ] Pipeline chạy tái lập (`seed=42`) từ đầu đến cuối trên toàn bộ snapshot cục bộ của Giai đoạn 01 (dự kiến ~2.611 bản ghi) mà không làm thay đổi `vov_data_collector/data/` (thuộc lượt nghiệm thu thực tế sau Bước 08).
-- [ ] `100%` bản ghi đầu ra thật trong `data/processed/` vượt qua kiểm định Pydantic/JSON Schema và có `duplicate_cluster_id` tất định phục vụ Giai đoạn 03 (EDA).
+- [x] Toàn bộ kiểm thử `pytest` (`259 passed, 6 skipped` trên dữ liệu tổng hợp) và kiểm tra `ruff` đạt trên môi trường tối thiểu, không có rò rỉ dữ liệu nhạy cảm trong `git diff`.
+- [x] Tài liệu module (gồm ma trận kiểm định & số liệu nghiệm thu chính thức), bảng tiến độ ở [`README.md`](../README.md), [`research/roadmap.md`](../research/roadmap.md), [`research/methodology.md`](../research/methodology.md) và [`research/experiment_log.md`](../research/experiment_log.md) đã được cập nhật đúng thực tế.
+- [x] Pipeline chạy tái lập (`seed=42`) từ đầu đến cuối trên toàn bộ `2.611` bản ghi cục bộ của Giai đoạn 01 (`fresh` khớp từng byte với `--from-interim`) mà không làm thay đổi `vov_data_collector/data/`.
+- [x] `100%` bản ghi đầu ra thật (`2.611 / 2.611`) trong `data/processed/records_v1.jsonl` vượt qua kiểm định Pydantic/JSON Schema và có `duplicate_cluster_id` tất định (`2.521` cụm) phục vụ Giai đoạn 03 (EDA).
 
 ---
 
