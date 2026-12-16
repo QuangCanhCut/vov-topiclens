@@ -1,6 +1,6 @@
 # VOV Data Preprocessing (`vov_data_preprocessing`)
 
-**Trạng thái:** Đang triển khai — Đã hoàn tất Bước 1 (Foundation & Data Contracts); Bước 2–8 ở trạng thái khung (skeleton) — Giai đoạn 02 của [VOV-TopicLens](../README.md)
+**Trạng thái:** Đang triển khai — Đã hoàn tất Bước 1 (Foundation & Data Contracts) và Bước 2 (Manifest Loading & File Integrity Verification); Bước 3–7 ở trạng thái khung (skeleton) — Giai đoạn 02 của [VOV-TopicLens](../README.md)
 
 ---
 
@@ -9,9 +9,9 @@
 `vov_data_preprocessing` chịu trách nhiệm chuyển đổi dữ liệu thô trong `vov_data_collector/data/` (truy cập **chỉ đọc tuyệt đối**) thành các bản ghi JSONL (và tùy chọn Parquet về sau) đã kiểm định, chuẩn hóa tiếng Việt, khử trùng lặp và đúng schema tại `data/interim/` và `data/processed/`.
 
 - **Hiện trạng đầu vào (Giai đoạn 01 — Hoàn tất):** Kho dữ liệu thô cục bộ hiện có **2.611 bản ghi** (`2.605` tệp `original` DOCX, `2.569` tệp `edited` DOCX, `2.151` tệp `audio`), kèm `state.sqlite3` và `manifest.jsonl` (mỗi dòng gồm `local_key`, `title`, `visible_cells` và `files` chứa `path`, `bytes`, `sha256`, `status`, `note`).
-- **Hiện trạng Giai đoạn 02 (Sau Bước 1):**
-  - **Đã triển khai hoàn chỉnh:** Môi trường `.venv/` tại gốc dự án, [`requirements.txt`](requirements.txt), [`configs/preprocessing.example.yaml`](../configs/preprocessing.example.yaml), [`__init__.py`](__init__.py) (lazy re-export theo PEP 562), [`config.py`](config.py) (nạp cấu hình nhiều tầng + bảo vệ đường dẫn & chống xung đột đầu ra), [`schemas.py`](schemas.py) (hợp đồng dữ liệu Pydantic + 28 cờ `QualityFlag`), [`schemas/preprocessed_record.schema.json`](../schemas/preprocessed_record.schema.json), CLI skeleton [`scripts/run_preprocessing.py`](../scripts/run_preprocessing.py) (`--help` và kiểm tra cấu hình), fixture tổng hợp [`tests/fixtures/synthetic/manifest_sample.jsonl`](../tests/fixtures/synthetic/manifest_sample.jsonl), cùng [`tests/preprocessing/conftest.py`](../tests/preprocessing/conftest.py), [`tests/preprocessing/test_config.py`](../tests/preprocessing/test_config.py) và [`tests/preprocessing/test_schemas.py`](../tests/preprocessing/test_schemas.py).
-  - **Mới ở trạng thái khung (skeleton — Bước 2–7):** [`io_manifest.py`](io_manifest.py), [`docx_extractor.py`](docx_extractor.py), [`normalizer.py`](normalizer.py), [`quality.py`](quality.py), [`deduplicator.py`](deduplicator.py), [`exporter.py`](exporter.py), [`pipeline.py`](pipeline.py) và 7 tệp kiểm thử tương ứng trong `tests/preprocessing/` (`test_io_manifest.py`, `test_docx_extractor.py`, `test_normalizer.py`, `test_quality.py`, `test_deduplicator.py`, `test_exporter.py`, `test_pipeline_e2e.py`).
+- **Hiện trạng Giai đoạn 02 (Sau Bước 2):**
+  - **Đã triển khai hoàn chỉnh:** Môi trường `.venv/` tại gốc dự án, [`requirements.txt`](requirements.txt), [`configs/preprocessing.example.yaml`](../configs/preprocessing.example.yaml), [`__init__.py`](__init__.py) (lazy re-export theo PEP 562), [`config.py`](config.py) (nạp cấu hình nhiều tầng + bảo vệ đường dẫn & chống xung đột đầu ra), [`schemas.py`](schemas.py) (hợp đồng dữ liệu Pydantic + 28 cờ `QualityFlag`), [`schemas/preprocessed_record.schema.json`](../schemas/preprocessed_record.schema.json), [`io_manifest.py`](io_manifest.py) (đọc streaming `manifest.jsonl` chỉ đọc, kiểm tra an toàn đường dẫn, đối chiếu tồn tại/`bytes`/SHA-256 cho `original`/`edited`/`audio`, trích xuất `existing_category` và bàn giao `VerifiedManifestRecord`), CLI skeleton [`scripts/run_preprocessing.py`](../scripts/run_preprocessing.py) (`--help` và kiểm tra cấu hình), fixture tổng hợp [`tests/fixtures/synthetic/manifest_sample.jsonl`](../tests/fixtures/synthetic/manifest_sample.jsonl), cùng [`tests/preprocessing/conftest.py`](../tests/preprocessing/conftest.py), [`tests/preprocessing/test_config.py`](../tests/preprocessing/test_config.py), [`tests/preprocessing/test_schemas.py`](../tests/preprocessing/test_schemas.py) và [`tests/preprocessing/test_io_manifest.py`](../tests/preprocessing/test_io_manifest.py).
+  - **Mới ở trạng thái khung (skeleton — Bước 3–7):** [`docx_extractor.py`](docx_extractor.py), [`normalizer.py`](normalizer.py), [`quality.py`](quality.py), [`deduplicator.py`](deduplicator.py), [`exporter.py`](exporter.py), [`pipeline.py`](pipeline.py) và 6 tệp kiểm thử tương ứng trong `tests/preprocessing/` (`test_docx_extractor.py`, `test_normalizer.py`, `test_quality.py`, `test_deduplicator.py`, `test_exporter.py`, `test_pipeline_e2e.py`).
 - **Vai trò chiến lược trong pipeline:**
   1. Cung cấp dữ liệu sạch cùng thống kê thiếu/lỗi làm đầu vào trực tiếp cho **Giai đoạn 03 (EDA)** nhằm tạo bằng chứng thực nghiệm chốt Taxonomy v1.0 ở **Giai đoạn 04**.
   2. Sinh trường `duplicate_cluster_id` tất định và gắn chặt cặp transcript `original` ↔ `edited` theo `local_key`, bảo đảm **Giai đoạn 05** chia tập `Gold Train/Val/Test` và `Unlabeled Pool` không bị rò rỉ dữ liệu.
@@ -71,6 +71,76 @@ data/processed/                   (JSONL chuẩn + báo cáo tổng hợp; chạ
 - **`ManifestFileEntry` & `SummaryReport`:** Cho phép `path`, `bytes`, `sha256` nhận `null` khi `status` là `unavailable`/`error`, đồng thời cung cấp property (`is_incomplete_ok_entry`, `missing_ok_metadata_fields`, `has_complete_ok_metadata`) để Bước 2 phát hiện `status == "ok"` thiếu metadata. `SummaryReport` chỉ chấp nhận key `QualityFlag` hợp lệ, số đếm `>= 0`, `artifact_name` không chứa đường dẫn, và chặn mọi trường nhạy cảm (`transcript`, `title`, `visible_cells`).
 - **Phân biệt Pydantic validation và JSON Schema validation:** `schemas/preprocessed_record.schema.json` (Draft 2020-12) kiểm tra cấu trúc JSON, kiểu dữ liệu, pattern và giới hạn số từng trường độc lập (phù hợp cho công cụ ngoài Python), còn các bất biến phụ thuộc chéo giữa nhiều trường (`has_original_docx == original_state.file_exists`, `has_paired_transcripts`, `dedup_source_variant`, `record_id == f"rec_{local_key}"`) được thực thi bởi Pydantic `@model_validator`.
 
+### Quy tắc Đọc Manifest, Kiểm định Toàn vẹn & Trích xuất Nhãn Cũ (`io_manifest.py`)
+
+- **Quy ước đường dẫn từ `collector.py`:** Tệp `manifest.jsonl` nằm trực tiếp trong `raw_data_dir` (mặc định `vov_data_collector/data/manifest.jsonl`). Trường `files[kind].path` khi `status == "ok"` luôn là đường dẫn POSIX tương đối tính từ `raw_data_dir` (ví dụ `original/<local_key>.docx`, `audio/<local_key>.mp3` hoặc `.m4a`/`.wav`...). Bước 2 luôn dùng trực tiếp `entry.path`, tuyệt đối không suy đoán tên/đuôi tệp từ `local_key` và không ghép `raw_data_dir` hai lần.
+- **Tính nhất quán snapshot một lượt đọc, dòng trắng & `limit`:** `load_manifest_records()` và `load_and_verify_manifest()` mở `manifest.jsonl` một lượt duy nhất ở chế độ chỉ đọc (`rb`), băm SHA-256 theo từng byte thô ngay trong luồng đọc và đối chiếu `fstat`/`stat`/digest sau đọc. Nếu phát hiện tệp manifest bị sửa, thay thế hoặc xóa trong lúc đọc, hàm lập tức báo lỗi `ManifestSourceError` với `error_code="manifest_modified_during_read"` (không dùng `from exc` để tránh lộ đường dẫn nội bộ trong traceback). Khi bật `runtime.limit`, pipeline chỉ kiểm định tài nguyên cho tối đa `N` bản ghi hợp lệ (`duplicate_check_scope="prefix_until_limit"`), đồng thời rút hết phần byte còn lại trên cùng file handle đang mở để tính `source_manifest_sha256` của toàn bộ tệp manifest.
+- **Phát hiện khóa JSON trùng & dòng lỗi:** Dùng `object_pairs_hook` khi parse JSON từng dòng để bắt khóa trùng lặp ở cả cấp bản ghi lẫn object lồng trong `files` (`error_code="duplicate_json_key"`), bên cạnh `invalid_utf8`, `invalid_json`, `invalid_schema`, `empty_local_key`, `invalid_local_key` và `duplicate_local_key`. Các dòng hợp lệ khác vẫn được kiểm định tiếp và lượt đọc bị đánh dấu `incomplete`. Log và thông báo lỗi chỉ ghi số dòng vật lý và `error_code`, tuyệt đối không lộ tên trường, `local_key`, `title`, `visible_cells`, `note` hay đường dẫn tuyệt đối.
+- **Phân biệt rõ 4 mức hoàn thành (`ManifestVerificationResult`):**
+
+| Thuộc tính / Trạng thái | Ý nghĩa |
+| --- | --- |
+| `scope_succeeded` | Đọc sạch trong phạm vi được yêu cầu (`status == "ok"` và không có `line_issues`, kể cả khi dừng tại `--limit`). |
+| `full_manifest_covered` / `is_complete` | Đã duyệt sạch **toàn bộ** `manifest.jsonl` tới EOF (`full_manifest_scanned=True`), không bị cắt bởi `--limit`. |
+| `is_trial_run` | Đang bật `--limit` hoặc `--skip-sha256`; đầu ra bắt buộc tách vào `trial/`, không đủ chuẩn nghiệm thu chính thức. |
+| `is_official_eligible` | `True` chỉ khi `full_manifest_covered=True`, `is_trial_run=False`, `skip_sha256_used=False` và có `source_manifest_sha256`. |
+| `completion_status` | `"official_complete"` \| `"trial_scope_ok"` \| `"scope_ok_without_manifest_hash"` \| `"incomplete"`. |
+
+- **Bảng ánh xạ trạng thái tệp, `QualityFlag` và `error_code`** *(thứ tự ưu tiên `error_code` trên một tệp: `unsafe_path > permission_denied > not_regular_file > stat_error > read_error > incomplete_ok_metadata`; `extraction_succeeded` luôn là `None` ở Bước 2)*:
+
+| Tình huống đầu vào (`files[kind]`) | `collector_status` | `file_exists` | `sha256_checked` | `integrity_passed` | `QualityFlag` | `error_code` |
+| --- | --- | --- | --- | --- | --- | --- |
+| Thiếu key `kind` trong `files` | `missing` | `False` | `False` | `False` | `missing_<kind>` | `None` |
+| `status` là `unavailable` / `error` (metadata `null` hoặc đường dẫn an toàn không tồn tại) | `unavailable` / `error` | `False` | `False` | `False` | `unavailable_<kind>` / `error_<kind>` | `None` |
+| `status` là `unavailable` / `error` nhưng có tệp an toàn trên đĩa | `unavailable` / `error` | `True` | `False` | `False` | `unavailable_<kind>` / `error_<kind>` | `None` (hoặc lỗi stat nếu có) |
+| Đường dẫn không an toàn (`..`, tuyệt đối, ổ đĩa `C:`, UNC, NUL, symlink thoát root) | giữ status | `False` | `False` | `False` | không gắn `file_not_found` | `unsafe_path` |
+| `status == "ok"` thiếu `path` | `ok` | `False` | `False` | `False` | `[]` | `incomplete_ok_metadata` |
+| `status == "ok"` đường dẫn an toàn nhưng thiếu tệp trên đĩa | `ok` | `False` | `False` | `False` | `file_not_found_<kind>` | `None` hoặc `incomplete_ok_metadata` |
+| `status == "ok"` là thư mục / không đủ quyền / lỗi `stat` | `ok` | `False` | `False` | `False` | `[]` | `not_regular_file` / `permission_denied` / `stat_error` |
+| `status == "ok"` đọc được tệp nhưng lỗi quyền/IO khi băm | `ok` | `True` | `False` | `False` | có thể kèm `size_mismatch_<kind>` | `permission_denied` / `read_error` |
+| `status == "ok"` đủ thông tin, bật `skip_sha256=True` | `ok` | `True` | `False` | `False` | `size_mismatch_<kind>` nếu lệch `bytes` | `None` |
+| `status == "ok"` thiếu `bytes` hoặc `sha256` | `ok` | `True` | tùy có `sha256` | `False` | chỉ gắn mismatch cho trường có dữ liệu | `incomplete_ok_metadata` |
+| `status == "ok"` lệch `bytes` hoặc lệch `sha256` | `ok` | `True` | `True` | `False` | `size_mismatch_<kind>` / `sha256_mismatch_<kind>` | `None` |
+| `status == "ok"` đủ metadata và khớp cả `bytes` lẫn `sha256` | `ok` | `True` | `True` | `True` | `[]` | `None` |
+
+- **Điều kiện bàn giao DOCX sang Bước 3 (`docx_extractor.py`):**
+  - **Cấm chỉ dựa vào `file_exists=True`:** Tệp tồn tại trên đĩa vẫn có thể là tệp `unavailable`/`error` mồ côi, tệp sai kích thước/SHA-256, tệp lỗi quyền đọc hoặc tệp thiếu metadata kiểm định.
+  - **Tệp hợp lệ chính thức:** `collector_status == "ok"`, `file_exists is True`, `sha256_checked is True`, `integrity_passed is True`, `error_code is None`, không mang `size_mismatch_*`/`sha256_mismatch_*` và lượt đọc đạt `is_official_eligible=True`.
+  - **Tệp sai checksum / kích thước (`size_mismatch_*`, `sha256_mismatch_*`):** Đã đọc được byte nhưng không khớp manifest (`integrity_passed=False`); giữ `extraction_succeeded=None` (không mặc định giải nén như dữ liệu sạch trừ khi chính sách Bước 3 quy định kiểm tra riêng có gắn cờ).
+  - **Tệp lỗi đọc / đường dẫn / không phải file thường (`unsafe_path`, `permission_denied`, `not_regular_file`, `stat_error`, `read_error`):** Tuyệt đối không mở giải nén; giữ nguyên `error_code` và `extraction_succeeded=None`.
+  - **Tệp thiếu metadata (`incomplete_ok_metadata`) hoặc trạng thái `missing` / `unavailable` / `error`:** Không có đủ bằng chứng toàn vẹn để xem là tệp đạt chuẩn (kể cả khi tệp tồn tại trên đĩa ở `unavailable`/`error`); giữ `integrity_passed=False` và không giải nén nhầm thành dữ liệu sạch.
+  - **Chế độ chạy thử (`is_trial_run=True` / `skip_sha256_used=True`):** Nếu chạy thử với `--skip-sha256`, các tệp `ok` có `file_exists=True` và không có `size_mismatch_*`/`error_code` chỉ được xử lý phục vụ thử nghiệm vào `data/interim/trial/` và `data/processed/trial/`, tuyệt đối không được dùng làm đầu ra chính thức.
+
+- **Ví dụ gọi API Bước 2 với dữ liệu giả lập:**
+
+```python
+from pathlib import Path
+from vov_data_preprocessing.config import load_config
+from vov_data_preprocessing.io_manifest import load_and_verify_manifest
+
+cfg = load_config(
+    Path("configs/preprocessing.example.yaml"),
+    cli_overrides={"runtime": {"limit": 5, "skip_sha256": False}},
+    repo_root=Path("/path/to/synthetic_repo"),
+)
+result = load_and_verify_manifest(cfg, repo_root=Path("/path/to/synthetic_repo"))
+if not result.scope_succeeded:
+    # Kiểm tra result.line_issues (chỉ gồm line_number, error_code, first_line_number)
+    raise RuntimeError(f"Manifest không hoàn chỉnh: {len(result.line_issues)} lỗi dòng")
+if not result.is_official_eligible:
+    # Ví dụ đang chạy trial (--limit / --skip-sha256) -> chỉ ghi vào trial/
+    _ = result.completion_status
+
+for verified in result.records:
+    # Bàn giao sạch sang Bước 3 (không chứa visible_cells hoặc note thô)
+    _ = (
+        verified.record_id,
+        verified.original_file,
+        verified.edited_file,
+        verified.quality_flags,
+    )
+```
+
 ### Ba mức chuẩn hóa văn bản (`normalizer.py`) & Quy ước chỉ số (`quality.py`)
 1. `normalize_display_text`: Chuẩn hóa Unicode **NFC**, xuống dòng, ký tự điều khiển/zero-width và khoảng trắng thừa; **giữ nguyên chữ hoa/thường, dấu câu và lỗi ASR** trên `original_text`.
 2. `normalize_for_exact_dedup`: NFC + chữ thường + gom khoảng trắng, **giữ nguyên dấu câu** để tính `exact_text_hash` (SHA-256).
@@ -88,10 +158,10 @@ data/processed/                   (JSONL chuẩn + báo cáo tổng hợp; chạ
 - [x] Hoàn thiện lazy re-export trong [`__init__.py`](__init__.py) (không phát sinh `RuntimeWarning`), tạo CLI skeleton [`scripts/run_preprocessing.py`](../scripts/run_preprocessing.py), các module skeleton Bước 2–7 và bộ kiểm thử tổng hợp Bước 1 (`test_config.py`, `test_schemas.py`).
 
 ### Bước 2: Đọc dữ liệu chỉ đọc & Kiểm định toàn vẹn đầu vào (`io_manifest.py`)
-- [ ] Xây dựng loader đọc `manifest.jsonl` từ `vov_data_collector/data/` ở chế độ chỉ đọc tuyệt đối và phát hiện trùng lặp `local_key` / `record_id`.
-- [ ] Kiểm tra tính hợp lệ của các trường metadata bắt buộc trên từng dòng manifest (kể cả phát hiện `status == "ok"` thiếu `path`/`bytes`/`sha256` qua `is_incomplete_ok_entry`) và trích xuất an toàn `existing_category` theo cấu hình cục bộ.
-- [ ] Đối chiếu các tệp `original`, `edited`, `audio` có `status == "ok"`: xác minh tệp tồn tại trên đĩa, khớp kích thước `bytes` và khớp mã băm `sha256` (hỗ trợ `--skip-sha256` cho chạy thử).
-- [ ] Ghi nhận mọi trường hợp thiếu tệp, `status` là `unavailable`/`error`, hoặc sai lệch `sha256` vào `FileVerificationState` và `quality_flags` thay vì làm dừng pipeline hay chỉnh sửa dữ liệu thô.
+- [x] Xây dựng loader đọc `manifest.jsonl` từ `vov_data_collector/data/` ở chế độ chỉ đọc tuyệt đối và phát hiện trùng lặp `local_key` / `record_id`.
+- [x] Kiểm tra tính hợp lệ của các trường metadata bắt buộc trên từng dòng manifest (kể cả phát hiện `status == "ok"` thiếu `path`/`bytes`/`sha256` qua `is_incomplete_ok_entry`) và trích xuất an toàn `existing_category` theo cấu hình cục bộ.
+- [x] Đối chiếu các tệp `original`, `edited`, `audio` có `status == "ok"`: xác minh tệp tồn tại trên đĩa, khớp kích thước `bytes` và khớp mã băm `sha256` (hỗ trợ `--skip-sha256` cho chạy thử).
+- [x] Ghi nhận mọi trường hợp thiếu tệp, `status` là `unavailable`/`error`, hoặc sai lệch `sha256` vào `FileVerificationState` và `quality_flags` thay vì làm dừng pipeline hay chỉnh sửa dữ liệu thô.
 
 ### Bước 3: Trích xuất DOCX & Phát hiện tệp rỗng/hỏng (`docx_extractor.py`)
 - [ ] Dùng `python-docx` trích xuất sạch cả đoạn văn (`paragraphs`) lẫn bảng (`tables`) theo đúng thứ tự thân tài liệu cho cả `original` và `edited` (loại bỏ trùng ô do merge cell).
