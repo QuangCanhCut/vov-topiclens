@@ -4,10 +4,13 @@ Luôn chạy từ thư mục gốc `VOV-TopicLens/`, ví dụ:
   .\\.venv\\Scripts\\python.exe scripts/run_eda.py --help
   .\\.venv\\Scripts\\python.exe scripts/run_eda.py --config configs/analysis.example.yaml --validate-config
 
-Ở Step 03:
+Ở Step 04:
 - Hỗ trợ kiểm định cấu hình/đầu vào (`--validate-config`, `--verify-inputs`, `--dry-run`).
 - Bổ sung `--modules` (chỉ nhận một lần mỗi lệnh) và `--force-overwrite` kết nối vào
-  `vov_data_analysis.pipeline` (hiện đã đăng ký module thực đầu tiên: `dedup_audit` cho Gate 2).
+  `vov_data_analysis.pipeline` (hiện đã đăng ký `corpus_stats` và `dedup_audit`).
+- Ví dụ chạy cục bộ sau nghiệm thu:
+  .\\.venv\\Scripts\\python.exe scripts/run_eda.py --modules corpus_stats --output-dir artifacts/reports/eda_step04_corpus
+  .\\.venv\\Scripts\\python.exe scripts/run_eda.py --modules corpus_stats dedup_audit --output-dir artifacts/reports/eda_step04_combined
 - Từ chối sớm trước I/O với mã thoát `2` khi lặp cờ `--modules`, yêu cầu `category_audit`,
   tên module sai, module chưa nối hoặc chọn đích mặc định `eda_v1` cho `partial`.
 - Trả mã thoát `130` khi nhận `KeyboardInterrupt` và không in nguyên văn tham số/dữ liệu người dùng.
@@ -89,7 +92,7 @@ def build_parser() -> argparse.ArgumentParser:
     """Khởi tạo bộ phân tích tham số CLI cho Phase 03 (tắt viết tắt cờ bất định)."""
     parser = _SanitizedArgumentParser(
         description=(
-            "CLI phân tích khám phá dữ liệu Giai đoạn 03 (Step 03: dedup_audit) — VOV-TopicLens. "
+            "CLI phân tích khám phá dữ liệu Giai đoạn 03 (Step 04: corpus_stats, dedup_audit) — VOV-TopicLens. "
             "Chọn một chế độ: --validate-config, --verify-inputs, --dry-run hoặc thực thi --modules."
         ),
         allow_abbrev=False,

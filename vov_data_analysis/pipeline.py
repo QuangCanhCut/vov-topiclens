@@ -1,11 +1,11 @@
 """Bộ điều phối DAG thực thi cho Giai đoạn 03 (`vov_data_analysis`).
 
-Nhiệm vụ của file này (Step 02 Foundation + Step 03 `dedup_audit`):
+Nhiệm vụ của file này (Step 02 Foundation + Step 03 `dedup_audit` + Step 04 `corpus_stats`):
 - Phân tách rõ 7 module phân tích thuộc phạm vi (`ACTIVE_ANALYSIS_MODULES`) với
   1 module đã loại khỏi phạm vi nghiên cứu (`EXCLUDED_SCOPE_MODULES = ("category_audit",)`),
   trong khi vẫn phát hành đủ 8 `ModuleExecutionRecord` chuẩn hóa theo Step 01.
-- Đăng ký module phân tích thực đầu tiên `dedup_audit` (Decision Gate 2) vào
-  `_build_module_registry()`; các module Step 04–08 giữ nguyên `not_run` (`module_not_registered`).
+- Đăng ký các module phân tích thực đã triển khai (`corpus_stats`, `dedup_audit`) vào
+  `_build_module_registry()`; các module Step 05–08 giữ nguyên `not_run` (`module_not_registered`).
 - Xác thực lựa chọn `--modules` và đường dẫn đích `partial` hoàn toàn **trước I/O**,
   chặn triệt để `category_audit`, tên lạ, trùng tên, danh sách rỗng hoặc module chưa nối.
 - Khóa bất biến cấu hình hiệu lực (`effective_config`), `SafeAnalysisConfigSnapshot`,
@@ -33,6 +33,11 @@ import pandas as pd
 from pydantic import ValidationError
 
 from vov_data_analysis.config import REPO_ROOT, AnalysisConfig
+from vov_data_analysis.corpus_stats import (
+    ALLOWED_CORPUS_STATS_ERROR_CODES,
+    CorpusStatsError,
+    analyze_corpus_stats,
+)
 from vov_data_analysis.dedup_audit import (
     CLUSTER_AUDIT_COLUMNS,
     INTERCLUSTER_SUMMARY_COLUMNS,
@@ -47,6 +52,7 @@ from vov_data_analysis.report import (
     TABLES_DIRNAME,
     PublicTableSchema,
     ReportExportError,
+    get_canonical_public_table_schema,
     normalize_and_bind_table_schemas,
     publish_partial_outputs,
     validate_diagnostic_code,
@@ -282,6 +288,47 @@ _ALLOWED_DEDUP_AUDIT_ERROR_CODES: frozenset[str] = frozenset(
 )
 
 
+def _require_canonical_step04_schema(table_name: str) -> PublicTableSchema:
+    schema = get_canonical_public_table_schema(table_name)
+    if schema is None:
+        raise PipelineExecutionError(
+            "invalid_table_schema",
+            f"Canonical Step 04 schema is missing for {table_name!r}.",
+        )
+    return schema
+
+
+def _run_corpus_stats_module(
+    corpus: LoadedCorpus,
+    config: AnalysisConfig,
+    df: pd.DataFrame,
+) -> ModuleRunOutput:
+    """Adapter nối `corpus_stats.analyze_corpus_stats()` vào `pipeline.py` (gọi 1 lần)."""
+    _ = df
+    stats_output = analyze_corpus_stats(corpus, config)
+    return ModuleRunOutput(
+        result=stats_output.result,
+        status=ModuleRunState.COMPLETED,
+        tables={
+            "corpus_modality_matrix": stats_output.modality_matrix_df,
+            "corpus_usability_matrix": stats_output.usability_matrix_df,
+            "quality_flags": stats_output.quality_flag_cooccurrence_df,
+            "eligibility": stats_output.eligibility_df,
+        },
+        manual_review_tables=stats_output.manual_review_tables,
+        public_table_schemas={
+            "corpus_modality_matrix": _require_canonical_step04_schema(
+                "corpus_modality_matrix"
+            ),
+            "corpus_usability_matrix": _require_canonical_step04_schema(
+                "corpus_usability_matrix"
+            ),
+            "quality_flags": _require_canonical_step04_schema("quality_flags"),
+            "eligibility": _require_canonical_step04_schema("eligibility"),
+        },
+    )
+
+
 def _run_dedup_audit_module(
     corpus: LoadedCorpus,
     config: AnalysisConfig,
@@ -314,8 +361,11 @@ def _run_dedup_audit_module(
 
 
 def _build_module_registry() -> dict[str, ModuleRunner]:
-    """Trả về ánh xạ module phân tích đã triển khai (Step 03: nối `dedup_audit`)."""
-    return {"dedup_audit": _run_dedup_audit_module}
+    """Trả về ánh xạ module phân tích đã triển khai (Step 04: `corpus_stats`, `dedup_audit`)."""
+    return {
+        "corpus_stats": _run_corpus_stats_module,
+        "dedup_audit": _run_dedup_audit_module,
+    }
 
 
 def _get_active_module_registry() -> dict[str, ModuleRunner]:
@@ -799,6 +849,22 @@ def run_eda_pipeline(
         t_start = time.monotonic()
         try:
             raw_output = runner(corpus, runner_config, isolated_df)
+        except CorpusStatsError as exc:
+            if (
+                module_name == "corpus_stats"
+                and isinstance(exc.error_code, str)
+                and exc.error_code in ALLOWED_CORPUS_STATS_ERROR_CODES
+            ):
+                raise PipelineExecutionError(
+                    exc.error_code,
+                    "Corpus statistics failed input contract or summary validation.",
+                    exit_code=1,
+                ) from None
+            raise PipelineExecutionError(
+                "module_execution_failed",
+                f"Analysis module {module_name!r} raised an unexpected error during execution.",
+                exit_code=1,
+            ) from None
         except DedupAuditError as exc:
             if (
                 module_name == "dedup_audit"

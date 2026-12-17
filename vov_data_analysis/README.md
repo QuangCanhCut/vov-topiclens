@@ -1,17 +1,17 @@
 # VOV Exploratory Data Analysis (`vov_data_analysis`)
 
-**Trạng thái:** Đang ở **Step 03 (`dedup_audit` — Decision Gate 2, sửa lỗi `column_kinds` Step 02)** trên **dữ liệu tổng hợp (synthetic), offline** — Giai đoạn 03 của [VOV-TopicLens](../README.md). **Chưa chạy trên kho dữ liệu thật `2.611` bản ghi** và chưa tự nghiệm thu Step 03 (đang chờ review kỹ thuật).
-- Các bước **Step 04–10** (`corpus_stats`, `transcript_stats`, `token_analysis`, `audio_stats`, `asr_analysis`, `topic_discovery`, `visualization.py`, full report + tái sử dụng 4 lớp, 4 notebook và chạy EDA cục bộ trên dữ liệu thật) **chưa triển khai**.
+**Trạng thái:** Đang ở **Step 04 (`corpus_stats` + tích hợp cùng `dedup_audit`)** trên **dữ liệu tổng hợp (synthetic), offline** — Giai đoạn 03 của [VOV-TopicLens](../README.md). **Chưa chạy trên kho dữ liệu thật `2.611` bản ghi** và chưa tự nghiệm thu Step 04 (đang chờ review kỹ thuật).
+- Các bước **Step 05–10** (`transcript_stats`, `token_analysis`, `audio_stats`, `asr_analysis`, `topic_discovery`, `visualization.py`, full report + tái sử dụng 4 lớp, 4 notebook và chạy EDA cục bộ trên dữ liệu thật) **chưa triển khai**.
 - **Trạng thái Decision Gates:**
   - **Decision Gate 1:** Đã đóng do thay đổi phạm vi (`N/A — chủ dự án loại nhãn chuyên mục cũ khỏi phạm vi, chưa khảo sát nguồn`). Không đọc/probe `manifest.jsonl`, không dùng `existing_category`.
   - **Decision Gates 2, 3, 4:** Đang ở trạng thái **`pending`** (chưa chạy trên dữ liệu thật, không tự phê duyệt).
 
 ---
 
-## 1. Quy tắc 7 / 1 / 8 & Thành phần đã có
+## 1. Quy tắc 7 / 2 / 8 & Thành phần đã có
 
 - **7 module phân tích thuộc phạm vi (`ACTIVE_ANALYSIS_MODULES`):** `corpus_stats`, `transcript_stats`, `token_analysis`, `audio_stats`, `dedup_audit`, `asr_analysis`, `topic_discovery`.
-- **1 module nghiệp vụ đã nối ở Step 03:** `dedup_audit` được đăng ký trong `_build_module_registry()` của `pipeline.py` (cộng 6 module Step 04–08 chưa nối ghi `not_run` / `"module_not_registered"`).
+- **2 module nghiệp vụ đã nối ở Step 04:** `corpus_stats` (Step 04) và `dedup_audit` (Step 03, Decision Gate 2) được đăng ký trong `_build_module_registry()` của `pipeline.py` (cộng 5 module Step 05–08 chưa nối ghi `not_run` / `"module_not_registered"`).
 - **8 bản ghi trạng thái chuẩn hóa (`CANONICAL_ANALYSIS_MODULES`):** Mọi báo cáo `EdaSummaryReport` và `RunMetadata` luôn ghi đủ 8 `ModuleExecutionRecord` theo thứ tự chuẩn:
   - `category_audit` (`EXCLUDED_SCOPE_MODULES`): luôn ghi `status="skipped"`, `duration_sec=None`, `reason="excluded_by_project_scope"`, `resource_fingerprints={}` và `EdaSummaryReport.category_audit=None`.
   - Các module hoạt động chưa chọn hoặc chưa triển khai: ghi `status="not_run"`, `duration_sec=None`, kèm mã `reason` sạch (`"module_not_registered"`, `"not_selected_for_partial_run"`, `"disabled_in_config"`), và trường kết quả tương ứng là `None`.
@@ -23,10 +23,11 @@
 | `vov_data_analysis/config.py` | Hoàn thiện Step 01 (Rev 01) | Nạp & kiểm định `AnalysisConfig` (`CLI > local YAML > example YAML`), SHA-256 chuẩn tắc `SafeAnalysisConfigSnapshot` (loại `paths.*`, `local_path`, `logging.level`), chặn chuyển hướng `artifacts`/`artifacts/reports`. |
 | `vov_data_analysis/schemas.py` | Hoàn thiện Step 01 (Rev 01) | Hợp đồng Pydantic v2 (`TechnicalStatus`, `ReviewStatus`, `ModuleRunState`, `EdaSummaryReport`, `RunMetadata`, `EdaOutputManifest`), chặn chuyển hướng `schemas/` và sinh JSON Schema Draft 2020-12. |
 | `vov_data_analysis/loader.py` | Hoàn thiện Step 01 (Rev 01) | Cổng nhập duy nhất qua `verify_published_outputs()`, chặn `verify A / read B` & TOCTOU & `trial` mặc định, cô lập DataFrame qua `LoadedCorpus.dataframe_copy()`. |
-| `vov_data_analysis/dedup_audit.py` | **Mới — Step 03** | Kiểm toán 100% cặp nội cụm (`size >= 2`), phát hiện `chaining_suspected`, quét liên cụm theo từng biến thể `(cluster_id, exact_text_hash)` với `indel_length_upper_bound`, tách dải `[lower, tau_verify)` và `>= tau_verify`, sinh 2 bảng tổng hợp và 2 phiếu `manual_review/`. |
-| `vov_data_analysis/pipeline.py` | **Step 02 + nối Step 03** | Tách 7/1/8, đăng ký `dedup_audit` kèm `PublicTableSchema` nghiêm ngặt cho `dedup_multi_clusters` & `dedup_intercluster_summary`, giữ `DedupAuditError` thành mã lỗi sạch ở biên runner, nạp `load_verified_corpus()` 1 lần, cô lập config/DataFrame. |
-| `vov_data_analysis/report.py` | **Step 02 + sửa `column_kinds` Step 03** | Bộ ghi `partial` nguyên tử (`publish_partial_outputs`): sửa kiểm tra kiểu `isinstance(kind_val, str)` trong `_validate_public_table_schema_definition` (tránh `TypeError` khi gặp `list`/`dict`), khóa `eda_v1`/alias, chống TOCTOU, rollback và ghi `eda_manifest.json` cuối cùng. |
-| `scripts/run_eda.py` | **Step 02 + cập nhật mô tả Step 03** | CLI mỏng (`allow_abbrev=False`): `--validate-config`, `--verify-inputs`, `--dry-run`, `--modules` (chỉ nhận 1 lần/lệnh, đã nối `dedup_audit`), `--force-overwrite`, ẩn dữ liệu người dùng khi lỗi argparse, ánh xạ mã thoát `0`/`1`/`2`/`130`. |
+| `vov_data_analysis/dedup_audit.py` | Hoàn thiện Step 03 (Rev 01) | Kiểm toán 100% cặp nội cụm (`size >= 2`), phát hiện `chaining_suspected`, quét liên cụm theo từng biến thể `(cluster_id, exact_text_hash)` với `indel_length_upper_bound`, tách dải `[lower, tau_verify)` và `>= tau_verify`, sinh 2 bảng tổng hợp và 2 phiếu `manual_review/`. |
+| `vov_data_analysis/corpus_stats.py` | **Mới — Step 04** | Thống kê kho dữ liệu (ma trận hiện diện 8 mã `000`–`111`, ma trận khả dụng 4×2, trạng thái collector 3×4, đồng xuất hiện 28 `QualityFlag` ở cấp record và cluster bằng `int64`, hợp duy nhất 100% `too_short_*`/`high_non_vn_ratio_*` vào `manual_review/`, và 5 nhánh eligibility). |
+| `vov_data_analysis/pipeline.py` | **Step 02 + Step 03 + Step 04** | Tách 7/2/8, đăng ký `corpus_stats` và `dedup_audit` kèm `PublicTableSchema` nghiêm ngặt cho 4 bảng Step 04 & 2 bảng Step 03, giữ `CorpusStatsError`/`DedupAuditError` thành mã lỗi sạch ở biên runner, nạp `load_verified_corpus()` 1 lần, cô lập config/DataFrame. |
+| `vov_data_analysis/report.py` | **Step 02 + Step 03 + Step 04** | Bộ ghi `partial` nguyên tử (`publish_partial_outputs`): bổ sung từ vựng cố định tin cậy (`_TRUSTED_PUBLIC_TABLE_VOCABULARIES`) ràng buộc đúng 4 bảng chuẩn Step 04 để không chặn nhầm `has_audio`/`missing_audio`/`audio_multimodal_candidates` khi `title="Audio"`, giữ nguyên chặn rò rỉ động/schema giả, `column_kinds`, staging, manifest và rollback. |
+| `scripts/run_eda.py` | **Step 02 + Step 03 + Step 04** | CLI mỏng (`allow_abbrev=False`): `--validate-config`, `--verify-inputs`, `--dry-run`, `--modules` (chỉ nhận 1 lần/lệnh, đã nối `corpus_stats` và `dedup_audit`), `--force-overwrite`, ẩn dữ liệu người dùng khi lỗi argparse, ánh xạ mã thoát `0`/`1`/`2`/`130`. |
 | `configs/analysis.example.yaml` | Hoàn thiện Step 01 | Cấu hình mẫu (`seed: 42`, PhoBERT 256/`pyvi`, BamiBERT 2048/`none`, XLM-R 512/`none`). Khóa `category_audit` giữ nguyên để tương thích Step 01 nhưng bị bỏ qua khi điều phối và không đọc `manifest.jsonl`. |
 | `schemas/eda_report.schema.json` | Sinh tự động Step 01 | JSON Schema Draft 2020-12 của `EdaSummaryReport`. |
 
@@ -96,36 +97,69 @@
 
 ---
 
-## 5. Lệnh Kiểm chứng Step 03 (Synthetic Offline) & Lệnh Gate 2 Tương lai
+## 5. Thiết kế & Quy ước `corpus_stats.py` (Step 04)
+
+- **Tách bạch 3 lớp trạng thái & định nghĩa `usable`:**
+  - *Trạng thái collector (`collector_status_counts`):* Phân bố 3×4 cho `original`, `edited`, `audio` qua 4 mức `ok`, `unavailable`, `error`, `missing` (kể cả giá trị `0`, không tự gộp trạng thái lạ vào `missing`).
+  - *Hiện diện file (`modality_presence_counts` & `tables/corpus_modality_matrix.csv`):* 8 tổ hợp bit `000`–`111` theo thứ tự `(has_original_docx, has_edited_docx, has_audio)` (khi đọc lại CSV bằng `pandas`, truyền `dtype={"presence_code": str}` để giữ số `0` đầu).
+  - *Khả dụng transcript (`text_usability_by_audio_counts` & `tables/corpus_usability_matrix.csv`):* Một biến thể (`original` hoặc `edited`) chỉ `usable` khi `has_*` đúng, `state.file_exists` đúng, `state.integrity_passed` đúng (trừ lượt chạy thử `is_trial_run=True` và `safe_config.skip_sha256=True`), `state.extraction_succeeded is True`, và văn bản là chuỗi không rỗng sau `.strip()`. Các cờ `too_short_*` và `high_non_vn_ratio_*` **không** tự động loại văn bản khỏi `usable`. Xét cặp trong cùng `record_id` để gán đúng 1 trong 4 nhóm (`both_usable`, `original_only`, `edited_only`, `neither_usable`) × `has_audio` (8 ô, tổng bằng $N$).
+  - *Tỷ lệ bao phủ (`modality_coverage_ratios`):* Đủ 7 khóa chuẩn (`has_original_docx`, `has_edited_docx`, `has_audio`, `has_paired_transcripts`, `has_usable_original`, `has_usable_edited`, `has_any_usable_text`) trên mẫu số $N$; trả `None` (JSON `null`, ô CSV rỗng) nếu $N = 0$. Khẳng định `has_paired_transcripts == both_usable` trên từng bản ghi và đối chiếu chéo với `SummaryReport`.
+- **Đồng xuất hiện `QualityFlag` ở 2 cấp (`tables/quality_flags.csv`):**
+  - Lấy đủ 28 cờ theo đúng thứ tự enum `QualityFlag` (784 dòng có thứ tự `(flag_i, flag_j)`). Tính $C_{\text{record}} = F^T F$ và $C_{\text{cluster}} = G^T G$ bằng kiểu `int64` (tránh tràn `int8`/`uint8`), trong đó $G$ là phép OR theo từng cờ trên mỗi `duplicate_cluster_id`.
+- **Danh sách rà soát bất thường (`manual_review/quality_anomaly_review.csv`):**
+  - Lấy **100% hợp duy nhất** ($S \cup H$) của tập bản ghi có `too_short_*` ($S$) hoặc `high_non_vn_ratio_*` ($H$), sắp xếp ổn định theo `record_id`, **không** áp trần theo `manual_review_per_stratum` và không gom thành 1 dòng/cụm. Trích đoạn giới hạn theo `sampling.max_manual_review_excerpt_chars`, trung hòa công thức bảng tính (`=`, `+`, `-`, `@` -> thêm `'`), bỏ trống cột đánh giá thủ công và không đưa ra ngoài `manual_review/`.
+- **5 nhánh Eligibility (`tables/eligibility.csv` & `eligibility_counts`):**
+
+| Khóa nhánh | Điều kiện đánh giá trên từng record ở Step 04 | Đơn vị chính JSON | Lưu ý & giới hạn |
+| --- | --- | --- | --- |
+| `eda_usable` | Có ít nhất 1 biến thể transcript `usable` | `record` | Bao gồm cả bản ghi `too_short_*` |
+| `topic_discovery_clusters` | Chọn biến thể `usable` theo `topic_discovery.text_preference` (fallback khi biến thể ưu tiên không `usable`), độ dài sau `.strip()` đạt `>= topic_discovery.min_char_length`; đếm số cụm có ít nhất 1 record đạt | `cluster` | Ước tính trước lọc template và trước Gate 2; chưa chọn đại diện cuối hay chạy mô hình |
+| `paired_asr_robustness` | `has_paired_transcripts == True` và `both_usable` trên cùng `record_id` | `record` | Không bắt buộc có audio |
+| `audio_multimodal_candidates` | Có ít nhất 1 transcript `usable` và `has_audio`, `audio_state.file_exists`, `audio_state.integrity_passed` đều `True` | `record` | Chưa đọc tệp audio |
+| `gold_silver_pool_clusters` | Cụm có ít nhất 1 thành viên có transcript `usable` | `cluster` | Trần ứng viên trước rà soát; các số liệu cấp cụm phụ thuộc snapshot Phase 02 tới khi chốt Gate 2 |
+
+  - Cả hai đơn vị (`record_count`/`total_records`/`record_ratio` và `cluster_count`/`total_clusters`/`cluster_ratio`) đều được giữ nguyên trong `tables/eligibility.csv`, còn JSON `eligibility_counts` giữ đúng 5 khóa theo đơn vị chính.
+- **Bảo vệ tên/mã chứa `"audio"` khi `title="Audio"`:** `report.py` giữ bộ từ vựng cố định tin cậy (`_TRUSTED_PUBLIC_TABLE_VOCABULARIES`) chỉ áp dụng cho đúng 4 bảng chuẩn Step 04 và đúng cột/miền mã chuẩn (`has_audio`, `missing_audio`, `audio_multimodal_candidates`...), không tin `PublicTableSchema` động từ runner và không tắt kiểm tra `forbidden_source_values`.
+- **Đầu ra dự kiến khi chạy `--modules corpus_stats --output-dir artifacts/reports/eda_step04_corpus` (8 tệp nếu bật CSV và có dòng anomaly; 7 tệp nếu tắt review hoặc không có dòng anomaly):**
+  - `tables/corpus_modality_matrix.csv`, `tables/corpus_usability_matrix.csv`, `tables/quality_flags.csv`, `tables/eligibility.csv`, `manual_review/quality_anomaly_review.csv` (khi bật & có dòng), `eda_summary.json`, `run_metadata.json`, `eda_manifest.json`.
+
+---
+
+## 6. Lệnh Kiểm chứng (Synthetic Offline) & Lệnh Chạy Cục bộ Tương lai
+
+### Các lệnh đã kiểm chứng trên synthetic offline (Step 04)
 
 ```powershell
-# 1. Kiểm tra import & CLI không phát sinh RuntimeWarning (từ root VOV-TopicLens):
-.\.venv\Scripts\python.exe -W error::RuntimeWarning -c "from vov_data_analysis.dedup_audit import DedupAuditOutput, indel_length_upper_bound, audit_deduplication; from vov_data_analysis.pipeline import run_eda_pipeline"
-.\.venv\Scripts\python.exe -W error::RuntimeWarning scripts/run_eda.py --help
-.\.venv\Scripts\python.exe scripts/run_eda.py --config configs/analysis.example.yaml --validate-config
-
-# 2. Chạy kiểm thử offline synthetic cho Step 03 + hồi quy Step 01-02:
-.\.venv\Scripts\python.exe -m pytest tests/analysis/test_dedup_audit.py -v -rs
-.\.venv\Scripts\python.exe -m pytest tests/analysis/ -v -rs
+# 1. Kiểm thử Step 04 + hồi quy toàn bộ Phase 02 & Phase 03 (từ root VOV-TopicLens):
+.\.venv\Scripts\python.exe -m pytest tests/analysis/test_corpus_stats.py -v -rs
+.\.venv\Scripts\python.exe -m pytest tests/analysis/ -q -rs
+.\.venv\Scripts\python.exe -m pytest tests/preprocessing/ tests/analysis/ -q -rs
 .\.venv\Scripts\python.exe -m pytest tests/preprocessing/ tests/analysis/ --import-mode=importlib -q -rs
 
-# 3. Kiểm tra lint & format:
+# 2. Kiểm tra lint, format & CLI nền:
 .\.venv\Scripts\python.exe -m ruff check vov_data_analysis scripts tests/analysis
-.\.venv\Scripts\python.exe -m ruff format --check vov_data_analysis/dedup_audit.py tests/analysis/test_dedup_audit.py vov_data_analysis/pipeline.py vov_data_analysis/report.py scripts/run_eda.py
+.\.venv\Scripts\python.exe -m ruff format --check vov_data_analysis/corpus_stats.py tests/analysis/test_corpus_stats.py vov_data_analysis/pipeline.py vov_data_analysis/report.py scripts/run_eda.py
+.\.venv\Scripts\python.exe scripts/run_eda.py --help
+.\.venv\Scripts\python.exe scripts/run_eda.py --validate-config --config configs/analysis.example.yaml
 ```
 
-> **Lệnh Gate 2 trên dữ liệu thật (CHỈ chạy khi chủ dự án yêu cầu sau khi nghiệm thu Step 03):**
-> ```powershell
-> .\.venv\Scripts\python.exe scripts/run_eda.py --modules dedup_audit --output-dir artifacts/reports/eda_gate2_dedup
-> ```
-> Hiện tại mới kiểm chứng trên dữ liệu synthetic offline; **Gate 2 vẫn ở trạng thái `pending`**.
+### Lệnh dự kiến chạy trên dữ liệu cục bộ (CHỈ chạy khi chủ dự án yêu cầu — hiện CHƯA chạy)
+
+```powershell
+# Chạy riêng Step 04 (corpus_stats):
+.\.venv\Scripts\python.exe scripts/run_eda.py --modules corpus_stats --output-dir artifacts/reports/eda_step04_corpus
+
+# Chạy riêng Step 03 (Gate 2):
+.\.venv\Scripts\python.exe scripts/run_eda.py --modules dedup_audit --output-dir artifacts/reports/eda_gate2_dedup
+```
+> Hiện tại mọi bước trên mới kiểm chứng trên dữ liệu synthetic offline; **Gates 2, 3, 4 vẫn ở trạng thái `pending`**.
 
 ---
 
 ## Lưu ý Bảo mật & Các Việc Chưa Chạy
 
 - `artifacts/reports/` và `configs/analysis.local.yaml` bị `.gitignore` loại trừ; tuyệt đối không đưa dữ liệu VOV thật hoặc trích đoạn transcript lên Git.
-- Chưa triển khai Step 04–10 (`corpus_stats`, `transcript_stats`, `token_analysis`, `audio_stats`, `asr_analysis`, `topic_discovery`, `visualization`, `verify_eda_outputs`, full report/Markdown, `--report-only`, 4 notebooks) và chưa chạy trên dữ liệu VOV thật.
+- Chưa triển khai Step 05–10 (`transcript_stats`, `token_analysis`, `audio_stats`, `asr_analysis`, `topic_discovery`, `visualization`, `verify_eda_outputs`, full report/Markdown, `--report-only`, 4 notebooks) và chưa chạy trên dữ liệu VOV thật.
 
 ---
 

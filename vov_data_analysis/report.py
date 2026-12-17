@@ -35,6 +35,7 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path, PurePosixPath, PureWindowsPath
+from types import MappingProxyType
 from typing import Any, Literal
 
 import numpy as np
@@ -59,6 +60,7 @@ from vov_data_analysis.schemas import (
     _validate_sha256_hex,
     compute_config_snapshot_sha256,
 )
+from vov_data_preprocessing.schemas import QualityFlag
 
 SUMMARY_FILENAME = "eda_summary.json"
 RUN_METADATA_FILENAME = "run_metadata.json"
@@ -210,6 +212,178 @@ class PublicTableSchema:
         str, Literal["code", "int", "float", "bool", "nullable_code"]
     ] = field(default_factory=dict)
     allowed_values: Mapping[str, frozenset[str]] = field(default_factory=dict)
+
+
+_CANONICAL_STEP04_TABLE_SPECS: Mapping[str, PublicTableSchema] = MappingProxyType(
+    {
+        "corpus_modality_matrix.csv": PublicTableSchema(
+            expected_columns=(
+                "presence_code",
+                "has_original_docx",
+                "has_edited_docx",
+                "has_audio",
+                "record_count",
+                "total_records",
+                "record_ratio",
+            ),
+            column_kinds=MappingProxyType(
+                {
+                    "presence_code": "code",
+                    "has_original_docx": "bool",
+                    "has_edited_docx": "bool",
+                    "has_audio": "bool",
+                    "record_count": "int",
+                    "total_records": "int",
+                    "record_ratio": "float",
+                }
+            ),
+            allowed_values=MappingProxyType(
+                {
+                    "presence_code": frozenset(_CANONICAL_MODALITY_PRESENCE_KEYS),
+                }
+            ),
+        ),
+        "corpus_usability_matrix.csv": PublicTableSchema(
+            expected_columns=(
+                "text_usability_group",
+                "has_audio",
+                "record_count",
+                "total_records",
+                "record_ratio",
+            ),
+            column_kinds=MappingProxyType(
+                {
+                    "text_usability_group": "code",
+                    "has_audio": "bool",
+                    "record_count": "int",
+                    "total_records": "int",
+                    "record_ratio": "float",
+                }
+            ),
+            allowed_values=MappingProxyType(
+                {
+                    "text_usability_group": frozenset(
+                        {
+                            "both_usable",
+                            "original_only",
+                            "edited_only",
+                            "neither_usable",
+                        }
+                    ),
+                }
+            ),
+        ),
+        "quality_flags.csv": PublicTableSchema(
+            expected_columns=(
+                "flag_i",
+                "flag_j",
+                "record_count",
+                "total_records",
+                "record_ratio",
+                "cluster_count",
+                "total_clusters",
+                "cluster_ratio",
+            ),
+            column_kinds=MappingProxyType(
+                {
+                    "flag_i": "code",
+                    "flag_j": "code",
+                    "record_count": "int",
+                    "total_records": "int",
+                    "record_ratio": "float",
+                    "cluster_count": "int",
+                    "total_clusters": "int",
+                    "cluster_ratio": "float",
+                }
+            ),
+            allowed_values=MappingProxyType(
+                {
+                    "flag_i": frozenset(flag.value for flag in QualityFlag),
+                    "flag_j": frozenset(flag.value for flag in QualityFlag),
+                }
+            ),
+        ),
+        "eligibility.csv": PublicTableSchema(
+            expected_columns=(
+                "task",
+                "primary_unit",
+                "record_count",
+                "total_records",
+                "record_ratio",
+                "cluster_count",
+                "total_clusters",
+                "cluster_ratio",
+            ),
+            column_kinds=MappingProxyType(
+                {
+                    "task": "code",
+                    "primary_unit": "code",
+                    "record_count": "int",
+                    "total_records": "int",
+                    "record_ratio": "float",
+                    "cluster_count": "int",
+                    "total_clusters": "int",
+                    "cluster_ratio": "float",
+                }
+            ),
+            allowed_values=MappingProxyType(
+                {
+                    "task": frozenset(_CANONICAL_ELIGIBILITY_KEYS),
+                    "primary_unit": frozenset({"record", "cluster"}),
+                }
+            ),
+        ),
+    }
+)
+
+
+def get_canonical_public_table_schema(table_name: str) -> PublicTableSchema | None:
+    """Trả về bản sao bất biến của schema chuẩn Step 04 theo tên bảng đã chuẩn hóa, hoặc `None`."""
+    if not isinstance(table_name, str):
+        return None
+    cleaned = table_name.strip()
+    if not cleaned:
+        return None
+    stem = cleaned[:-4] if cleaned.lower().endswith(".csv") else cleaned
+    spec = _CANONICAL_STEP04_TABLE_SPECS.get(f"{stem}.csv".casefold())
+    if spec is None:
+        return None
+    return PublicTableSchema(
+        expected_columns=tuple(spec.expected_columns),
+        column_kinds=MappingProxyType(dict(spec.column_kinds)),
+        allowed_values=MappingProxyType(
+            {col: frozenset(domain) for col, domain in spec.allowed_values.items()}
+        ),
+    )
+
+
+def _validate_runner_schema_against_canonical(
+    runner_schema: PublicTableSchema,
+    canonical_schema: PublicTableSchema,
+) -> None:
+    """Từ chối mọi schema do runner truyền làm sai lệch hoặc nới lỏng schema chuẩn của hệ thống."""
+    if tuple(runner_schema.expected_columns) != canonical_schema.expected_columns:
+        raise ReportExportError(
+            "public_table_schema_violation",
+            "Runner-supplied schema headers conflict with canonical public table contract.",
+        )
+    if dict(runner_schema.column_kinds) != dict(canonical_schema.column_kinds):
+        raise ReportExportError(
+            "public_table_schema_violation",
+            "Runner-supplied column_kinds conflict with canonical public table contract.",
+        )
+    if set(runner_schema.allowed_values) != set(canonical_schema.allowed_values):
+        raise ReportExportError(
+            "public_table_schema_violation",
+            "Runner-supplied allowed_values keys conflict with canonical public table contract.",
+        )
+    for col_name, canonical_domain in canonical_schema.allowed_values.items():
+        runner_domain = runner_schema.allowed_values.get(col_name)
+        if runner_domain is None or not set(runner_domain).issubset(canonical_domain):
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "Runner-supplied allowed_values exceed canonical public table domain.",
+            )
 
 
 @dataclass(frozen=True)
@@ -797,12 +971,17 @@ def _validate_public_cell_value(
     value: Any,
     *,
     schema: PublicTableSchema | None,
+    canonical_schema: PublicTableSchema | None,
     forbidden_cf: tuple[str, ...],
 ) -> None:
+    active_schemas = tuple(s for s in (canonical_schema, schema) if s is not None)
+
     if _is_null_scalar(value):
-        if schema is not None and col_name in schema.column_kinds:
-            kind = schema.column_kinds[col_name]
-            if kind == "code":
+        for active in active_schemas:
+            if (
+                col_name in active.column_kinds
+                and active.column_kinds[col_name] == "code"
+            ):
                 raise ReportExportError(
                     "public_table_schema_violation",
                     "Required non-null code column in public table contained null value.",
@@ -810,27 +989,29 @@ def _validate_public_cell_value(
         return
 
     if isinstance(value, (bool, np.bool_)):
-        if (
-            schema is not None
-            and col_name in schema.column_kinds
-            and schema.column_kinds[col_name] != "bool"
-        ):
-            raise ReportExportError(
-                "public_table_schema_violation",
-                "Column value type in public table did not match expected schema kind.",
-            )
+        for active in active_schemas:
+            if (
+                col_name in active.column_kinds
+                and active.column_kinds[col_name] != "bool"
+            ):
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "Column value type in public table did not match expected schema kind.",
+                )
         return
 
     if isinstance(value, (int, np.integer)):
-        if (
-            schema is not None
-            and col_name in schema.column_kinds
-            and schema.column_kinds[col_name] not in {"int", "float"}
-        ):
-            raise ReportExportError(
-                "public_table_schema_violation",
-                "Integer value in public table did not match expected schema kind.",
-            )
+        for active in active_schemas:
+            if col_name in active.column_kinds and active.column_kinds[
+                col_name
+            ] not in {
+                "int",
+                "float",
+            }:
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "Integer value in public table did not match expected schema kind.",
+                )
         return
 
     if isinstance(value, (float, np.floating)):
@@ -840,18 +1021,19 @@ def _validate_public_cell_value(
                 "invalid_numeric_value",
                 "Infinite floating-point values are forbidden in public tables.",
             )
-        if schema is not None and col_name in schema.column_kinds:
-            kind = schema.column_kinds[col_name]
-            if kind == "int" and not fval.is_integer():
-                raise ReportExportError(
-                    "public_table_schema_violation",
-                    "Non-integer float found in integer column of public table.",
-                )
-            if kind not in {"float", "int"}:
-                raise ReportExportError(
-                    "public_table_schema_violation",
-                    "Floating-point value in public table did not match expected schema kind.",
-                )
+        for active in active_schemas:
+            if col_name in active.column_kinds:
+                kind = active.column_kinds[col_name]
+                if kind == "int" and not fval.is_integer():
+                    raise ReportExportError(
+                        "public_table_schema_violation",
+                        "Non-integer float found in integer column of public table.",
+                    )
+                if kind not in {"float", "int"}:
+                    raise ReportExportError(
+                        "public_table_schema_violation",
+                        "Floating-point value in public table did not match expected schema kind.",
+                    )
         return
 
     if not isinstance(value, str):
@@ -860,15 +1042,15 @@ def _validate_public_cell_value(
             "Public aggregate tables must contain only scalar numbers, booleans, or short controlled codes.",
         )
 
-    if (
-        schema is not None
-        and col_name in schema.column_kinds
-        and schema.column_kinds[col_name] not in {"code", "nullable_code"}
-    ):
-        raise ReportExportError(
-            "public_table_schema_violation",
-            "String value found in numeric/boolean column of public table.",
-        )
+    for active in active_schemas:
+        if col_name in active.column_kinds and active.column_kinds[col_name] not in {
+            "code",
+            "nullable_code",
+        }:
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "String value found in numeric/boolean column of public table.",
+            )
 
     stripped = value.strip()
     if stripped != value or not stripped:
@@ -886,7 +1068,14 @@ def _validate_public_cell_value(
             "unsafe_public_table_value",
             "Public aggregate string cells must not contain machine paths or traversal markers.",
         )
-    if _contains_forbidden_source_value(stripped, forbidden_cf):
+    is_trusted_canonical_code = (
+        canonical_schema is not None
+        and col_name in canonical_schema.allowed_values
+        and stripped in canonical_schema.allowed_values[col_name]
+    )
+    if not is_trusted_canonical_code and _contains_forbidden_source_value(
+        stripped, forbidden_cf
+    ):
         raise ReportExportError(
             "source_data_leak_detected",
             "Public aggregate table cell matched protected source data and was blocked.",
@@ -901,15 +1090,15 @@ def _validate_public_cell_value(
             "Public aggregate string cell exceeds controlled code/interval contract.",
         )
 
-    if (
-        schema is not None
-        and col_name in schema.allowed_values
-        and stripped not in schema.allowed_values[col_name]
-    ):
-        raise ReportExportError(
-            "public_table_schema_violation",
-            "Public aggregate table code value fell outside declared domain.",
-        )
+    for active in active_schemas:
+        if (
+            col_name in active.allowed_values
+            and stripped not in active.allowed_values[col_name]
+        ):
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "Public aggregate table code value fell outside declared domain.",
+            )
 
 
 def _validate_dataframe_payload(
@@ -918,6 +1107,7 @@ def _validate_dataframe_payload(
     bucket: Literal["tables", "manual_review"],
     table_schema: PublicTableSchema | None = None,
     forbidden_values: Collection[str] | None = None,
+    normalized_table_name: str | None = None,
 ) -> bytes:
     """Kiểm định hợp đồng cột/giá trị DataFrame và tuần tự hóa UTF-8 CSV sạch."""
     if not isinstance(df, pd.DataFrame):
@@ -926,6 +1116,11 @@ def _validate_dataframe_payload(
             f"Table payload in {bucket} must be a pandas DataFrame.",
         )
 
+    canonical_schema = (
+        get_canonical_public_table_schema(normalized_table_name)
+        if bucket == TABLES_DIRNAME and normalized_table_name is not None
+        else None
+    )
     forbidden_cf = _normalize_forbidden_values(forbidden_values)
     seen_cols: set[str] = set()
     normalized_cols: list[str] = []
@@ -953,7 +1148,13 @@ def _validate_dataframe_payload(
                     "unsafe_public_table_column",
                     "Public aggregate table must not contain sensitive record/transcript columns.",
                 )
-            if _contains_forbidden_source_value(col_clean, forbidden_cf):
+            is_trusted_col = (
+                canonical_schema is not None
+                and col_clean in canonical_schema.expected_columns
+            )
+            if not is_trusted_col and _contains_forbidden_source_value(
+                col_clean, forbidden_cf
+            ):
                 raise ReportExportError(
                     "source_data_leak_detected",
                     "Public aggregate table column name matched protected source data and was blocked.",
@@ -971,15 +1172,22 @@ def _validate_dataframe_payload(
         seen_cols.add(col_cf)
         normalized_cols.append(col)
 
-    if (
-        bucket == TABLES_DIRNAME
-        and table_schema is not None
-        and tuple(normalized_cols) != tuple(table_schema.expected_columns)
-    ):
-        raise ReportExportError(
-            "public_table_schema_violation",
-            "Public aggregate table columns did not match expected schema.",
-        )
+    if bucket == TABLES_DIRNAME:
+        if (
+            canonical_schema is not None
+            and tuple(normalized_cols) != canonical_schema.expected_columns
+        ):
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "Public aggregate table columns did not match canonical system schema.",
+            )
+        if table_schema is not None and tuple(normalized_cols) != tuple(
+            table_schema.expected_columns
+        ):
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "Public aggregate table columns did not match expected schema.",
+            )
 
     for col in normalized_cols:
         series = df[col]
@@ -989,6 +1197,7 @@ def _validate_dataframe_payload(
                     col,
                     item,
                     schema=table_schema,
+                    canonical_schema=canonical_schema,
                     forbidden_cf=forbidden_cf,
                 )
         else:
@@ -1010,6 +1219,13 @@ def _validate_dataframe_payload(
                             "invalid_numeric_value",
                             f"Infinite floating-point values are forbidden in {bucket}.",
                         )
+
+    if (
+        bucket == TABLES_DIRNAME
+        and canonical_schema is not None
+        and table_schema is not None
+    ):
+        _validate_runner_schema_against_canonical(table_schema, canonical_schema)
 
     csv_text = df.to_csv(index=False, lineterminator="\n", na_rep="")
     return csv_text.encode("utf-8")
@@ -1753,6 +1969,7 @@ def publish_partial_outputs(
             bucket=TABLES_DIRNAME,
             table_schema=schema_for_tbl,
             forbidden_values=forbidden_source_values,
+            normalized_table_name=csv_name,
         )
         if validated_summary.safe_config.export_csv_tables:
             staged_payloads.append((rel_path, csv_bytes, "table", "public_aggregate"))
