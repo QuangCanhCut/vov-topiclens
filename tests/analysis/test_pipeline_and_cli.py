@@ -1336,7 +1336,6 @@ def test_rev02_group_b_title_audio_allows_system_codes_and_blocks_dynamic_leaks(
     publish_phase02_outputs: Callable[..., dict[str, Path]],
 ) -> None:
     """Rev 02 Nhóm B: `title='Audio'` không chặn nhầm mã hệ thống nhưng vẫn chặn khi đưa `Audio` vào trường động."""
-    assert pipeline_mod._build_module_registry() == {}
     sample = load_synthetic_sample()
     base_cfg_path = tmp_repo / "configs" / "analysis.example.yaml"
 

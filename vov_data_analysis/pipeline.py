@@ -1,9 +1,11 @@
 """Bộ điều phối DAG thực thi cho Giai đoạn 03 (`vov_data_analysis`).
 
-Nhiệm vụ của file này ở Step 02 (Revision 02):
+Nhiệm vụ của file này (Step 02 Foundation + Step 03 `dedup_audit`):
 - Phân tách rõ 7 module phân tích thuộc phạm vi (`ACTIVE_ANALYSIS_MODULES`) với
   1 module đã loại khỏi phạm vi nghiên cứu (`EXCLUDED_SCOPE_MODULES = ("category_audit",)`),
   trong khi vẫn phát hành đủ 8 `ModuleExecutionRecord` chuẩn hóa theo Step 01.
+- Đăng ký module phân tích thực đầu tiên `dedup_audit` (Decision Gate 2) vào
+  `_build_module_registry()`; các module Step 04–08 giữ nguyên `not_run` (`module_not_registered`).
 - Xác thực lựa chọn `--modules` và đường dẫn đích `partial` hoàn toàn **trước I/O**,
   chặn triệt để `category_audit`, tên lạ, trùng tên, danh sách rỗng hoặc module chưa nối.
 - Khóa bất biến cấu hình hiệu lực (`effective_config`), `SafeAnalysisConfigSnapshot`,
@@ -31,6 +33,13 @@ import pandas as pd
 from pydantic import ValidationError
 
 from vov_data_analysis.config import REPO_ROOT, AnalysisConfig
+from vov_data_analysis.dedup_audit import (
+    CLUSTER_AUDIT_COLUMNS,
+    INTERCLUSTER_SUMMARY_COLUMNS,
+    DedupAuditError,
+    audit_deduplication,
+    build_dedup_intercluster_summary_df,
+)
 from vov_data_analysis.loader import LoadedCorpus, load_verified_corpus
 from vov_data_analysis.report import (
     EXCLUDED_SCOPE_REASON,
@@ -177,9 +186,136 @@ class EdaPipelineRunResult:
     dry_run_plan: DryRunPlan | None = None
 
 
+_DEDUP_MULTI_CLUSTERS_SCHEMA = PublicTableSchema(
+    expected_columns=CLUSTER_AUDIT_COLUMNS,
+    column_kinds={
+        "duplicate_cluster_id": "code",
+        "duplicate_match_type": "code",
+        "cluster_size": "int",
+        "distinct_variant_count": "int",
+        "pair_count": "int",
+        "min_indel_ratio": "float",
+        "mean_indel_ratio": "float",
+        "max_indel_ratio": "float",
+        "direct_edge_count": "int",
+        "direct_edge_density": "float",
+        "valid_jaccard_pair_count": "int",
+        "min_exact_shingle_jaccard": "float",
+        "mean_exact_shingle_jaccard": "float",
+        "chaining_suspected": "bool",
+        "is_mandatory_review": "bool",
+    },
+    allowed_values={
+        "duplicate_match_type": frozenset({"exact", "near"}),
+    },
+)
+
+_DEDUP_INTERCLUSTER_SUMMARY_SCHEMA = PublicTableSchema(
+    expected_columns=INTERCLUSTER_SUMMARY_COLUMNS,
+    column_kinds={
+        "tau_verify_from_phase02": "float",
+        "lsh_threshold_from_phase02": "float",
+        "review_lower_bound": "float",
+        "shingle_size": "int",
+        "strip_punctuation_for_near_dedup": "bool",
+        "inter_scan_mode": "code",
+        "indel_length_upper_bound_enabled": "bool",
+        "total_records_input": "int",
+        "source_original_count": "int",
+        "source_edited_count": "int",
+        "source_none_count": "int",
+        "excluded_empty_exact_count": "int",
+        "empty_near_text_variant_count": "int",
+        "empty_shingle_variant_count": "int",
+        "total_multi_clusters": "int",
+        "total_intra_cluster_pairs": "int",
+        "chaining_suspected_cluster_count": "int",
+        "mandatory_review_cluster_count": "int",
+        "intercluster_variant_count": "int",
+        "intercluster_cluster_count": "int",
+        "theoretical_inter_pairs": "int",
+        "scanned_inter_pairs": "int",
+        "unscanned_inter_pairs": "int",
+        "indel_pruned_pairs": "int",
+        "computed_inter_pairs": "int",
+        "inter_coverage_ratio": "float",
+        "computed_inter_ratio": "float",
+        "lower_band_pair_count": "int",
+        "suspected_missed_pair_count": "int",
+        "jaccard_measured_inter_pairs": "int",
+        "sampled_pair_budget": "int",
+        "sampling_seed": "int",
+        "eligible_missed_review_count": "int",
+        "selected_missed_review_count": "int",
+        "unreviewed_missed_count": "int",
+        "eligible_lower_band_review_count": "int",
+        "selected_lower_band_review_count": "int",
+        "unreviewed_lower_band_count": "int",
+    },
+    allowed_values={
+        "inter_scan_mode": frozenset({"exact_full", "sampled"}),
+    },
+)
+
+_ALLOWED_DEDUP_AUDIT_ERROR_CODES: frozenset[str] = frozenset(
+    {
+        "audit_all_multi_clusters_required",
+        "cluster_match_type_inconsistent",
+        "cluster_size_mismatch",
+        "duplicate_record_identity",
+        "empty_processed_corpus",
+        "exact_text_hash_mismatch",
+        "invalid_analysis_config",
+        "invalid_corpus_container",
+        "invalid_dedup_source_variant",
+        "invalid_dedup_thresholds",
+        "invalid_mandatory_cluster_min_size",
+        "invalid_multi_cluster_member",
+        "invalid_none_variant_contract",
+        "invalid_processed_record",
+        "missing_dedup_source_text",
+        "missing_exact_text_hash",
+        "record_id_mismatch",
+        "summary_dedup_mismatch",
+        "summary_record_count_mismatch",
+    }
+)
+
+
+def _run_dedup_audit_module(
+    corpus: LoadedCorpus,
+    config: AnalysisConfig,
+    df: pd.DataFrame,
+) -> ModuleRunOutput:
+    """Adapter nối `dedup_audit.audit_deduplication()` vào `pipeline.py` (gọi 1 lần)."""
+    _ = df
+    audit_output = audit_deduplication(corpus, config)
+
+    summary_df = build_dedup_intercluster_summary_df(audit_output, corpus, config)
+    warnings: tuple[str, ...] = (
+        ("inter_scan_sampled_do_not_extrapolate",)
+        if audit_output.result.inter_scan_mode == "sampled"
+        else ()
+    )
+    return ModuleRunOutput(
+        result=audit_output.result,
+        status=ModuleRunState.COMPLETED,
+        tables={
+            "dedup_multi_clusters": audit_output.cluster_audit_df,
+            "dedup_intercluster_summary": summary_df,
+        },
+        manual_review_tables=audit_output.manual_review_tables,
+        warnings=warnings,
+        public_table_schemas={
+            "dedup_multi_clusters": _DEDUP_MULTI_CLUSTERS_SCHEMA,
+            "dedup_intercluster_summary": _DEDUP_INTERCLUSTER_SUMMARY_SCHEMA,
+        },
+    )
+
+
 def _build_module_registry() -> dict[str, ModuleRunner]:
-    """Trả về ánh xạ module phân tích đã triển khai (Step 02: rỗng, chưa nối Step 03–08)."""
-    return {}
+    """Trả về ánh xạ module phân tích đã triển khai (Step 03: nối `dedup_audit`)."""
+    return {"dedup_audit": _run_dedup_audit_module}
 
 
 def _get_active_module_registry() -> dict[str, ModuleRunner]:
@@ -663,10 +799,27 @@ def run_eda_pipeline(
         t_start = time.monotonic()
         try:
             raw_output = runner(corpus, runner_config, isolated_df)
-        except Exception:  # noqa: BLE001 — Chặn mọi ngoại lệ thô từ runner để không rò rỉ transcript/path/PII; giữ nguyên KeyboardInterrupt
+        except DedupAuditError as exc:
+            if (
+                module_name == "dedup_audit"
+                and isinstance(exc.error_code, str)
+                and exc.error_code in _ALLOWED_DEDUP_AUDIT_ERROR_CODES
+            ):
+                raise PipelineExecutionError(
+                    exc.error_code,
+                    "Deduplication audit failed input contract or configuration validation.",
+                    exit_code=1,
+                ) from None
             raise PipelineExecutionError(
                 "module_execution_failed",
                 f"Analysis module {module_name!r} raised an unexpected error during execution.",
+                exit_code=1,
+            ) from None
+        except Exception:  # noqa: BLE001 — Chặn mọi ngoại lệ từ runner (kể cả PipelineExecutionError tùy ý) để không rò rỉ dữ liệu/mã/exit_code; giữ nguyên KeyboardInterrupt
+            raise PipelineExecutionError(
+                "module_execution_failed",
+                f"Analysis module {module_name!r} raised an unexpected error during execution.",
+                exit_code=1,
             ) from None
         elapsed_sec = max(0.0, time.monotonic() - t_start)
 

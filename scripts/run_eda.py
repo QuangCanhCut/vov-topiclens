@@ -4,12 +4,12 @@ Luôn chạy từ thư mục gốc `VOV-TopicLens/`, ví dụ:
   .\\.venv\\Scripts\\python.exe scripts/run_eda.py --help
   .\\.venv\\Scripts\\python.exe scripts/run_eda.py --config configs/analysis.example.yaml --validate-config
 
-Ở Step 02 (Revision 01):
+Ở Step 03:
 - Hỗ trợ kiểm định cấu hình/đầu vào (`--validate-config`, `--verify-inputs`, `--dry-run`).
 - Bổ sung `--modules` (chỉ nhận một lần mỗi lệnh) và `--force-overwrite` kết nối vào
-  `vov_data_analysis.pipeline`.
+  `vov_data_analysis.pipeline` (hiện đã đăng ký module thực đầu tiên: `dedup_audit` cho Gate 2).
 - Từ chối sớm trước I/O với mã thoát `2` khi lặp cờ `--modules`, yêu cầu `category_audit`,
-  tên module sai, chưa có runner khả dụng hoặc chọn đích mặc định `eda_v1` cho `partial`.
+  tên module sai, module chưa nối hoặc chọn đích mặc định `eda_v1` cho `partial`.
 - Trả mã thoát `130` khi nhận `KeyboardInterrupt` và không in nguyên văn tham số/dữ liệu người dùng.
 """
 
@@ -86,10 +86,10 @@ class _SingleUseModulesAction(argparse.Action):
 
 
 def build_parser() -> argparse.ArgumentParser:
-    """Khởi tạo bộ phân tích tham số CLI cho Step 02 (tắt viết tắt cờ bất định)."""
+    """Khởi tạo bộ phân tích tham số CLI cho Phase 03 (tắt viết tắt cờ bất định)."""
     parser = _SanitizedArgumentParser(
         description=(
-            "CLI phân tích khám phá dữ liệu Giai đoạn 03 (Step 02) — VOV-TopicLens. "
+            "CLI phân tích khám phá dữ liệu Giai đoạn 03 (Step 03: dedup_audit) — VOV-TopicLens. "
             "Chọn một chế độ: --validate-config, --verify-inputs, --dry-run hoặc thực thi --modules."
         ),
         allow_abbrev=False,
@@ -162,7 +162,7 @@ def build_cli_overrides(args: argparse.Namespace) -> dict[str, Any]:
 
 
 def main(argv: list[str] | None = None, *, repo_root: Path | None = None) -> int:
-    """Điều phối CLI Step 02 (`0` thành công, `1` lỗi thực thi/dữ liệu, `2` CLI/cấu hình, `130` Ctrl+C)."""
+    """Điều phối CLI Phase 03 (`0` thành công, `1` lỗi thực thi/dữ liệu, `2` CLI/cấu hình, `130` Ctrl+C)."""
     parser = build_parser()
     try:
         args = parser.parse_args(argv)

@@ -690,7 +690,11 @@ def _validate_public_table_schema_definition(schema_obj: object) -> PublicTableS
             "PublicTableSchema.column_kinds must be a mapping.",
         )
     for col_key, kind_val in schema_obj.column_kinds.items():
-        if col_key not in expected_set or kind_val not in _VALID_PUBLIC_COLUMN_KINDS:
+        if (
+            col_key not in expected_set
+            or not isinstance(kind_val, str)
+            or kind_val not in _VALID_PUBLIC_COLUMN_KINDS
+        ):
             raise ReportExportError(
                 "invalid_table_schema",
                 "PublicTableSchema.column_kinds references unknown column or unsupported kind.",
