@@ -1,0 +1,1965 @@
+"""Bộ ghi báo cáo từng phần (Partial Report Foundation) cho Giai đoạn 03 (`vov_data_analysis`).
+
+Nhiệm vụ của file này ở Step 02 (Revision 02):
+- Xác thực nghiêm ngặt đích xuất `output_dir` bên dưới `artifacts/reports/<run_tag>/`
+  trước khi phân giải alias: chặn thư mục gốc `reports/`, `eda_v1/` và mọi nhánh con
+  của `eda_v1/`, chặn `..`, ổ đĩa ngoài, UNC, symlink/NTFS junction (kể cả `aliasB -> snapshotA`
+  nội bộ dưới `artifacts/reports/`) và bảo toàn đường dẫn tuyệt đối nội bộ hợp lệ.
+- Kiểm tra tính nhất quán chéo và định dạng hợp đồng giữa `EdaSummaryReport` và `RunMetadata`
+  (`run_id`, `eda_pipeline_version`, `eda_schema_version`, `git_commit`, `seed`, mốc thời gian
+  chuẩn UTC `utcoffset() == 0`, `InputFingerprints`, `config_snapshot_sha256` và đủ 8
+  `ModuleExecutionRecord`), phân biệt theo ngữ cảnh giữa khóa schema/mã hệ thống chuẩn với
+  các giá trị động cần chặn rò rỉ dữ liệu nguồn.
+- Áp dụng hợp đồng tên bảng (cả `tables/` và `manual_review/`), tiêu đề cột công khai,
+  gắn kết chặt `PublicTableSchema` (từ chối schema mồ côi, trùng sau chuẩn hóa hoặc sai kiểu)
+  và mã chẩn đoán sạch trước khi serialize; chỉ cho phép nội dung mẫu rà soát đi vào
+  `manual_review/` khi bật cấu hình.
+- Xuất nguyên tử qua staging cùng filesystem (`eda_manifest.json` ghi cuối cùng), đối chiếu
+  lại trạng thái đích lúc chuyển giao (chống TOCTOU xóa tệp mới), xử lý `KeyboardInterrupt`
+  (khôi phục bản cũ rồi truyền tiếp ngắt) và bọc `PermissionError`/`OSError` thành
+  `ReportExportError` với mã ổn định.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import os
+import re
+import shutil
+import stat
+import tempfile
+import uuid
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from pathlib import Path, PurePosixPath, PureWindowsPath
+from typing import Any, Literal
+
+import numpy as np
+import pandas as pd
+from pydantic import ValidationError
+
+from vov_data_analysis.schemas import (
+    CANONICAL_ANALYSIS_MODULES,
+    EDA_PIPELINE_VERSION,
+    EDA_SCHEMA_VERSION,
+    REPO_ROOT,
+    EdaOutputManifest,
+    EdaSummaryReport,
+    ManifestArtifactItem,
+    ModuleExecutionRecord,
+    ModuleRunState,
+    ReviewStatus,
+    RunMetadata,
+    TechnicalStatus,
+    _is_within_directory,
+    _same_resolved_path,
+    _validate_sha256_hex,
+    compute_config_snapshot_sha256,
+)
+
+SUMMARY_FILENAME = "eda_summary.json"
+RUN_METADATA_FILENAME = "run_metadata.json"
+MANIFEST_FILENAME = "eda_manifest.json"
+TABLES_DIRNAME = "tables"
+MANUAL_REVIEW_DIRNAME = "manual_review"
+OFFICIAL_FULL_REPORT_SUBDIR = "eda_v1"
+EXCLUDED_SCOPE_REASON = "excluded_by_project_scope"
+
+_DRIVE_LETTER_RE = re.compile(r"\A[A-Za-z]:")
+_TABLE_STEM_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9_-]{0,127}\Z")
+_PUBLIC_COLUMN_NAME_RE = re.compile(r"\A[A-Za-z][A-Za-z0-9_]{0,63}\Z")
+_DIAGNOSTIC_CODE_RE = re.compile(r"\A[a-z][a-z0-9_.:-]{1,95}\Z")
+_RESOURCE_KEY_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}\Z")
+_SEMVER_RE = re.compile(r"\A\d+\.\d+\.\d+(?:[-+][A-Za-z0-9._-]+)?\Z")
+_GIT_COMMIT_HEX_RE = re.compile(r"\A[0-9a-fA-F]{7,40}\Z")
+_RUN_ID_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9_.:-]{1,95}\Z")
+_SYSTEM_GENERATED_RUN_ID_RE = re.compile(r"\Arun_\d{8}T\d{6}Z_[0-9a-f]{8}\Z")
+_PUBLIC_CODE_CELL_RE = re.compile(r"\A[A-Za-z0-9._:/-]{1,64}\Z")
+_PUBLIC_INTERVAL_CELL_RE = re.compile(
+    r"\A(?:[\[(]-?\d+(?:\.\d+)?,\s*-?\d+(?:\.\d+)?[\])]|(?:>=|<=|>|<)\s*-?\d+(?:\.\d+)?)\Z"
+)
+_WINDOWS_RESERVED_STEMS = frozenset(
+    {
+        "con",
+        "prn",
+        "aux",
+        "nul",
+        *(f"com{i}" for i in range(1, 10)),
+        *(f"lpt{i}" for i in range(1, 10)),
+    }
+)
+_RESERVED_SYSTEM_STEMS = frozenset({"eda_summary", "run_metadata", "eda_manifest"})
+_SENSITIVE_PUBLIC_COLUMN_NAMES = frozenset(
+    {
+        "local_key",
+        "record_id",
+        "title",
+        "raw_title",
+        "original_text",
+        "edited_text",
+        "audio_path",
+        "original_docx_path",
+        "edited_docx_path",
+        "existing_category",
+        "visible_cells",
+        "raw_text",
+        "transcript",
+        "excerpt",
+        "original_excerpt",
+        "edited_excerpt",
+        "snippet",
+        "local_path",
+        "text",
+        "content",
+        "body",
+        "doc_text",
+        "filename",
+        "file_path",
+        "filepath",
+        "path",
+        "url",
+        "source_url",
+    }
+)
+_DISALLOWED_STRING_LITERALS = frozenset(
+    {"none", "nan", "inf", "+inf", "-inf", "infinity", "-infinity"}
+)
+_SENSITIVE_PATH_PATTERN = re.compile(
+    r"(?:[A-Za-z]:(?:[\\/]|$)|/Users/|/home/|\\\\[^\\\s]+|//[^/\s]+|file://|~/|\A/[A-Za-z0-9_.-]+/)",
+    re.IGNORECASE,
+)
+_VALID_PUBLIC_COLUMN_KINDS = frozenset(
+    {"code", "int", "float", "bool", "nullable_code"}
+)
+_SYSTEM_NOT_RUN_REASONS = frozenset(
+    {
+        "module_not_registered",
+        "not_selected_for_partial_run",
+        "disabled_in_config",
+    }
+)
+_CANONICAL_MODALITY_PRESENCE_KEYS = frozenset(
+    {"000", "001", "010", "011", "100", "101", "110", "111"}
+)
+_CANONICAL_TEXT_USABILITY_AUDIO_KEYS = frozenset(
+    {
+        "both_usable__audio_true",
+        "both_usable__audio_false",
+        "original_only__audio_true",
+        "original_only__audio_false",
+        "edited_only__audio_true",
+        "edited_only__audio_false",
+        "neither_usable__audio_true",
+        "neither_usable__audio_false",
+        "both_usable",
+        "original_only",
+        "edited_only",
+        "neither_usable",
+    }
+)
+_CANONICAL_MODALITY_KEYS = frozenset({"original", "edited", "audio"})
+_CANONICAL_COLLECTOR_STATUS_KEYS = frozenset(
+    {"ok", "unavailable", "error", "missing", "skipped", "unknown"}
+)
+_CANONICAL_ELIGIBILITY_KEYS = frozenset(
+    {
+        "eda_usable",
+        "topic_discovery_clusters",
+        "paired_asr_robustness",
+        "audio_multimodal_candidates",
+        "gold_silver_pool_clusters",
+    }
+)
+_CANONICAL_COVERAGE_RATIO_KEYS = frozenset(
+    {
+        "has_audio",
+        "has_original_docx",
+        "has_edited_docx",
+        "has_paired_transcripts",
+        "has_usable_original",
+        "has_usable_edited",
+        "has_any_usable_text",
+    }
+)
+_CANONICAL_WORD_SEGMENTATION_MODES = frozenset({"whitespace", "pyvi", "none"})
+_CANONICAL_CER_STRATA_KEYS = frozenset(
+    {
+        "clean_or_near_exact",
+        "minor_asr_or_edits",
+        "moderate_divergence",
+        "heavy_divergence",
+        "extreme_or_rewrite",
+        "exact_match",
+        "low_cer",
+        "medium_cer",
+        "high_cer",
+        "extreme_cer",
+    }
+)
+
+
+@dataclass(frozen=True)
+class PublicTableSchema:
+    """Hợp đồng cột, kiểu dữ liệu và miền giá trị hợp lệ cho từng bảng CSV tổng hợp công khai."""
+
+    expected_columns: tuple[str, ...]
+    column_kinds: Mapping[
+        str, Literal["code", "int", "float", "bool", "nullable_code"]
+    ] = field(default_factory=dict)
+    allowed_values: Mapping[str, frozenset[str]] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class _TargetInspectionState:
+    """Ảnh chụp trạng thái sở hữu và dấu vân tay của thư mục đích tại thời điểm kiểm tra."""
+
+    exists: bool
+    is_empty: bool
+    manifest_run_id: str | None
+    manifest_sha256: str | None
+    files_fingerprint: tuple[tuple[str, int, str], ...]
+
+
+class ReportExportError(RuntimeError):
+    """Lỗi xuất hoặc kiểm định báo cáo từng phần với mã lỗi sạch, không rò rỉ dữ liệu."""
+
+    def __init__(self, error_code: str, message: str, *, exit_code: int = 1) -> None:
+        self.error_code = error_code
+        self.message = message
+        self.exit_code = exit_code
+        super().__init__(f"[{error_code}] {message}")
+
+
+def _resolve_path(path: Path) -> Path:
+    """Phân giải đường dẫn thực tế (tách riêng để kiểm thử mô phỏng chuyển hướng)."""
+    return path.resolve(strict=False)
+
+
+def _replace_path(src: Path, dst: Path) -> None:
+    """Thay thế tệp nguyên tử trong cùng thư mục (tách riêng để kiểm thử lỗi ghi)."""
+    os.replace(src, dst)
+
+
+def _move_dir(src: Path, dst: Path) -> None:
+    """Di chuyển thư mục trên cùng filesystem (tách riêng để kiểm thử rollback)."""
+    os.replace(src, dst)
+
+
+def _is_reparse_or_link(path: Path) -> bool:
+    """Kiểm tra symlink hoặc NTFS junction mà không đi theo liên kết."""
+    try:
+        if path.is_symlink():
+            return True
+        is_junction = getattr(os.path, "isjunction", None)
+        if callable(is_junction) and is_junction(path):
+            return True
+        st = os.lstat(path)
+        if stat.S_ISLNK(st.st_mode):
+            return True
+        reparse_attr = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0) or 0
+        file_attrs = getattr(st, "st_file_attributes", None) or 0
+        return bool(reparse_attr and (file_attrs & reparse_attr))
+    except OSError:
+        return False
+
+
+def _safe_rmtree(path: Path | None) -> None:
+    """Dọn thư mục tạm an toàn, không để lỗi dọn dẹp che khuất lỗi chính/rollback."""
+    if path is None:
+        return
+    try:
+        shutil.rmtree(path, ignore_errors=True)
+    except OSError:
+        pass
+
+
+def _normalize_forbidden_values(
+    forbidden_source_values: Collection[str] | None,
+) -> tuple[str, ...]:
+    if not forbidden_source_values:
+        return ()
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for raw in forbidden_source_values:
+        if not isinstance(raw, str):
+            continue
+        stripped = raw.strip()
+        if not stripped:
+            continue
+        cf = stripped.casefold()
+        if cf not in seen:
+            seen.add(cf)
+            cleaned.append(cf)
+    return tuple(cleaned)
+
+
+def _contains_forbidden_source_value(value: str, forbidden_cf: tuple[str, ...]) -> bool:
+    if not forbidden_cf:
+        return False
+    val_cf = value.strip().casefold()
+    if not val_cf:
+        return False
+    for secret_cf in forbidden_cf:
+        if val_cf == secret_cf:
+            return True
+        if len(secret_cf) >= 4 and secret_cf in val_cf:
+            return True
+    return False
+
+
+def _has_disallowed_path_markers(value: str) -> bool:
+    if "\x00" in value or "\n" in value or "\r" in value:
+        return True
+    if "\\" in value or "//" in value or ".." in value:
+        return True
+    if _SENSITIVE_PATH_PATTERN.search(value):
+        return True
+    if _DRIVE_LETTER_RE.match(value):
+        return True
+    return bool(value.startswith("/") and value.count("/") >= 2)
+
+
+def validate_diagnostic_code(
+    value: str,
+    *,
+    field_label: str,
+    forbidden_values: Collection[str] | None = None,
+) -> str:
+    """Kiểm tra mã chẩn đoán/lý do có kiểm soát (chỉ cho phép mã ngắn, cấm văn bản tự do & PII)."""
+    if not isinstance(value, str):
+        raise ReportExportError(
+            "unsafe_diagnostic_text",
+            f"{field_label} must be a controlled diagnostic code string.",
+        )
+    if value != value.strip() or _has_disallowed_path_markers(value):
+        raise ReportExportError(
+            "unsafe_diagnostic_text",
+            f"{field_label} contains disallowed whitespace or path markers.",
+        )
+    if _DIAGNOSTIC_CODE_RE.fullmatch(value) is None:
+        raise ReportExportError(
+            "unsafe_diagnostic_text",
+            f"{field_label} must use a controlled lowercase diagnostic code without free text.",
+        )
+    forbidden_cf = _normalize_forbidden_values(forbidden_values)
+    if _contains_forbidden_source_value(value, forbidden_cf):
+        raise ReportExportError(
+            "source_data_leak_detected",
+            f"{field_label} matched protected source data and was blocked.",
+        )
+    return value
+
+
+def validate_resource_key(
+    key: str, *, forbidden_values: Collection[str] | None = None
+) -> str:
+    """Kiểm tra khóa `resource_fingerprints`: chỉ cho phép định danh ngắn, cấm đường dẫn/PII."""
+    if not isinstance(key, str):
+        raise ReportExportError(
+            "unsafe_resource_fingerprint_key",
+            "Resource fingerprint key must be a string identifier.",
+        )
+    if key != key.strip() or _has_disallowed_path_markers(key):
+        raise ReportExportError(
+            "unsafe_resource_fingerprint_key",
+            "Resource fingerprint key must not contain paths or control characters.",
+        )
+    if _RESOURCE_KEY_RE.fullmatch(key) is None:
+        raise ReportExportError(
+            "unsafe_resource_fingerprint_key",
+            "Resource fingerprint key must be a short alphanumeric/slug identifier.",
+        )
+    forbidden_cf = _normalize_forbidden_values(forbidden_values)
+    if _contains_forbidden_source_value(key, forbidden_cf):
+        raise ReportExportError(
+            "source_data_leak_detected",
+            "Resource fingerprint key matched protected source data and was blocked.",
+        )
+    return key
+
+
+def _validate_no_escaping_ancestors(candidate: Path, stop_at_root: Path) -> None:
+    """Kiểm tra mọi thành phần tồn tại trên đĩa từ `stop_at_root` tới đích không trỏ/chuyển hướng sai."""
+    try:
+        rel_parts = candidate.relative_to(stop_at_root).parts
+    except ValueError:
+        return
+    current = stop_at_root
+    for part in rel_parts:
+        current = current / part
+        if _is_reparse_or_link(current):
+            raise ReportExportError(
+                "unsafe_output_dir",
+                "Symlink or junction component is forbidden in partial output path.",
+            )
+        if current.exists():
+            resolved = _resolve_path(current)
+            if not _is_within_directory(resolved, stop_at_root):
+                raise ReportExportError(
+                    "unsafe_output_dir",
+                    "Output path component resolves outside allowed repository root.",
+                )
+
+
+def _validate_no_redirected_reports_subpaths(
+    candidate: Path, expected_reports_root: Path
+) -> None:
+    """Kiểm tra mọi thành phần trung gian và đích dưới `artifacts/reports/` không chuyển hướng qua alias."""
+    try:
+        rel_parts = candidate.relative_to(expected_reports_root).parts
+    except ValueError:
+        return
+    current = expected_reports_root
+    for part in rel_parts:
+        current = current / part
+        if _is_reparse_or_link(current):
+            raise ReportExportError(
+                "unsafe_output_dir",
+                "Alias, symlink, or NTFS junction is forbidden inside artifacts/reports/.",
+            )
+        # Kiểm tra resolve cả khi mô phỏng chuyển hướng trên đường dẫn chưa tồn tại trên đĩa thật.
+        resolved = _resolve_path(current)
+        if not _is_within_directory(
+            resolved, expected_reports_root
+        ) or not _same_resolved_path(resolved, current):
+            raise ReportExportError(
+                "unsafe_output_dir",
+                "Output directory component aliases or redirects to a different location.",
+            )
+
+
+def _is_reserved_eda_v1_target(
+    resolved_target: Path, expected_reports_root: Path, raw_parts: Sequence[str]
+) -> bool:
+    """Nhận diện `artifacts/reports/eda_v1` hoặc nhánh con, kể cả biến thể hoa/thường và dấu chấm Windows."""
+    try:
+        rel_parts = resolved_target.relative_to(expected_reports_root).parts
+    except ValueError:
+        rel_parts = ()
+
+    if rel_parts:
+        first_norm = rel_parts[0].rstrip(". ").casefold()
+        if first_norm == OFFICIAL_FULL_REPORT_SUBDIR:
+            return True
+
+    lowered_raw = [part.rstrip(". ").casefold() for part in raw_parts if part]
+    for idx in range(len(lowered_raw) - 2):
+        if (
+            lowered_raw[idx] == "artifacts"
+            and lowered_raw[idx + 1] == "reports"
+            and lowered_raw[idx + 2] == OFFICIAL_FULL_REPORT_SUBDIR
+        ):
+            return True
+    return False
+
+
+def validate_partial_output_dir(
+    output_dir: Path | str, *, repo_root: Path | str | None = None
+) -> Path:
+    """Xác thực thư mục đích cho lượt chạy `partial` thuộc `artifacts/reports/<run_tag>/`."""
+    raw_str = str(output_dir)
+    if (
+        not raw_str
+        or not raw_str.strip()
+        or raw_str != raw_str.strip()
+        or "\x00" in raw_str
+    ):
+        raise ReportExportError(
+            "unsafe_output_dir",
+            "Output directory must be a clean non-empty path without NUL or surrounding whitespace.",
+        )
+    if raw_str.startswith(("\\\\", "//")):
+        raise ReportExportError(
+            "unsafe_output_dir",
+            "UNC or network paths are forbidden for report output directories.",
+        )
+
+    raw_posix_parts = PurePosixPath(raw_str.replace("\\", "/")).parts
+    raw_win_parts = PureWindowsPath(raw_str).parts
+    if ".." in raw_posix_parts or ".." in raw_win_parts:
+        raise ReportExportError(
+            "unsafe_output_dir",
+            "Parent traversal ('..') is forbidden in report output directory paths.",
+        )
+
+    try:
+        effective_root = (
+            _resolve_path(Path(repo_root))
+            if repo_root is not None
+            else _resolve_path(REPO_ROOT)
+        )
+        collector_root = _resolve_path(effective_root / "vov_data_collector")
+        data_root = _resolve_path(effective_root / "data")
+
+        expected_artifacts_root = effective_root / "artifacts"
+        _validate_no_escaping_ancestors(expected_artifacts_root, effective_root)
+        if _is_reparse_or_link(expected_artifacts_root):
+            raise ReportExportError(
+                "unsafe_output_dir",
+                "Repository artifacts anchor must not be a symlink or junction.",
+            )
+        resolved_artifacts = _resolve_path(expected_artifacts_root)
+        if not _is_within_directory(
+            resolved_artifacts, effective_root
+        ) or not _same_resolved_path(resolved_artifacts, expected_artifacts_root):
+            raise ReportExportError(
+                "unsafe_output_dir",
+                "Repository artifacts anchor resolves to an unexpected location.",
+            )
+
+        expected_reports_root = expected_artifacts_root / "reports"
+        _validate_no_escaping_ancestors(expected_reports_root, effective_root)
+        if _is_reparse_or_link(expected_reports_root):
+            raise ReportExportError(
+                "unsafe_output_dir",
+                "Repository reports anchor must not be a symlink or junction.",
+            )
+        resolved_reports_root = _resolve_path(expected_reports_root)
+        if not _is_within_directory(
+            resolved_reports_root, effective_root
+        ) or not _same_resolved_path(resolved_reports_root, expected_reports_root):
+            raise ReportExportError(
+                "unsafe_output_dir",
+                "Repository reports anchor resolves to an unexpected location.",
+            )
+
+        raw_path = Path(raw_str)
+        if raw_path.is_absolute():
+            # Khớp tiền tố từ ngữ nghĩa repo_root trước khi phân giải để giữ đường dẫn tuyệt đối nội bộ hợp lệ.
+            rel_from_root: Path | None = None
+            if repo_root is not None:
+                try:
+                    rel_from_root = raw_path.relative_to(Path(repo_root))
+                except ValueError:
+                    rel_from_root = None
+            if rel_from_root is None:
+                try:
+                    rel_from_root = raw_path.relative_to(effective_root)
+                except ValueError:
+                    raise ReportExportError(
+                        "unsafe_output_dir",
+                        "Absolute output directory must lie lexically inside repository root.",
+                    ) from None
+            candidate = effective_root / rel_from_root
+        else:
+            if _DRIVE_LETTER_RE.match(raw_str) or raw_str.startswith(("/", "\\")):
+                raise ReportExportError(
+                    "unsafe_output_dir",
+                    "Drive-qualified or rooted paths must not be passed as relative output dirs.",
+                )
+            candidate = effective_root / raw_path
+
+        _validate_no_escaping_ancestors(candidate, effective_root)
+        _validate_no_redirected_reports_subpaths(candidate, expected_reports_root)
+        resolved_target = _resolve_path(candidate)
+
+        if _is_within_directory(
+            resolved_target, collector_root
+        ) or _is_within_directory(resolved_target, data_root):
+            raise ReportExportError(
+                "unsafe_output_dir",
+                "Report output directory must never overlap with vov_data_collector/ or data/.",
+            )
+        if not _is_within_directory(
+            resolved_target, expected_reports_root
+        ) or _same_resolved_path(resolved_target, expected_reports_root):
+            raise ReportExportError(
+                "unsafe_output_dir",
+                "Partial report output directory must resolve to a dedicated subdirectory under artifacts/reports/.",
+            )
+
+        if _is_reserved_eda_v1_target(
+            resolved_target, expected_reports_root, raw_posix_parts
+        ):
+            raise ReportExportError(
+                "reserved_partial_output_dir",
+                "Partial runs must use a dedicated artifacts/reports/<run_tag>/ directory and must not write into artifacts/reports/eda_v1/.",
+            )
+
+        if _is_reparse_or_link(resolved_target):
+            raise ReportExportError(
+                "unsafe_output_dir",
+                "Report output target must not be a symlink or junction.",
+            )
+        try:
+            st = os.lstat(resolved_target)
+        except FileNotFoundError:
+            st = None
+        if st is not None and not stat.S_ISDIR(st.st_mode):
+            raise ReportExportError(
+                "unsafe_output_dir",
+                "Report output target exists and is not a directory.",
+            )
+    except ReportExportError:
+        raise
+    except OSError:
+        raise ReportExportError(
+            "unsafe_output_dir",
+            "Failed to validate partial output directory safely due to filesystem error.",
+        ) from None
+
+    return resolved_target
+
+
+def validate_table_name(
+    table_name: str,
+    *,
+    bucket: Literal["tables", "manual_review"],
+    forbidden_values: Collection[str] | None = None,
+) -> str:
+    """Chuẩn hóa và kiểm tra tên bảng CSV tương đối, chặn đè file hệ thống và rò rỉ dữ liệu nguồn."""
+    if not isinstance(table_name, str):
+        raise ReportExportError(
+            "invalid_table_name",
+            f"Table name in {bucket} must be a string.",
+        )
+    cleaned = table_name.strip()
+    if (
+        not cleaned
+        or cleaned != table_name
+        or "\x00" in cleaned
+        or "/" in cleaned
+        or "\\" in cleaned
+        or ".." in cleaned
+        or ":" in cleaned
+    ):
+        raise ReportExportError(
+            "invalid_table_name",
+            f"Table name in {bucket} must be a clean single filename without path separators.",
+        )
+
+    stem = cleaned[:-4] if cleaned.lower().endswith(".csv") else cleaned
+    lowered_stem = stem.casefold()
+    if (
+        lowered_stem in _WINDOWS_RESERVED_STEMS
+        or lowered_stem in _RESERVED_SYSTEM_STEMS
+    ):
+        raise ReportExportError(
+            "invalid_table_name",
+            f"Table name in {bucket} uses a reserved system or device name.",
+        )
+
+    forbidden_cf = _normalize_forbidden_values(forbidden_values)
+    normalized_csv = f"{stem}.csv"
+    if _contains_forbidden_source_value(
+        stem, forbidden_cf
+    ) or _contains_forbidden_source_value(normalized_csv, forbidden_cf):
+        raise ReportExportError(
+            "source_data_leak_detected",
+            f"Table name in {bucket} matched protected source data and was blocked.",
+        )
+
+    if _TABLE_STEM_RE.fullmatch(stem) is None:
+        raise ReportExportError(
+            "invalid_table_name",
+            f"Table name in {bucket} must contain only ASCII letters, digits, '_' or '-'.",
+        )
+    return normalized_csv
+
+
+def _validate_public_table_schema_definition(schema_obj: object) -> PublicTableSchema:
+    """Xác thực cấu trúc runtime của `PublicTableSchema` (tránh lỗi kiểu do dataclass không tự kiểm tra)."""
+    if not isinstance(schema_obj, PublicTableSchema):
+        raise ReportExportError(
+            "invalid_table_schema",
+            "Every entry in table_schemas must be a PublicTableSchema instance.",
+        )
+    if not isinstance(schema_obj.expected_columns, Sequence) or isinstance(
+        schema_obj.expected_columns, (str, bytes, bytearray)
+    ):
+        raise ReportExportError(
+            "invalid_table_schema",
+            "PublicTableSchema.expected_columns must be a sequence of column names.",
+        )
+    expected_cols: list[str] = []
+    for col in schema_obj.expected_columns:
+        if not isinstance(col, str) or not col.strip() or col != col.strip():
+            raise ReportExportError(
+                "invalid_table_schema",
+                "PublicTableSchema.expected_columns must contain clean non-empty strings.",
+            )
+        expected_cols.append(col)
+    expected_set = set(expected_cols)
+
+    if not isinstance(schema_obj.column_kinds, Mapping):
+        raise ReportExportError(
+            "invalid_table_schema",
+            "PublicTableSchema.column_kinds must be a mapping.",
+        )
+    for col_key, kind_val in schema_obj.column_kinds.items():
+        if col_key not in expected_set or kind_val not in _VALID_PUBLIC_COLUMN_KINDS:
+            raise ReportExportError(
+                "invalid_table_schema",
+                "PublicTableSchema.column_kinds references unknown column or unsupported kind.",
+            )
+
+    if not isinstance(schema_obj.allowed_values, Mapping):
+        raise ReportExportError(
+            "invalid_table_schema",
+            "PublicTableSchema.allowed_values must be a mapping.",
+        )
+    for col_key, domain in schema_obj.allowed_values.items():
+        if (
+            col_key not in expected_set
+            or not isinstance(domain, Collection)
+            or isinstance(domain, (str, bytes, bytearray))
+            or any(not isinstance(item, str) for item in domain)
+        ):
+            raise ReportExportError(
+                "invalid_table_schema",
+                "PublicTableSchema.allowed_values must map expected columns to string collections.",
+            )
+    return schema_obj
+
+
+def normalize_and_bind_table_schemas(
+    table_schemas: Mapping[str, PublicTableSchema] | None,
+    *,
+    normalized_tables_by_cf: Mapping[str, str],
+    forbidden_values: Collection[str] | None = None,
+) -> dict[str, PublicTableSchema]:
+    """Chuẩn hóa khóa `table_schemas` và gắn chặt vào tập bảng công khai tương ứng (chặn mồ côi/trùng tên)."""
+    if table_schemas is None:
+        return {}
+    if not isinstance(table_schemas, Mapping):
+        raise ReportExportError(
+            "invalid_table_schema",
+            "table_schemas must be a mapping from table names to PublicTableSchema instances.",
+        )
+
+    bound: dict[str, PublicTableSchema] = {}
+    seen_schema_cf: set[str] = set()
+    for raw_key, raw_schema in table_schemas.items():
+        checked_schema = _validate_public_table_schema_definition(raw_schema)
+        norm_csv = validate_table_name(
+            raw_key, bucket=TABLES_DIRNAME, forbidden_values=forbidden_values
+        )
+        key_cf = norm_csv.casefold()
+        if key_cf in seen_schema_cf:
+            raise ReportExportError(
+                "duplicate_table_schema",
+                "Duplicate normalized table name declared in public table schemas.",
+            )
+        seen_schema_cf.add(key_cf)
+        if key_cf not in normalized_tables_by_cf:
+            raise ReportExportError(
+                "orphan_table_schema",
+                "Declared PublicTableSchema does not match any emitted public table.",
+            )
+        bound[normalized_tables_by_cf[key_cf]] = checked_schema
+    return bound
+
+
+def build_manifest_resource_fingerprints(
+    module_executions: Sequence[ModuleExecutionRecord],
+    *,
+    forbidden_values: Collection[str] | None = None,
+) -> dict[str, str]:
+    """Gộp `resource_fingerprints` theo khóa xác định `<module_name>:<resource_key>`."""
+    merged: dict[str, str] = {}
+    for record in module_executions:
+        for resource_key in sorted(record.resource_fingerprints):
+            safe_key = validate_resource_key(
+                resource_key, forbidden_values=forbidden_values
+            )
+            digest = _validate_sha256_hex(
+                record.resource_fingerprints[resource_key],
+                "resource_fingerprints digest",
+            )
+            manifest_key = f"{record.module_name}:{safe_key}"
+            if manifest_key in merged:
+                raise ReportExportError(
+                    "duplicate_resource_fingerprint_key",
+                    "Duplicate resource fingerprint key detected for the same module.",
+                )
+            merged[manifest_key] = digest
+    return merged
+
+
+def _is_null_scalar(value: Any) -> bool:
+    if value is None:
+        return True
+    try:
+        return bool(pd.isna(value))
+    except (TypeError, ValueError):
+        return False
+
+
+def _validate_public_cell_value(
+    col_name: str,
+    value: Any,
+    *,
+    schema: PublicTableSchema | None,
+    forbidden_cf: tuple[str, ...],
+) -> None:
+    if _is_null_scalar(value):
+        if schema is not None and col_name in schema.column_kinds:
+            kind = schema.column_kinds[col_name]
+            if kind == "code":
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "Required non-null code column in public table contained null value.",
+                )
+        return
+
+    if isinstance(value, (bool, np.bool_)):
+        if (
+            schema is not None
+            and col_name in schema.column_kinds
+            and schema.column_kinds[col_name] != "bool"
+        ):
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "Column value type in public table did not match expected schema kind.",
+            )
+        return
+
+    if isinstance(value, (int, np.integer)):
+        if (
+            schema is not None
+            and col_name in schema.column_kinds
+            and schema.column_kinds[col_name] not in {"int", "float"}
+        ):
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "Integer value in public table did not match expected schema kind.",
+            )
+        return
+
+    if isinstance(value, (float, np.floating)):
+        fval = float(value)
+        if math.isinf(fval):
+            raise ReportExportError(
+                "invalid_numeric_value",
+                "Infinite floating-point values are forbidden in public tables.",
+            )
+        if schema is not None and col_name in schema.column_kinds:
+            kind = schema.column_kinds[col_name]
+            if kind == "int" and not fval.is_integer():
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "Non-integer float found in integer column of public table.",
+                )
+            if kind not in {"float", "int"}:
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "Floating-point value in public table did not match expected schema kind.",
+                )
+        return
+
+    if not isinstance(value, str):
+        raise ReportExportError(
+            "unsafe_public_table_value",
+            "Public aggregate tables must contain only scalar numbers, booleans, or short controlled codes.",
+        )
+
+    if (
+        schema is not None
+        and col_name in schema.column_kinds
+        and schema.column_kinds[col_name] not in {"code", "nullable_code"}
+    ):
+        raise ReportExportError(
+            "public_table_schema_violation",
+            "String value found in numeric/boolean column of public table.",
+        )
+
+    stripped = value.strip()
+    if stripped != value or not stripped:
+        raise ReportExportError(
+            "unsafe_public_table_value",
+            "Public aggregate string cells must not be empty or padded with whitespace.",
+        )
+    if stripped.casefold() in _DISALLOWED_STRING_LITERALS:
+        raise ReportExportError(
+            "unsafe_public_table_value",
+            "Public aggregate string cells must not contain stringified None/NaN/Infinity.",
+        )
+    if _has_disallowed_path_markers(stripped):
+        raise ReportExportError(
+            "unsafe_public_table_value",
+            "Public aggregate string cells must not contain machine paths or traversal markers.",
+        )
+    if _contains_forbidden_source_value(stripped, forbidden_cf):
+        raise ReportExportError(
+            "source_data_leak_detected",
+            "Public aggregate table cell matched protected source data and was blocked.",
+        )
+
+    if (
+        _PUBLIC_CODE_CELL_RE.fullmatch(stripped) is None
+        and _PUBLIC_INTERVAL_CELL_RE.fullmatch(stripped) is None
+    ):
+        raise ReportExportError(
+            "unsafe_public_table_value",
+            "Public aggregate string cell exceeds controlled code/interval contract.",
+        )
+
+    if (
+        schema is not None
+        and col_name in schema.allowed_values
+        and stripped not in schema.allowed_values[col_name]
+    ):
+        raise ReportExportError(
+            "public_table_schema_violation",
+            "Public aggregate table code value fell outside declared domain.",
+        )
+
+
+def _validate_dataframe_payload(
+    df: pd.DataFrame,
+    *,
+    bucket: Literal["tables", "manual_review"],
+    table_schema: PublicTableSchema | None = None,
+    forbidden_values: Collection[str] | None = None,
+) -> bytes:
+    """Kiểm định hợp đồng cột/giá trị DataFrame và tuần tự hóa UTF-8 CSV sạch."""
+    if not isinstance(df, pd.DataFrame):
+        raise ReportExportError(
+            "invalid_table_payload",
+            f"Table payload in {bucket} must be a pandas DataFrame.",
+        )
+
+    forbidden_cf = _normalize_forbidden_values(forbidden_values)
+    seen_cols: set[str] = set()
+    normalized_cols: list[str] = []
+    for col in df.columns:
+        if not isinstance(col, str):
+            raise ReportExportError(
+                "invalid_table_column",
+                f"All column names in {bucket} must be strings.",
+            )
+        col_clean = col.strip()
+        if (
+            not col_clean
+            or col_clean != col
+            or "\x00" in col
+            or _has_disallowed_path_markers(col)
+        ):
+            raise ReportExportError(
+                "invalid_table_column",
+                f"Invalid or unsafe column name detected in {bucket}.",
+            )
+        col_cf = col_clean.casefold()
+        if bucket == TABLES_DIRNAME:
+            if col_cf in _SENSITIVE_PUBLIC_COLUMN_NAMES:
+                raise ReportExportError(
+                    "unsafe_public_table_column",
+                    "Public aggregate table must not contain sensitive record/transcript columns.",
+                )
+            if _contains_forbidden_source_value(col_clean, forbidden_cf):
+                raise ReportExportError(
+                    "source_data_leak_detected",
+                    "Public aggregate table column name matched protected source data and was blocked.",
+                )
+            if _PUBLIC_COLUMN_NAME_RE.fullmatch(col) is None:
+                raise ReportExportError(
+                    "invalid_table_column",
+                    "Public table column names must be clean ASCII identifiers.",
+                )
+        if col_cf in seen_cols:
+            raise ReportExportError(
+                "duplicate_table_column",
+                f"Duplicate case-folded column name detected in {bucket}.",
+            )
+        seen_cols.add(col_cf)
+        normalized_cols.append(col)
+
+    if (
+        bucket == TABLES_DIRNAME
+        and table_schema is not None
+        and tuple(normalized_cols) != tuple(table_schema.expected_columns)
+    ):
+        raise ReportExportError(
+            "public_table_schema_violation",
+            "Public aggregate table columns did not match expected schema.",
+        )
+
+    for col in normalized_cols:
+        series = df[col]
+        if bucket == TABLES_DIRNAME:
+            for item in series.tolist():
+                _validate_public_cell_value(
+                    col,
+                    item,
+                    schema=table_schema,
+                    forbidden_cf=forbidden_cf,
+                )
+        else:
+            if not pd.api.types.is_bool_dtype(
+                series.dtype
+            ) and pd.api.types.is_numeric_dtype(series.dtype):
+                arr = series.to_numpy(na_value=0.0, dtype=float)
+                if np.isinf(arr).any():
+                    raise ReportExportError(
+                        "invalid_numeric_value",
+                        f"Infinite floating-point values are forbidden in {bucket}.",
+                    )
+            else:
+                for item in series.tolist():
+                    if isinstance(item, (float, np.floating)) and math.isinf(
+                        float(item)
+                    ):
+                        raise ReportExportError(
+                            "invalid_numeric_value",
+                            f"Infinite floating-point values are forbidden in {bucket}.",
+                        )
+
+    csv_text = df.to_csv(index=False, lineterminator="\n", na_rep="")
+    return csv_text.encode("utf-8")
+
+
+def _is_true_utc(dt: datetime | None) -> bool:
+    return dt is not None and dt.tzinfo is not None and dt.utcoffset() == timedelta(0)
+
+
+def _check_dynamic_domain_string(
+    value: str,
+    *,
+    allowed_canonical: frozenset[str],
+    forbidden_cf: tuple[str, ...],
+    field_label: str,
+) -> None:
+    """Cho phép mã hệ thống chuẩn thuộc miền đã xác thực; chặn đường dẫn và dữ liệu nguồn ở giá trị động."""
+    if _has_disallowed_path_markers(value):
+        raise ReportExportError(
+            "source_data_leak_detected",
+            f"{field_label} contained disallowed path or traversal markers.",
+        )
+    if value in allowed_canonical:
+        return
+    if _contains_forbidden_source_value(value, forbidden_cf):
+        raise ReportExportError(
+            "source_data_leak_detected",
+            f"{field_label} matched protected source data and was blocked.",
+        )
+
+
+def _validate_metadata_and_summary_dynamic_fields(
+    validated_summary: EdaSummaryReport,
+    validated_meta: RunMetadata,
+    *,
+    forbidden_values: Collection[str] | None,
+    forbidden_cf: tuple[str, ...],
+) -> None:
+    """Kiểm định theo ngữ cảnh trường: xác thực format metadata/mã hệ thống và chặn dữ liệu nguồn ở trường động."""
+    forbidden_exact_set = set(forbidden_cf)
+
+    schema_ver = validated_meta.eda_schema_version
+    if _has_disallowed_path_markers(schema_ver):
+        raise ReportExportError(
+            "invalid_run_metadata",
+            "RunMetadata.eda_schema_version contains invalid characters.",
+        )
+    if schema_ver != EDA_SCHEMA_VERSION:
+        if _contains_forbidden_source_value(schema_ver, forbidden_cf):
+            raise ReportExportError(
+                "source_data_leak_detected",
+                "eda_schema_version matched protected source data and was blocked.",
+            )
+        raise ReportExportError(
+            "invalid_run_metadata",
+            "eda_schema_version does not match active EDA schema contract.",
+        )
+
+    pipeline_ver = validated_meta.eda_pipeline_version
+    if _has_disallowed_path_markers(pipeline_ver):
+        raise ReportExportError(
+            "invalid_run_metadata",
+            "RunMetadata.eda_pipeline_version contains invalid characters.",
+        )
+    if pipeline_ver != EDA_PIPELINE_VERSION and _contains_forbidden_source_value(
+        pipeline_ver, forbidden_cf
+    ):
+        raise ReportExportError(
+            "source_data_leak_detected",
+            "RunMetadata.eda_pipeline_version matched protected source data and was blocked.",
+        )
+    if _SEMVER_RE.fullmatch(pipeline_ver) is None:
+        raise ReportExportError(
+            "invalid_run_metadata",
+            "RunMetadata.eda_pipeline_version must follow semantic versioning.",
+        )
+
+    if validated_meta.git_commit is not None:
+        git_commit = validated_meta.git_commit
+        if _has_disallowed_path_markers(git_commit):
+            raise ReportExportError(
+                "invalid_run_metadata",
+                "RunMetadata.git_commit contains invalid characters.",
+            )
+        if git_commit.casefold() in forbidden_exact_set:
+            raise ReportExportError(
+                "source_data_leak_detected",
+                "RunMetadata.git_commit matched protected source data and was blocked.",
+            )
+        if _GIT_COMMIT_HEX_RE.fullmatch(git_commit) is None:
+            if _contains_forbidden_source_value(git_commit, forbidden_cf):
+                raise ReportExportError(
+                    "source_data_leak_detected",
+                    "RunMetadata.git_commit matched protected source data and was blocked.",
+                )
+            raise ReportExportError(
+                "invalid_run_metadata",
+                "RunMetadata.git_commit must be a 7-to-40 character hexadecimal commit hash.",
+            )
+
+    run_id = validated_summary.run_id
+    if _has_disallowed_path_markers(run_id) or _RUN_ID_RE.fullmatch(run_id) is None:
+        if _contains_forbidden_source_value(run_id, forbidden_cf):
+            raise ReportExportError(
+                "source_data_leak_detected",
+                "run_id matched protected source data and was blocked.",
+            )
+        raise ReportExportError(
+            "invalid_run_metadata",
+            "run_id must be a clean ASCII run identifier.",
+        )
+    if run_id.casefold() in forbidden_exact_set or (
+        _SYSTEM_GENERATED_RUN_ID_RE.fullmatch(run_id) is None
+        and _contains_forbidden_source_value(run_id, forbidden_cf)
+    ):
+        raise ReportExportError(
+            "source_data_leak_detected",
+            "run_id matched protected source data and was blocked.",
+        )
+
+    p2_ver = validated_summary.input_fingerprints.phase02_schema_version
+    if _has_disallowed_path_markers(p2_ver):
+        raise ReportExportError(
+            "invalid_report_contract",
+            "phase02_schema_version contains invalid path markers.",
+        )
+    if p2_ver != "1.0.0" and _contains_forbidden_source_value(p2_ver, forbidden_cf):
+        raise ReportExportError(
+            "source_data_leak_detected",
+            "phase02_schema_version matched protected source data and was blocked.",
+        )
+    if _SEMVER_RE.fullmatch(p2_ver) is None:
+        raise ReportExportError(
+            "invalid_report_contract",
+            "phase02_schema_version must follow semantic versioning.",
+        )
+
+    for warning in validated_summary.warnings:
+        validate_diagnostic_code(
+            warning, field_label="warning", forbidden_values=forbidden_values
+        )
+
+    for rec in validated_summary.module_executions:
+        is_system_reason = (
+            rec.module_name == "category_audit"
+            and rec.status == ModuleRunState.SKIPPED
+            and rec.reason == EXCLUDED_SCOPE_REASON
+        ) or (
+            rec.status == ModuleRunState.NOT_RUN
+            and rec.reason in _SYSTEM_NOT_RUN_REASONS
+        )
+        if rec.reason is not None and not is_system_reason:
+            validate_diagnostic_code(
+                rec.reason,
+                field_label="module execution reason",
+                forbidden_values=forbidden_values,
+            )
+        for resource_key in rec.resource_fingerprints:
+            validate_resource_key(resource_key, forbidden_values=forbidden_values)
+
+    if validated_summary.corpus_stats is not None:
+        cs = validated_summary.corpus_stats
+        for key in cs.modality_presence_counts:
+            _check_dynamic_domain_string(
+                key,
+                allowed_canonical=_CANONICAL_MODALITY_PRESENCE_KEYS,
+                forbidden_cf=forbidden_cf,
+                field_label="corpus_stats.modality_presence_counts key",
+            )
+        for key in cs.text_usability_by_audio_counts:
+            _check_dynamic_domain_string(
+                key,
+                allowed_canonical=_CANONICAL_TEXT_USABILITY_AUDIO_KEYS,
+                forbidden_cf=forbidden_cf,
+                field_label="corpus_stats.text_usability_by_audio_counts key",
+            )
+        for modality_key, inner_map in cs.collector_status_counts.items():
+            _check_dynamic_domain_string(
+                modality_key,
+                allowed_canonical=_CANONICAL_MODALITY_KEYS,
+                forbidden_cf=forbidden_cf,
+                field_label="corpus_stats.collector_status_counts modality key",
+            )
+            for status_key in inner_map:
+                _check_dynamic_domain_string(
+                    status_key,
+                    allowed_canonical=_CANONICAL_COLLECTOR_STATUS_KEYS,
+                    forbidden_cf=forbidden_cf,
+                    field_label="corpus_stats.collector_status_counts status key",
+                )
+        for key in cs.eligibility_counts:
+            _check_dynamic_domain_string(
+                key,
+                allowed_canonical=_CANONICAL_ELIGIBILITY_KEYS,
+                forbidden_cf=forbidden_cf,
+                field_label="corpus_stats.eligibility_counts key",
+            )
+        for key in cs.modality_coverage_ratios:
+            _check_dynamic_domain_string(
+                key,
+                allowed_canonical=_CANONICAL_COVERAGE_RATIO_KEYS,
+                forbidden_cf=forbidden_cf,
+                field_label="corpus_stats.modality_coverage_ratios key",
+            )
+
+    if validated_summary.transcript_stats is not None:
+        _check_dynamic_domain_string(
+            validated_summary.transcript_stats.word_segmentation_mode,
+            allowed_canonical=_CANONICAL_WORD_SEGMENTATION_MODES,
+            forbidden_cf=forbidden_cf,
+            field_label="transcript_stats.word_segmentation_mode",
+        )
+
+    if validated_summary.token_analysis is not None:
+        cfg_tok_names = frozenset(
+            tok.name for tok in validated_summary.safe_config.tokenizers
+        )
+        cfg_ckpt_ids = frozenset(
+            tok.checkpoint_id
+            for tok in validated_summary.safe_config.tokenizers
+            if tok.checkpoint_id is not None
+        )
+        for model_item in validated_summary.token_analysis.models:
+            _check_dynamic_domain_string(
+                model_item.model_name,
+                allowed_canonical=cfg_tok_names,
+                forbidden_cf=forbidden_cf,
+                field_label="token_analysis.model_name",
+            )
+            if model_item.checkpoint_id is not None:
+                _check_dynamic_domain_string(
+                    model_item.checkpoint_id,
+                    allowed_canonical=cfg_ckpt_ids,
+                    forbidden_cf=forbidden_cf,
+                    field_label="token_analysis.checkpoint_id",
+                )
+            if model_item.skip_reason is not None:
+                validate_diagnostic_code(
+                    model_item.skip_reason,
+                    field_label="token_analysis.skip_reason",
+                    forbidden_values=forbidden_values,
+                )
+
+    if validated_summary.asr_analysis is not None:
+        for stratum_key in validated_summary.asr_analysis.cer_stratum_counts:
+            _check_dynamic_domain_string(
+                stratum_key,
+                allowed_canonical=_CANONICAL_CER_STRATA_KEYS,
+                forbidden_cf=forbidden_cf,
+                field_label="asr_analysis.cer_stratum_counts key",
+            )
+
+
+def _validate_partial_report_consistency(
+    summary: EdaSummaryReport,
+    run_metadata: RunMetadata,
+    *,
+    forbidden_values: Collection[str] | None = None,
+) -> tuple[EdaSummaryReport, RunMetadata]:
+    """Kiểm định tính nhất quán chéo của summary, metadata, `seed`, chuẩn UTC và mã chẩn đoán."""
+    if not isinstance(summary, EdaSummaryReport) or not isinstance(
+        run_metadata, RunMetadata
+    ):
+        raise ReportExportError(
+            "invalid_report_contract",
+            "summary must be an EdaSummaryReport instance and run_metadata must be a RunMetadata instance.",
+        )
+    try:
+        validated_summary = EdaSummaryReport.model_validate(
+            summary.model_dump(mode="python")
+        )
+        validated_meta = RunMetadata.model_validate(
+            run_metadata.model_dump(mode="python")
+        )
+    except (ValidationError, ValueError, TypeError):
+        raise ReportExportError(
+            "invalid_report_contract",
+            "Summary report or run metadata failed schema validation.",
+        ) from None
+
+    if validated_summary.technical_status != TechnicalStatus.PARTIAL:
+        raise ReportExportError(
+            "invalid_partial_status",
+            "Partial publisher requires summary.technical_status='partial'.",
+        )
+    if validated_summary.review_status != ReviewStatus.PENDING_HUMAN_REVIEW:
+        raise ReportExportError(
+            "invalid_review_status",
+            "Partial publisher requires summary.review_status='pending_human_review'.",
+        )
+    if validated_summary.run_id != validated_meta.run_id:
+        raise ReportExportError(
+            "metadata_summary_mismatch",
+            "run_id does not match between EdaSummaryReport and RunMetadata.",
+        )
+    if validated_summary.eda_schema_version != validated_meta.eda_schema_version:
+        raise ReportExportError(
+            "metadata_summary_mismatch",
+            "eda_schema_version does not match between EdaSummaryReport and RunMetadata.",
+        )
+    if validated_summary.input_fingerprints != validated_meta.input_fingerprints:
+        raise ReportExportError(
+            "metadata_summary_mismatch",
+            "input_fingerprints do not match between EdaSummaryReport and RunMetadata.",
+        )
+    if validated_summary.safe_config != validated_meta.safe_config:
+        raise ReportExportError(
+            "metadata_summary_mismatch",
+            "safe_config does not match between EdaSummaryReport and RunMetadata.",
+        )
+    if validated_meta.seed != validated_summary.safe_config.seed:
+        raise ReportExportError(
+            "metadata_summary_mismatch",
+            "RunMetadata.seed does not match safe_config.seed.",
+        )
+
+    expected_cfg_hash = compute_config_snapshot_sha256(validated_summary.safe_config)
+    if validated_meta.config_snapshot_sha256 != expected_cfg_hash:
+        raise ReportExportError(
+            "config_hash_mismatch",
+            "RunMetadata.config_snapshot_sha256 does not match safe_config canonical hash.",
+        )
+
+    if (
+        not _is_true_utc(validated_meta.started_at_utc)
+        or not _is_true_utc(validated_meta.completed_at_utc)
+        or validated_meta.completed_at_utc is None
+        or validated_meta.completed_at_utc < validated_meta.started_at_utc
+    ):
+        raise ReportExportError(
+            "invalid_run_timestamps",
+            "RunMetadata requires true UTC timestamps (offset 00:00) with completed_at_utc >= started_at_utc.",
+        )
+
+    if validated_summary.module_executions != validated_meta.module_executions:
+        raise ReportExportError(
+            "metadata_summary_mismatch",
+            "module_executions do not match between EdaSummaryReport and RunMetadata.",
+        )
+
+    exec_names = tuple(rec.module_name for rec in validated_summary.module_executions)
+    if exec_names != CANONICAL_ANALYSIS_MODULES:
+        raise ReportExportError(
+            "invalid_module_execution_records",
+            "module_executions must contain all 8 canonical modules in canonical order.",
+        )
+
+    category_rec = next(
+        rec
+        for rec in validated_summary.module_executions
+        if rec.module_name == "category_audit"
+    )
+    if (
+        category_rec.status != ModuleRunState.SKIPPED
+        or category_rec.duration_sec is not None
+        or category_rec.reason != EXCLUDED_SCOPE_REASON
+        or category_rec.resource_fingerprints
+        or validated_summary.category_audit is not None
+    ):
+        raise ReportExportError(
+            "invalid_excluded_module_state",
+            "category_audit must remain skipped with reason='excluded_by_project_scope' and category_audit=None.",
+        )
+
+    forbidden_cf = _normalize_forbidden_values(forbidden_values)
+    _validate_metadata_and_summary_dynamic_fields(
+        validated_summary,
+        validated_meta,
+        forbidden_values=forbidden_values,
+        forbidden_cf=forbidden_cf,
+    )
+
+    return validated_summary, validated_meta
+
+
+def _sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _atomic_write_bytes(target_path: Path, payload: bytes) -> tuple[int, str]:
+    """Ghi tệp qua `.tmp` rồi `_replace_path`, dọn `.tmp` cả khi bị `KeyboardInterrupt`."""
+    target_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_fd, tmp_name = tempfile.mkstemp(
+        prefix=f".{target_path.stem}.",
+        suffix=".tmp",
+        dir=str(target_path.parent),
+    )
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(tmp_fd, "wb") as handle:
+            handle.write(payload)
+            handle.flush()
+        _replace_path(tmp_path, target_path)
+    except BaseException:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+    disk_bytes = target_path.read_bytes()
+    if disk_bytes != payload:
+        raise ReportExportError(
+            "atomic_write_verification_failed",
+            "Written artifact bytes on disk did not match staged payload.",
+        )
+    return len(disk_bytes), _sha256_bytes(disk_bytes)
+
+
+def _raise_walk_error(err: OSError) -> None:
+    raise err
+
+
+def _inspect_existing_target(
+    target_dir: Path,
+    *,
+    force_overwrite: bool,
+    check_overwrite_policy: bool = True,
+) -> _TargetInspectionState:
+    """Kiểm định sâu quyền sở hữu và dấu vân tay từng tệp của thư mục đích hiện có."""
+    try:
+        target_is_link = _is_reparse_or_link(target_dir)
+        try:
+            st_target = os.lstat(target_dir)
+        except FileNotFoundError:
+            if target_is_link:
+                raise ReportExportError(
+                    "unsafe_output_dir",
+                    "Target output path is a dangling symlink or junction.",
+                ) from None
+            return _TargetInspectionState(
+                exists=False,
+                is_empty=False,
+                manifest_run_id=None,
+                manifest_sha256=None,
+                files_fingerprint=(),
+            )
+
+        if target_is_link or not stat.S_ISDIR(st_target.st_mode):
+            raise ReportExportError(
+                "unsafe_output_dir",
+                "Target output path exists as a symlink, junction, or non-directory.",
+            )
+
+        entries = list(target_dir.iterdir())
+        if not entries:
+            return _TargetInspectionState(
+                exists=True,
+                is_empty=True,
+                manifest_run_id=None,
+                manifest_sha256=None,
+                files_fingerprint=(),
+            )
+
+        manifest_path = target_dir / MANIFEST_FILENAME
+        manifest_is_link = _is_reparse_or_link(manifest_path)
+        try:
+            st_manifest = os.lstat(manifest_path)
+        except FileNotFoundError:
+            raise ReportExportError(
+                "unmanaged_output_directory",
+                "Existing non-empty output directory is not managed by VOV EDA publisher.",
+            ) from None
+
+        if manifest_is_link or not stat.S_ISREG(st_manifest.st_mode):
+            raise ReportExportError(
+                "unmanaged_output_directory",
+                "Existing eda_manifest.json is a symlink or non-regular file.",
+            )
+
+        manifest_bytes = manifest_path.read_bytes()
+        manifest_sha = _sha256_bytes(manifest_bytes)
+        try:
+            existing_manifest = EdaOutputManifest.model_validate_json(
+                manifest_bytes.decode("utf-8")
+            )
+        except (ValidationError, ValueError, UnicodeDecodeError):
+            raise ReportExportError(
+                "invalid_existing_manifest",
+                "Existing eda_manifest.json is invalid or corrupted; refusing destructive overwrite.",
+            ) from None
+
+        expected_exact: dict[str, ManifestArtifactItem] = {}
+        expected_by_cf: dict[str, str] = {}
+        for item in existing_manifest.artifacts:
+            rel_exact = item.relative_path
+            rel_cf = rel_exact.casefold()
+            if rel_cf == MANIFEST_FILENAME:
+                raise ReportExportError(
+                    "invalid_existing_manifest",
+                    "Existing eda_manifest.json invalidly lists itself inside artifacts.",
+                )
+            if rel_cf in expected_by_cf:
+                raise ReportExportError(
+                    "invalid_existing_manifest",
+                    "Existing eda_manifest.json contains case-colliding artifact entries.",
+                )
+            expected_by_cf[rel_cf] = rel_exact
+            expected_exact[rel_exact] = item
+
+        allowed_dirs_exact: set[str] = {""}
+        allowed_dirs_cf: set[str] = {""}
+        for rel_exact in expected_exact:
+            parts = PurePosixPath(rel_exact).parts
+            for depth in range(1, len(parts)):
+                sub = "/".join(parts[:depth])
+                sub_cf = sub.casefold()
+                if sub_cf in allowed_dirs_cf and sub not in allowed_dirs_exact:
+                    raise ReportExportError(
+                        "invalid_existing_manifest",
+                        "Existing eda_manifest.json contains case-colliding directory paths.",
+                    )
+                allowed_dirs_exact.add(sub)
+                allowed_dirs_cf.add(sub_cf)
+
+        seen_dirs_by_cf: dict[str, str] = {}
+        seen_files_by_cf: dict[str, str] = {}
+        collected_dirs: list[str] = []
+        collected_files: list[tuple[str, Path]] = []
+
+        for current_root, dir_names, file_names in os.walk(
+            target_dir, followlinks=False, onerror=_raise_walk_error
+        ):
+            current_path = Path(current_root)
+            rel_dir = (
+                ""
+                if current_path == target_dir
+                else current_path.relative_to(target_dir).as_posix()
+            )
+            for d_name in sorted(dir_names):
+                d_path = current_path / d_name
+                st_dir = os.lstat(d_path)
+                if _is_reparse_or_link(d_path) or not stat.S_ISDIR(st_dir.st_mode):
+                    raise ReportExportError(
+                        "unmanaged_output_directory",
+                        "Existing output directory contains a symlinked or non-directory entry.",
+                    )
+                sub_rel = f"{rel_dir}/{d_name}" if rel_dir else d_name
+                sub_cf = sub_rel.casefold()
+                if sub_cf in seen_dirs_by_cf and seen_dirs_by_cf[sub_cf] != sub_rel:
+                    raise ReportExportError(
+                        "duplicate_existing_artifact_name",
+                        "Existing output directory contains case-colliding subdirectories.",
+                    )
+                seen_dirs_by_cf[sub_cf] = sub_rel
+                collected_dirs.append(sub_rel)
+
+            for f_name in sorted(file_names):
+                f_path = current_path / f_name
+                st_file = os.lstat(f_path)
+                if _is_reparse_or_link(f_path) or not stat.S_ISREG(st_file.st_mode):
+                    raise ReportExportError(
+                        "unmanaged_output_directory",
+                        "Existing output directory contains a symlink or non-regular special file.",
+                    )
+                rel_file = f"{rel_dir}/{f_name}" if rel_dir else f_name
+                rel_cf = rel_file.casefold()
+                if rel_cf in seen_files_by_cf and seen_files_by_cf[rel_cf] != rel_file:
+                    raise ReportExportError(
+                        "duplicate_existing_artifact_name",
+                        "Existing output directory contains case-colliding artifact filenames.",
+                    )
+                seen_files_by_cf[rel_cf] = rel_file
+                collected_files.append((rel_file, f_path))
+
+        for sub_rel in collected_dirs:
+            if sub_rel not in allowed_dirs_exact:
+                raise ReportExportError(
+                    "unmanaged_output_directory",
+                    "Existing output directory contains unmanaged subdirectories.",
+                )
+
+        actual_files_exact: set[str] = set()
+        fingerprint_rows: list[tuple[str, int, str]] = []
+        for rel_file, f_path in collected_files:
+            if rel_file != MANIFEST_FILENAME and rel_file not in expected_exact:
+                raise ReportExportError(
+                    "unmanaged_output_directory",
+                    "Existing output directory contains unmanaged files; refusing overwrite.",
+                )
+            disk_bytes = f_path.read_bytes()
+            disk_len = len(disk_bytes)
+            disk_sha = _sha256_bytes(disk_bytes)
+            if rel_file in expected_exact:
+                expected_item = expected_exact[rel_file]
+                if (
+                    disk_len != expected_item.bytes
+                    or disk_sha != expected_item.sha256.lower()
+                ):
+                    raise ReportExportError(
+                        "corrupted_existing_output",
+                        "Existing managed artifact failed integrity checksum verification.",
+                    )
+            actual_files_exact.add(rel_file)
+            fingerprint_rows.append((rel_file, disk_len, disk_sha))
+
+        for rel_exact in expected_exact:
+            if rel_exact not in actual_files_exact:
+                raise ReportExportError(
+                    "corrupted_existing_output",
+                    "Existing managed artifact directory is missing one or more manifest files.",
+                )
+
+        if check_overwrite_policy and not force_overwrite:
+            raise ReportExportError(
+                "output_already_accepted",
+                "Target directory already contains an output manifest; pass --force-overwrite to replace it.",
+            )
+
+        return _TargetInspectionState(
+            exists=True,
+            is_empty=False,
+            manifest_run_id=existing_manifest.run_id,
+            manifest_sha256=manifest_sha,
+            files_fingerprint=tuple(sorted(fingerprint_rows)),
+        )
+    except ReportExportError:
+        raise
+    except OSError:
+        raise ReportExportError(
+            "unreadable_output_directory",
+            "Existing partial output directory could not be safely read.",
+        ) from None
+
+
+def _serialize_json_bytes(data: dict[str, Any]) -> bytes:
+    """Tuần tự hóa JSON chuẩn xác (UTF-8, indent 2, sort keys, cấm NaN/Infinity)."""
+    return (
+        json.dumps(
+            data,
+            ensure_ascii=False,
+            indent=2,
+            sort_keys=True,
+            allow_nan=False,
+        )
+        + "\n"
+    ).encode("utf-8")
+
+
+def _restore_backup_or_raise_rollback_failed(
+    backup_dir: Path, target_dir: Path, *, interrupt_active: bool
+) -> None:
+    """Khôi phục `backup_dir -> target_dir`; nếu OS chặn, giữ nguyên `backup_dir` và báo `rollback_failed`."""
+    try:
+        _move_dir(backup_dir, target_dir)
+    except (OSError, RuntimeError):
+        raise ReportExportError(
+            "rollback_failed",
+            "Failed to publish staged partial report and automatic backup restore failed; backup directory preserved.",
+        ) from None
+    if not interrupt_active:
+        return
+
+
+def publish_partial_outputs(
+    summary: EdaSummaryReport,
+    run_metadata: RunMetadata,
+    tables: Mapping[str, pd.DataFrame],
+    manual_review_tables: Mapping[str, pd.DataFrame],
+    output_dir: Path | str,
+    *,
+    force_overwrite: bool = False,
+    repo_root: Path | str | None = None,
+    table_schemas: Mapping[str, PublicTableSchema] | None = None,
+    forbidden_source_values: Collection[str] | None = None,
+) -> EdaOutputManifest:
+    """Xuất nguyên tử bộ kết quả `partial` và `eda_manifest.json` sau cùng.
+
+    Quy trình bảo toàn bản cũ tương thích Windows:
+    1. Kiểm tra an toàn đích (kể cả alias nội bộ), kiểm tra nhất quán contract/`seed`/UTC
+       và kiểm tra bảng tổng hợp/chẩn đoán trước khi ghi bất kỳ byte nào.
+    2. Chụp ảnh dấu vân tay quyền quản lý hiện có của đích (`initial_state`).
+    3. Ghi toàn bộ artifact + `eda_manifest.json` (cuối cùng) vào staging cùng filesystem.
+    4. Tại bước chuyển giao: xác thực lại đích, chuyển đích cũ sang backup (nếu tồn tại),
+       đối chiếu dấu vân tay trên `backup_dir` vừa khóa khớp 100% `initial_state` để chặn
+       TOCTOU, rồi mới đặt staging vào đích. Khi `OSError` hoặc `KeyboardInterrupt` xảy ra,
+       hoàn nguyên `backup_dir` nếu có thể rồi mới báo lỗi/truyền tiếp ngắt.
+    """
+    resolved_target = validate_partial_output_dir(output_dir, repo_root=repo_root)
+    if forbidden_source_values is not None and (
+        not isinstance(forbidden_source_values, Collection)
+        or isinstance(forbidden_source_values, (str, bytes, bytearray))
+    ):
+        raise ReportExportError(
+            "invalid_report_contract",
+            "forbidden_source_values must be a collection of strings, not a bare string.",
+        )
+    if not isinstance(tables, Mapping) or not isinstance(manual_review_tables, Mapping):
+        raise ReportExportError(
+            "invalid_table_payload",
+            "tables and manual_review_tables must be mappings from table names to DataFrames.",
+        )
+
+    validated_summary, validated_meta = _validate_partial_report_consistency(
+        summary, run_metadata, forbidden_values=forbidden_source_values
+    )
+    resource_fps = build_manifest_resource_fingerprints(
+        validated_summary.module_executions,
+        forbidden_values=forbidden_source_values,
+    )
+
+    seen_rel_paths_cf: set[str] = set()
+    normalized_tables_by_cf: dict[str, str] = {}
+    ordered_public_tables: list[tuple[str, str, str]] = []
+
+    for raw_name in sorted(tables, key=lambda item: str(item)):
+        csv_name = validate_table_name(
+            raw_name,
+            bucket=TABLES_DIRNAME,
+            forbidden_values=forbidden_source_values,
+        )
+        rel_path = f"{TABLES_DIRNAME}/{csv_name}"
+        if rel_path.casefold() in seen_rel_paths_cf:
+            raise ReportExportError(
+                "duplicate_table_name",
+                "Duplicate normalized table name detected in tables.",
+            )
+        seen_rel_paths_cf.add(rel_path.casefold())
+        normalized_tables_by_cf[csv_name.casefold()] = csv_name
+        ordered_public_tables.append((raw_name, csv_name, rel_path))
+
+    bound_table_schemas = normalize_and_bind_table_schemas(
+        table_schemas,
+        normalized_tables_by_cf=normalized_tables_by_cf,
+        forbidden_values=forbidden_source_values,
+    )
+
+    staged_payloads: list[
+        tuple[
+            str,
+            bytes,
+            Literal["summary", "metadata", "table", "manual_review"],
+            Literal["public_aggregate", "local_only_sensitive"],
+        ]
+    ] = []
+
+    for raw_name, csv_name, rel_path in ordered_public_tables:
+        schema_for_tbl = bound_table_schemas.get(csv_name)
+        csv_bytes = _validate_dataframe_payload(
+            tables[raw_name],
+            bucket=TABLES_DIRNAME,
+            table_schema=schema_for_tbl,
+            forbidden_values=forbidden_source_values,
+        )
+        if validated_summary.safe_config.export_csv_tables:
+            staged_payloads.append((rel_path, csv_bytes, "table", "public_aggregate"))
+
+    for raw_name in sorted(manual_review_tables, key=lambda item: str(item)):
+        csv_name = validate_table_name(
+            raw_name,
+            bucket=MANUAL_REVIEW_DIRNAME,
+            forbidden_values=forbidden_source_values,
+        )
+        rel_path = f"{MANUAL_REVIEW_DIRNAME}/{csv_name}"
+        if rel_path.casefold() in seen_rel_paths_cf:
+            raise ReportExportError(
+                "duplicate_table_name",
+                "Duplicate normalized table name detected in manual_review_tables.",
+            )
+        seen_rel_paths_cf.add(rel_path.casefold())
+        df = manual_review_tables[raw_name]
+        csv_bytes = _validate_dataframe_payload(df, bucket=MANUAL_REVIEW_DIRNAME)
+        if validated_summary.safe_config.export_manual_review_bundles and len(df) > 0:
+            staged_payloads.append(
+                (rel_path, csv_bytes, "manual_review", "local_only_sensitive")
+            )
+
+    summary_bytes = _serialize_json_bytes(validated_summary.model_dump(mode="json"))
+    staged_payloads.append(
+        (SUMMARY_FILENAME, summary_bytes, "summary", "public_aggregate")
+    )
+
+    metadata_bytes = _serialize_json_bytes(validated_meta.model_dump(mode="json"))
+    staged_payloads.append(
+        (RUN_METADATA_FILENAME, metadata_bytes, "metadata", "public_aggregate")
+    )
+
+    initial_state = _inspect_existing_target(
+        resolved_target,
+        force_overwrite=force_overwrite,
+        check_overwrite_policy=True,
+    )
+
+    try:
+        resolved_target.parent.mkdir(parents=True, exist_ok=True)
+        staging_dir = Path(
+            tempfile.mkdtemp(
+                prefix=f".{resolved_target.name}.staging.",
+                dir=str(resolved_target.parent),
+            )
+        )
+    except OSError:
+        raise ReportExportError(
+            "staging_creation_failed",
+            "Could not create staging directory for partial report export.",
+        ) from None
+
+    try:
+        artifact_items: list[ManifestArtifactItem] = []
+        for rel_path, payload, kind, sensitivity in staged_payloads:
+            dest_file = staging_dir / PurePosixPath(rel_path)
+            size_bytes, sha256_hex = _atomic_write_bytes(dest_file, payload)
+            artifact_items.append(
+                ManifestArtifactItem(
+                    relative_path=rel_path,
+                    sha256=sha256_hex,
+                    bytes=size_bytes,
+                    kind=kind,
+                    sensitivity=sensitivity,
+                )
+            )
+
+        manifest = EdaOutputManifest(
+            eda_schema_version=validated_summary.eda_schema_version,
+            run_id=validated_summary.run_id,
+            technical_status=validated_summary.technical_status,
+            review_status=validated_summary.review_status,
+            input_fingerprints=validated_summary.input_fingerprints,
+            config_snapshot_sha256=validated_meta.config_snapshot_sha256,
+            resource_fingerprints=resource_fps,
+            artifacts=sorted(artifact_items, key=lambda item: item.relative_path),
+        )
+
+        # Kiểm chứng chéo byte & SHA-256 thực trên đĩa trước khi ghi manifest cuối cùng.
+        for item in manifest.artifacts:
+            disk_path = staging_dir / PurePosixPath(item.relative_path)
+            disk_bytes = disk_path.read_bytes()
+            if (
+                len(disk_bytes) != item.bytes
+                or _sha256_bytes(disk_bytes) != item.sha256
+            ):
+                raise ReportExportError(
+                    "atomic_write_verification_failed",
+                    "Staged artifact verification failed prior to writing eda_manifest.json.",
+                )
+
+        manifest_bytes = _serialize_json_bytes(manifest.model_dump(mode="json"))
+        _atomic_write_bytes(staging_dir / MANIFEST_FILENAME, manifest_bytes)
+    except KeyboardInterrupt:
+        _safe_rmtree(staging_dir)
+        raise
+    except ReportExportError:
+        _safe_rmtree(staging_dir)
+        raise
+    except (OSError, RuntimeError, ValueError, TypeError, ValidationError):
+        _safe_rmtree(staging_dir)
+        raise ReportExportError(
+            "atomic_write_failed",
+            "Failed while staging partial report artifacts; existing target output was not modified.",
+        ) from None
+
+    # Xác thực lại đường dẫn đích tại thời điểm chuyển giao để chặn alias/chuyển hướng muộn.
+    try:
+        revalidated_target = validate_partial_output_dir(
+            output_dir, repo_root=repo_root
+        )
+    except ReportExportError:
+        _safe_rmtree(staging_dir)
+        raise
+    if not _same_resolved_path(revalidated_target, resolved_target):
+        _safe_rmtree(staging_dir)
+        raise ReportExportError(
+            "target_modified_during_publish",
+            "Target output path resolved differently at publish handoff; staging aborted.",
+        )
+
+    if not initial_state.exists:
+        if resolved_target.exists() or _is_reparse_or_link(resolved_target):
+            _safe_rmtree(staging_dir)
+            raise ReportExportError(
+                "target_modified_during_publish",
+                "Target output directory appeared concurrently while staging; refusing overwrite.",
+            )
+        try:
+            _move_dir(staging_dir, resolved_target)
+        except KeyboardInterrupt:
+            if not resolved_target.exists():
+                _safe_rmtree(staging_dir)
+            raise
+        except (OSError, RuntimeError):
+            _safe_rmtree(staging_dir)
+            raise ReportExportError(
+                "atomic_publish_failed",
+                "Failed to publish staged partial report directory into target location.",
+            ) from None
+        return manifest
+
+    # Với đích đã tồn tại: di chuyển đích ra backup trước để đóng băng trạng thái, sau đó mới đối chiếu TOCTOU.
+    backup_dir = (
+        resolved_target.parent / f".{resolved_target.name}.backup.{uuid.uuid4().hex}"
+    )
+    try:
+        _move_dir(resolved_target, backup_dir)
+    except KeyboardInterrupt:
+        _safe_rmtree(staging_dir)
+        if (
+            backup_dir.exists()
+            and not resolved_target.exists()
+            and not _is_reparse_or_link(resolved_target)
+        ):
+            _restore_backup_or_raise_rollback_failed(
+                backup_dir, resolved_target, interrupt_active=True
+            )
+        raise
+    except (OSError, RuntimeError):
+        _safe_rmtree(staging_dir)
+        raise ReportExportError(
+            "atomic_publish_failed",
+            "Failed to move existing output directory to backup; previous output remains untouched.",
+        ) from None
+
+    # Từ điểm này `resolved_target` đã được chuyển sang `backup_dir`.
+    moved_staging = False
+    try:
+        try:
+            backup_state = _inspect_existing_target(
+                backup_dir,
+                force_overwrite=True,
+                check_overwrite_policy=False,
+            )
+        except (ReportExportError, OSError):
+            backup_state = None
+
+        if backup_state != initial_state:
+            _safe_rmtree(staging_dir)
+            _restore_backup_or_raise_rollback_failed(
+                backup_dir, resolved_target, interrupt_active=False
+            )
+            raise ReportExportError(
+                "target_modified_during_publish",
+                "Target output directory contents changed while staging; publish aborted and latest contents preserved.",
+            )
+
+        _move_dir(staging_dir, resolved_target)
+        moved_staging = True
+    except KeyboardInterrupt:
+        if not moved_staging:
+            _safe_rmtree(staging_dir)
+            if backup_dir.exists() and not resolved_target.exists():
+                _restore_backup_or_raise_rollback_failed(
+                    backup_dir, resolved_target, interrupt_active=True
+                )
+        raise
+    except ReportExportError:
+        raise
+    except (OSError, RuntimeError):
+        _safe_rmtree(staging_dir)
+        _restore_backup_or_raise_rollback_failed(
+            backup_dir, resolved_target, interrupt_active=False
+        )
+        raise ReportExportError(
+            "atomic_publish_failed",
+            "Failed to publish staged partial report; previous valid output was restored.",
+        ) from None
+
+    _safe_rmtree(backup_dir)
+    return manifest

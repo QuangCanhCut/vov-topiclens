@@ -1,0 +1,843 @@
+"""Bộ điều phối DAG thực thi cho Giai đoạn 03 (`vov_data_analysis`).
+
+Nhiệm vụ của file này ở Step 02 (Revision 02):
+- Phân tách rõ 7 module phân tích thuộc phạm vi (`ACTIVE_ANALYSIS_MODULES`) với
+  1 module đã loại khỏi phạm vi nghiên cứu (`EXCLUDED_SCOPE_MODULES = ("category_audit",)`),
+  trong khi vẫn phát hành đủ 8 `ModuleExecutionRecord` chuẩn hóa theo Step 01.
+- Xác thực lựa chọn `--modules` và đường dẫn đích `partial` hoàn toàn **trước I/O**,
+  chặn triệt để `category_audit`, tên lạ, trùng tên, danh sách rỗng hoặc module chưa nối.
+- Khóa bất biến cấu hình hiệu lực (`effective_config`), `SafeAnalysisConfigSnapshot`,
+  `config_snapshot_sha256`, `seed` và `output_dir` trước khi gọi runner; cấp bản sao sâu
+  độc lập (`model_copy(deep=True)`) cho từng runner để ngăn đột biến chéo sang caller,
+  runner sau hay metadata công bố.
+- Áp dụng hợp đồng kiểm soát kiểu container ở biên runner, gắn kết `PublicTableSchema`
+  tại từng runner trước khi gộp, và chặn giá trị nguồn bị cấm (`local_key`, `record_id`,
+  `title`, `original_text`, `edited_text`) trước khi chuyển sang `report.py`; không nuốt
+  `KeyboardInterrupt` và không phản hồi nguyên văn dữ liệu nhạy cảm vào thông báo lỗi.
+"""
+
+from __future__ import annotations
+
+import subprocess
+import time
+import uuid
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Literal, Protocol
+
+import pandas as pd
+from pydantic import ValidationError
+
+from vov_data_analysis.config import REPO_ROOT, AnalysisConfig
+from vov_data_analysis.loader import LoadedCorpus, load_verified_corpus
+from vov_data_analysis.report import (
+    EXCLUDED_SCOPE_REASON,
+    MANUAL_REVIEW_DIRNAME,
+    TABLES_DIRNAME,
+    PublicTableSchema,
+    ReportExportError,
+    normalize_and_bind_table_schemas,
+    publish_partial_outputs,
+    validate_diagnostic_code,
+    validate_partial_output_dir,
+    validate_resource_key,
+    validate_table_name,
+)
+from vov_data_analysis.schemas import (
+    CANONICAL_ANALYSIS_MODULES,
+    EDA_PIPELINE_VERSION,
+    EDA_SCHEMA_VERSION,
+    AnalysisModuleName,
+    AsrAnalysisResult,
+    AudioStatsResult,
+    CorpusStatsResult,
+    DedupAuditResult,
+    EdaOutputManifest,
+    EdaSummaryReport,
+    ModuleExecutionRecord,
+    ModuleRunState,
+    ReviewStatus,
+    RunMetadata,
+    TechnicalStatus,
+    TokenAnalysisResult,
+    TopicDiscoveryResult,
+    TranscriptStatsResult,
+    _validate_clean_non_empty_text,
+    _validate_sha256_hex,
+    compute_config_snapshot_sha256,
+)
+
+ACTIVE_ANALYSIS_MODULES: tuple[AnalysisModuleName, ...] = (
+    "corpus_stats",
+    "transcript_stats",
+    "token_analysis",
+    "audio_stats",
+    "dedup_audit",
+    "asr_analysis",
+    "topic_discovery",
+)
+EXCLUDED_SCOPE_MODULES: tuple[AnalysisModuleName, ...] = ("category_audit",)
+
+ActiveModuleResultModel = (
+    CorpusStatsResult
+    | TranscriptStatsResult
+    | TokenAnalysisResult
+    | AudioStatsResult
+    | DedupAuditResult
+    | AsrAnalysisResult
+    | TopicDiscoveryResult
+)
+
+MODULE_RESULT_MODEL_MAP: dict[str, type[ActiveModuleResultModel]] = {
+    "corpus_stats": CorpusStatsResult,
+    "transcript_stats": TranscriptStatsResult,
+    "token_analysis": TokenAnalysisResult,
+    "audio_stats": AudioStatsResult,
+    "dedup_audit": DedupAuditResult,
+    "asr_analysis": AsrAnalysisResult,
+    "topic_discovery": TopicDiscoveryResult,
+}
+
+
+class PipelineSelectionError(ValueError):
+    """Lỗi lựa chọn module, chế độ chạy hoặc cấu hình đích trước khi I/O (CLI mã 2)."""
+
+    def __init__(self, error_code: str, message: str, *, exit_code: int = 2) -> None:
+        self.error_code = error_code
+        self.message = message
+        self.exit_code = exit_code
+        super().__init__(f"[{error_code}] {message}")
+
+
+class PipelineExecutionError(RuntimeError):
+    """Lỗi thực thi hoặc vi phạm hợp đồng đầu ra của runner phân tích (CLI mã 1)."""
+
+    def __init__(self, error_code: str, message: str, *, exit_code: int = 1) -> None:
+        self.error_code = error_code
+        self.message = message
+        self.exit_code = exit_code
+        super().__init__(f"[{error_code}] {message}")
+
+
+@dataclass(frozen=True)
+class ModuleRunOutput:
+    """Hợp đồng đầu ra chuẩn cho mỗi module phân tích khi được nối vào `pipeline.py`."""
+
+    result: ActiveModuleResultModel | None
+    status: Literal[ModuleRunState.COMPLETED, ModuleRunState.SKIPPED] = (
+        ModuleRunState.COMPLETED
+    )
+    reason: str | None = None
+    tables: Mapping[str, pd.DataFrame] = field(default_factory=dict)
+    manual_review_tables: Mapping[str, pd.DataFrame] = field(default_factory=dict)
+    resource_fingerprints: Mapping[str, str] = field(default_factory=dict)
+    warnings: tuple[str, ...] = ()
+    public_table_schemas: Mapping[str, PublicTableSchema] = field(default_factory=dict)
+
+
+class ModuleRunner(Protocol):
+    """Giao diện gọi chuẩn cho mọi module phân tích trong `ACTIVE_ANALYSIS_MODULES`."""
+
+    def __call__(
+        self, corpus: LoadedCorpus, config: AnalysisConfig, df: pd.DataFrame
+    ) -> ModuleRunOutput: ...
+
+
+@dataclass(frozen=True)
+class DryRunPlan:
+    """Kế hoạch kiểm định cho chế độ `--dry-run` (không chạy runner, không ghi đĩa)."""
+
+    record_count: int
+    cluster_count: int
+    phase02_schema_version: str
+    is_trial_input: bool
+    registered_modules: tuple[str, ...]
+    planned_modules: tuple[str, ...]
+    excluded_modules: tuple[str, ...]
+    output_dir: str
+
+
+@dataclass(frozen=True)
+class EdaPipelineRunResult:
+    """Kết quả trả về từ `run_eda_pipeline`, tách rõ `dry_run` và lượt `partial` đã ghi."""
+
+    mode: Literal["dry_run", "partial"]
+    technical_status: TechnicalStatus | None
+    review_status: ReviewStatus | None
+    run_id: str | None
+    executed_modules: tuple[str, ...]
+    skipped_modules: tuple[str, ...]
+    not_run_modules: tuple[str, ...]
+    output_dir: Path | None = None
+    summary: EdaSummaryReport | None = None
+    run_metadata: RunMetadata | None = None
+    manifest: EdaOutputManifest | None = None
+    dry_run_plan: DryRunPlan | None = None
+
+
+def _build_module_registry() -> dict[str, ModuleRunner]:
+    """Trả về ánh xạ module phân tích đã triển khai (Step 02: rỗng, chưa nối Step 03–08)."""
+    return {}
+
+
+def _get_active_module_registry() -> dict[str, ModuleRunner]:
+    """Lọc registry về đúng tập 7 module thuộc phạm vi, chặn tuyệt đối `category_audit`."""
+    raw_registry = _build_module_registry()
+    active_set = set(ACTIVE_ANALYSIS_MODULES)
+    return {name: runner for name, runner in raw_registry.items() if name in active_set}
+
+
+def _resolve_git_commit(effective_root: Path) -> str | None:
+    """Đọc ngắn mã commit hiện tại nếu `effective_root` có thư mục `.git`; trả `None` nếu không."""
+    if not (effective_root / ".git").exists():
+        return None
+    try:
+        proc = subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"],
+            cwd=str(effective_root),
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    commit_text = proc.stdout.strip()
+    if not commit_text:
+        return None
+    try:
+        return _validate_clean_non_empty_text(commit_text, "git_commit")
+    except ValueError:
+        return None
+
+
+def _extract_forbidden_source_values(corpus: LoadedCorpus) -> tuple[str, ...]:
+    """Rút tập giá trị nguồn cần bảo vệ (`local_key`, `record_id`, `title`, `transcript`) từ corpus."""
+    values: list[str] = []
+    seen_cf: set[str] = set()
+    for rec in corpus.records:
+        for candidate in (
+            rec.local_key,
+            rec.record_id,
+            rec.title,
+            rec.original_text,
+            rec.edited_text,
+        ):
+            if not isinstance(candidate, str):
+                continue
+            stripped = candidate.strip()
+            if not stripped:
+                continue
+            cf = stripped.casefold()
+            if cf not in seen_cf:
+                seen_cf.add(cf)
+                values.append(stripped)
+    return tuple(values)
+
+
+def _resolve_module_selection(
+    config: AnalysisConfig,
+    modules: Sequence[str] | None,
+    active_registry: Mapping[str, ModuleRunner],
+    *,
+    dry_run: bool,
+) -> tuple[str, ...]:
+    """Xác thực và chốt danh sách module thực thi theo thứ tự chuẩn trước mọi I/O dữ liệu."""
+    if modules is None:
+        enabled_in_scope = [
+            name
+            for name in config.enabled_modules.enabled_names()
+            if name in ACTIVE_ANALYSIS_MODULES
+        ]
+        selected = tuple(name for name in enabled_in_scope if name in active_registry)
+        if not dry_run and not selected:
+            raise PipelineSelectionError(
+                "no_runnable_modules",
+                "No implemented active analysis modules are currently available to run.",
+            )
+        return selected
+
+    if isinstance(modules, (str, bytes)):
+        raise PipelineSelectionError(
+            "invalid_module_selection",
+            "modules must be a sequence of module names, not a bare string.",
+        )
+
+    raw_modules = list(modules)
+    if not raw_modules:
+        raise PipelineSelectionError(
+            "empty_module_selection",
+            "Explicit module selection must contain at least one valid active module name.",
+        )
+
+    seen_names: set[str] = set()
+    active_set = set(ACTIVE_ANALYSIS_MODULES)
+    excluded_set = set(EXCLUDED_SCOPE_MODULES)
+
+    for raw_item in raw_modules:
+        if not isinstance(raw_item, str):
+            raise PipelineSelectionError(
+                "invalid_module_name",
+                "Every item in modules must be a string module name.",
+            )
+        name = raw_item.strip()
+        if not name or name != raw_item or "\x00" in name:
+            raise PipelineSelectionError(
+                "invalid_module_name",
+                "Module names must not be empty or contain whitespace or NUL bytes.",
+            )
+        if name in seen_names:
+            raise PipelineSelectionError(
+                "duplicate_module_requested",
+                "Duplicate module name requested in --modules selection.",
+            )
+        seen_names.add(name)
+
+        if name in excluded_set:
+            raise PipelineSelectionError(
+                "excluded_module_requested",
+                "Module 'category_audit' has been excluded from project scope (Gate 1 N/A) and cannot be run.",
+            )
+        if name not in active_set:
+            # Không phản hồi lại chuỗi raw từ caller để tránh lộ dữ liệu đưa nhầm qua CLI.
+            raise PipelineSelectionError(
+                "unknown_module_requested",
+                "Unknown analysis module name requested; choose from active scope modules.",
+            )
+        if name not in active_registry:
+            raise PipelineSelectionError(
+                "unimplemented_module_requested",
+                f"Active module {name!r} is not implemented or registered yet.",
+            )
+
+    return tuple(name for name in ACTIVE_ANALYSIS_MODULES if name in seen_names)
+
+
+def _validate_module_run_output(
+    module_name: str,
+    raw_output: object,
+    *,
+    forbidden_values: Collection[str],
+) -> ModuleRunOutput:
+    """Kiểm tra kiểu container ở biên runner, kết quả Pydantic, bảng, schema bảng và mã chẩn đoán sạch."""
+    if not isinstance(raw_output, ModuleRunOutput):
+        raise PipelineExecutionError(
+            "invalid_module_output",
+            f"Runner for {module_name!r} must return a ModuleRunOutput instance.",
+        )
+    if not isinstance(
+        raw_output.status, (ModuleRunState, str)
+    ) or raw_output.status not in (
+        ModuleRunState.COMPLETED,
+        ModuleRunState.SKIPPED,
+    ):
+        raise PipelineExecutionError(
+            "invalid_module_output",
+            f"Runner for {module_name!r} returned an unsupported execution status.",
+        )
+    clean_status: Literal[ModuleRunState.COMPLETED, ModuleRunState.SKIPPED] = (
+        ModuleRunState.COMPLETED
+        if raw_output.status == ModuleRunState.COMPLETED
+        else ModuleRunState.SKIPPED
+    )
+
+    if not isinstance(raw_output.tables, Mapping):
+        raise PipelineExecutionError(
+            "invalid_module_output",
+            f"Runner for {module_name!r} must provide tables as a mapping.",
+        )
+    if not isinstance(raw_output.manual_review_tables, Mapping):
+        raise PipelineExecutionError(
+            "invalid_module_output",
+            f"Runner for {module_name!r} must provide manual_review_tables as a mapping.",
+        )
+    if not isinstance(raw_output.resource_fingerprints, Mapping):
+        raise PipelineExecutionError(
+            "invalid_resource_fingerprint",
+            f"Runner for {module_name!r} must provide resource_fingerprints as a mapping.",
+        )
+    if not isinstance(raw_output.warnings, Sequence) or isinstance(
+        raw_output.warnings, (str, bytes, bytearray)
+    ):
+        raise PipelineExecutionError(
+            "invalid_module_output",
+            f"Runner for {module_name!r} must provide warnings as a sequence of codes, not a bare string.",
+        )
+    if not isinstance(raw_output.public_table_schemas, Mapping):
+        raise PipelineExecutionError(
+            "invalid_table_schema",
+            f"Runner for {module_name!r} must provide public_table_schemas as a mapping.",
+        )
+
+    expected_model = MODULE_RESULT_MODEL_MAP[module_name]
+    validated_result: ActiveModuleResultModel | None
+    if clean_status == ModuleRunState.COMPLETED:
+        if not isinstance(raw_output.result, expected_model):
+            raise PipelineExecutionError(
+                "invalid_module_result_type",
+                f"Runner for {module_name!r} returned an incompatible result model type.",
+            )
+        try:
+            validated_result = expected_model.model_validate(
+                raw_output.result.model_dump(mode="python")
+            )
+        except (ValidationError, ValueError, TypeError):
+            raise PipelineExecutionError(
+                "invalid_module_result_schema",
+                f"Runner result for {module_name!r} failed schema validation.",
+            ) from None
+        clean_reason: str | None = None
+        if raw_output.reason is not None:
+            try:
+                clean_reason = validate_diagnostic_code(
+                    raw_output.reason,
+                    field_label=f"reason ({module_name})",
+                    forbidden_values=forbidden_values,
+                )
+            except ReportExportError as exc:
+                raise PipelineExecutionError(
+                    exc.error_code, exc.message, exit_code=1
+                ) from None
+    else:
+        if raw_output.reason is None:
+            raise PipelineExecutionError(
+                "missing_skip_reason",
+                f"Skipped runner output for {module_name!r} must include a diagnostic reason code.",
+            )
+        try:
+            clean_reason = validate_diagnostic_code(
+                raw_output.reason,
+                field_label=f"reason ({module_name})",
+                forbidden_values=forbidden_values,
+            )
+        except ReportExportError as exc:
+            raise PipelineExecutionError(
+                exc.error_code, exc.message, exit_code=1
+            ) from None
+        if raw_output.result is None:
+            validated_result = None
+        elif module_name == "token_analysis" and isinstance(
+            raw_output.result, TokenAnalysisResult
+        ):
+            try:
+                validated_result = TokenAnalysisResult.model_validate(
+                    raw_output.result.model_dump(mode="python")
+                )
+            except (ValidationError, ValueError, TypeError):
+                raise PipelineExecutionError(
+                    "invalid_module_result_schema",
+                    f"Runner result for {module_name!r} failed schema validation.",
+                ) from None
+        else:
+            raise PipelineExecutionError(
+                "invalid_module_result_type",
+                f"Skipped runner for {module_name!r} returned a disallowed result payload.",
+            )
+
+    clean_tables: dict[str, pd.DataFrame] = {}
+    runner_tables_by_cf: dict[str, str] = {}
+    for raw_tbl_name, df in raw_output.tables.items():
+        try:
+            norm_csv = validate_table_name(
+                raw_tbl_name,
+                bucket=TABLES_DIRNAME,
+                forbidden_values=forbidden_values,
+            )
+        except ReportExportError as exc:
+            raise PipelineExecutionError(
+                exc.error_code, exc.message, exit_code=1
+            ) from None
+        if not isinstance(df, pd.DataFrame):
+            raise PipelineExecutionError(
+                "invalid_table_payload",
+                f"Public table payload for {module_name!r} must be a pandas DataFrame.",
+            )
+        key_cf = norm_csv.casefold()
+        if key_cf in runner_tables_by_cf:
+            raise PipelineExecutionError(
+                "duplicate_table_name",
+                f"Runner for {module_name!r} emitted duplicate normalized public table names.",
+            )
+        runner_tables_by_cf[key_cf] = norm_csv
+        clean_tables[norm_csv] = df
+
+    clean_review_tables: dict[str, pd.DataFrame] = {}
+    runner_review_by_cf: dict[str, str] = {}
+    for raw_rev_name, df in raw_output.manual_review_tables.items():
+        try:
+            norm_csv = validate_table_name(
+                raw_rev_name,
+                bucket=MANUAL_REVIEW_DIRNAME,
+                forbidden_values=forbidden_values,
+            )
+        except ReportExportError as exc:
+            raise PipelineExecutionError(
+                exc.error_code, exc.message, exit_code=1
+            ) from None
+        if not isinstance(df, pd.DataFrame):
+            raise PipelineExecutionError(
+                "invalid_table_payload",
+                f"Manual-review table payload for {module_name!r} must be a pandas DataFrame.",
+            )
+        key_cf = norm_csv.casefold()
+        if key_cf in runner_review_by_cf:
+            raise PipelineExecutionError(
+                "duplicate_table_name",
+                f"Runner for {module_name!r} emitted duplicate normalized manual_review table names.",
+            )
+        runner_review_by_cf[key_cf] = norm_csv
+        clean_review_tables[norm_csv] = df
+
+    clean_fps: dict[str, str] = {}
+    for key, digest in raw_output.resource_fingerprints.items():
+        if not isinstance(key, str) or not isinstance(digest, str):
+            raise PipelineExecutionError(
+                "invalid_resource_fingerprint",
+                f"Resource fingerprint entries for {module_name!r} must be string pairs.",
+            )
+        try:
+            safe_key = validate_resource_key(key, forbidden_values=forbidden_values)
+            safe_digest = _validate_sha256_hex(digest, "resource_fingerprints digest")
+        except (ReportExportError, ValueError) as exc:
+            err_code = (
+                exc.error_code
+                if isinstance(exc, ReportExportError)
+                else "invalid_resource_fingerprint"
+            )
+            raise PipelineExecutionError(
+                err_code,
+                f"Runner for {module_name!r} returned an invalid or unsafe resource fingerprint.",
+                exit_code=1,
+            ) from None
+        clean_fps[safe_key] = safe_digest
+
+    clean_warnings: list[str] = []
+    for item in raw_output.warnings:
+        try:
+            clean_warnings.append(
+                validate_diagnostic_code(
+                    item,
+                    field_label=f"warning ({module_name})",
+                    forbidden_values=forbidden_values,
+                )
+            )
+        except ReportExportError as exc:
+            raise PipelineExecutionError(
+                exc.error_code, exc.message, exit_code=1
+            ) from None
+
+    try:
+        clean_schemas = normalize_and_bind_table_schemas(
+            raw_output.public_table_schemas,
+            normalized_tables_by_cf=runner_tables_by_cf,
+            forbidden_values=forbidden_values,
+        )
+    except ReportExportError as exc:
+        raise PipelineExecutionError(exc.error_code, exc.message, exit_code=1) from None
+
+    return ModuleRunOutput(
+        result=validated_result,
+        status=clean_status,
+        reason=clean_reason,
+        tables=clean_tables,
+        manual_review_tables=clean_review_tables,
+        resource_fingerprints=clean_fps,
+        warnings=tuple(clean_warnings),
+        public_table_schemas=clean_schemas,
+    )
+
+
+def run_eda_pipeline(
+    config: AnalysisConfig,
+    *,
+    modules: Sequence[str] | None = None,
+    dry_run: bool = False,
+    report_only: bool = False,
+    allow_trial_input: bool = False,
+    force_overwrite: bool = False,
+    repo_root: Path | str | None = None,
+) -> EdaPipelineRunResult:
+    """Điều phối chạy phân tích EDA Giai đoạn 03 từ xác thực lựa chọn tới xuất `partial`."""
+    if not isinstance(config, AnalysisConfig):
+        raise PipelineSelectionError(
+            "invalid_config",
+            "config must be a validated AnalysisConfig instance.",
+        )
+
+    if report_only:
+        raise PipelineSelectionError(
+            "report_only_not_implemented",
+            "The report_only mode is not implemented in Step 02 (scheduled for Step 09).",
+        )
+
+    # Khóa bản sao bất biến của cấu hình trước mọi I/O và trước khi gọi bất kỳ runner nào.
+    effective_config = config.model_copy(deep=True)
+    effective_output_dir_rel = effective_config.paths.output_dir
+    effective_seed = effective_config.seed
+    safe_config = effective_config.to_safe_snapshot()
+    config_snapshot_sha256 = compute_config_snapshot_sha256(safe_config)
+
+    active_registry = _get_active_module_registry()
+    selected_modules = _resolve_module_selection(
+        effective_config,
+        modules,
+        active_registry,
+        dry_run=dry_run,
+    )
+
+    effective_root = (
+        Path(repo_root).resolve(strict=False)
+        if repo_root is not None
+        else REPO_ROOT.resolve(strict=False)
+    )
+
+    # Với lượt chạy thực thi partial, xác thực đích xuất (gồm cấm eda_v1 và alias) trước I/O dữ liệu.
+    if not dry_run:
+        try:
+            resolved_output_dir = validate_partial_output_dir(
+                effective_output_dir_rel, repo_root=effective_root
+            )
+        except ReportExportError as exc:
+            raise PipelineSelectionError(
+                exc.error_code, exc.message, exit_code=2
+            ) from None
+    else:
+        resolved_output_dir = None
+
+    # Nạp corpus đã kiểm định checksum đúng một lần duy nhất cho lượt chạy.
+    corpus = load_verified_corpus(
+        effective_config,
+        repo_root=effective_root,
+        allow_trial_input=allow_trial_input,
+    )
+
+    if dry_run:
+        dry_plan = DryRunPlan(
+            record_count=len(corpus.records),
+            cluster_count=corpus.summary_report.deduplication.total_clusters,
+            phase02_schema_version=corpus.input_fingerprints.phase02_schema_version,
+            is_trial_input=corpus.input_fingerprints.is_trial_input,
+            registered_modules=tuple(
+                name for name in ACTIVE_ANALYSIS_MODULES if name in active_registry
+            ),
+            planned_modules=selected_modules,
+            excluded_modules=EXCLUDED_SCOPE_MODULES,
+            output_dir=effective_output_dir_rel,
+        )
+        not_run = tuple(
+            name for name in ACTIVE_ANALYSIS_MODULES if name not in selected_modules
+        )
+        return EdaPipelineRunResult(
+            mode="dry_run",
+            technical_status=None,
+            review_status=None,
+            run_id=None,
+            executed_modules=(),
+            skipped_modules=EXCLUDED_SCOPE_MODULES,
+            not_run_modules=not_run,
+            output_dir=None,
+            dry_run_plan=dry_plan,
+        )
+
+    forbidden_source_values = _extract_forbidden_source_values(corpus)
+    started_at_utc = datetime.now(UTC)
+    run_id = f"run_{started_at_utc.strftime('%Y%m%dT%H%M%SZ')}_{uuid.uuid4().hex[:8]}"
+
+    executed_outputs: dict[str, ModuleRunOutput] = {}
+    executed_durations: dict[str, float] = {}
+    merged_tables: dict[str, pd.DataFrame] = {}
+    merged_table_schemas: dict[str, PublicTableSchema] = {}
+    merged_manual_review_tables: dict[str, pd.DataFrame] = {}
+    seen_public_table_names_cf: set[str] = set()
+    seen_review_table_names_cf: set[str] = set()
+    collected_warnings: list[str] = []
+
+    for module_name in selected_modules:
+        runner = active_registry[module_name]
+        isolated_df = corpus.dataframe_copy()
+        runner_config = effective_config.model_copy(deep=True)
+        t_start = time.monotonic()
+        try:
+            raw_output = runner(corpus, runner_config, isolated_df)
+        except Exception:  # noqa: BLE001 — Chặn mọi ngoại lệ thô từ runner để không rò rỉ transcript/path/PII; giữ nguyên KeyboardInterrupt
+            raise PipelineExecutionError(
+                "module_execution_failed",
+                f"Analysis module {module_name!r} raised an unexpected error during execution.",
+            ) from None
+        elapsed_sec = max(0.0, time.monotonic() - t_start)
+
+        validated_output = _validate_module_run_output(
+            module_name, raw_output, forbidden_values=forbidden_source_values
+        )
+        for raw_tbl_name, df in validated_output.tables.items():
+            try:
+                norm_csv = validate_table_name(
+                    raw_tbl_name,
+                    bucket=TABLES_DIRNAME,
+                    forbidden_values=forbidden_source_values,
+                )
+            except ReportExportError as exc:
+                raise PipelineExecutionError(
+                    exc.error_code, exc.message, exit_code=1
+                ) from None
+            key_cf = norm_csv.casefold()
+            if key_cf in seen_public_table_names_cf:
+                raise PipelineExecutionError(
+                    "table_name_collision",
+                    "Duplicate public table name emitted across modules.",
+                )
+            seen_public_table_names_cf.add(key_cf)
+            merged_tables[norm_csv] = df
+            if norm_csv in validated_output.public_table_schemas:
+                merged_table_schemas[norm_csv] = validated_output.public_table_schemas[
+                    norm_csv
+                ]
+
+        for raw_rev_name, df in validated_output.manual_review_tables.items():
+            try:
+                norm_csv = validate_table_name(
+                    raw_rev_name,
+                    bucket=MANUAL_REVIEW_DIRNAME,
+                    forbidden_values=forbidden_source_values,
+                )
+            except ReportExportError as exc:
+                raise PipelineExecutionError(
+                    exc.error_code, exc.message, exit_code=1
+                ) from None
+            key_cf = norm_csv.casefold()
+            if key_cf in seen_review_table_names_cf:
+                raise PipelineExecutionError(
+                    "table_name_collision",
+                    "Duplicate manual_review table name emitted across modules.",
+                )
+            seen_review_table_names_cf.add(key_cf)
+            merged_manual_review_tables[norm_csv] = df
+
+        executed_outputs[module_name] = validated_output
+        executed_durations[module_name] = elapsed_sec
+        collected_warnings.extend(validated_output.warnings)
+
+    module_executions: list[ModuleExecutionRecord] = []
+    executed_names: list[str] = []
+    skipped_names: list[str] = []
+    not_run_names: list[str] = []
+    result_kwargs: dict[str, ActiveModuleResultModel | None] = {
+        name: None for name in CANONICAL_ANALYSIS_MODULES
+    }
+
+    for module_name in CANONICAL_ANALYSIS_MODULES:
+        if module_name in EXCLUDED_SCOPE_MODULES:
+            skipped_names.append(module_name)
+            module_executions.append(
+                ModuleExecutionRecord(
+                    module_name=module_name,
+                    status=ModuleRunState.SKIPPED,
+                    duration_sec=None,
+                    reason=EXCLUDED_SCOPE_REASON,
+                    resource_fingerprints={},
+                )
+            )
+            continue
+
+        if module_name in executed_outputs:
+            out = executed_outputs[module_name]
+            result_kwargs[module_name] = out.result
+            module_executions.append(
+                ModuleExecutionRecord(
+                    module_name=module_name,
+                    status=out.status,
+                    duration_sec=executed_durations[module_name],
+                    reason=out.reason,
+                    resource_fingerprints=dict(out.resource_fingerprints),
+                )
+            )
+            if out.status == ModuleRunState.COMPLETED:
+                executed_names.append(module_name)
+            else:
+                skipped_names.append(module_name)
+            continue
+
+        not_run_names.append(module_name)
+        if module_name not in active_registry:
+            not_run_reason = "module_not_registered"
+        elif modules is not None:
+            not_run_reason = "not_selected_for_partial_run"
+        else:
+            not_run_reason = "disabled_in_config"
+
+        module_executions.append(
+            ModuleExecutionRecord(
+                module_name=module_name,
+                status=ModuleRunState.NOT_RUN,
+                duration_sec=None,
+                reason=not_run_reason,
+                resource_fingerprints={},
+            )
+        )
+
+    completed_at_utc = max(datetime.now(UTC), started_at_utc)
+
+    summary = EdaSummaryReport(
+        eda_schema_version=EDA_SCHEMA_VERSION,
+        run_id=run_id,
+        technical_status=TechnicalStatus.PARTIAL,
+        review_status=ReviewStatus.PENDING_HUMAN_REVIEW,
+        is_trial_input=corpus.input_fingerprints.is_trial_input,
+        input_fingerprints=corpus.input_fingerprints,
+        safe_config=safe_config,
+        module_executions=module_executions,
+        corpus_stats=result_kwargs["corpus_stats"],  # type: ignore[arg-type]
+        transcript_stats=result_kwargs["transcript_stats"],  # type: ignore[arg-type]
+        token_analysis=result_kwargs["token_analysis"],  # type: ignore[arg-type]
+        audio_stats=result_kwargs["audio_stats"],  # type: ignore[arg-type]
+        dedup_audit=result_kwargs["dedup_audit"],  # type: ignore[arg-type]
+        category_audit=None,
+        asr_analysis=result_kwargs["asr_analysis"],  # type: ignore[arg-type]
+        topic_discovery=result_kwargs["topic_discovery"],  # type: ignore[arg-type]
+        warnings=collected_warnings,
+    )
+
+    run_metadata = RunMetadata(
+        run_id=run_id,
+        started_at_utc=started_at_utc,
+        completed_at_utc=completed_at_utc,
+        eda_pipeline_version=EDA_PIPELINE_VERSION,
+        eda_schema_version=EDA_SCHEMA_VERSION,
+        seed=effective_seed,
+        git_commit=_resolve_git_commit(effective_root),
+        input_fingerprints=corpus.input_fingerprints,
+        safe_config=safe_config,
+        config_snapshot_sha256=config_snapshot_sha256,
+        module_executions=module_executions,
+    )
+
+    manifest = publish_partial_outputs(
+        summary=summary,
+        run_metadata=run_metadata,
+        tables=merged_tables,
+        manual_review_tables=merged_manual_review_tables,
+        output_dir=effective_output_dir_rel,
+        force_overwrite=force_overwrite,
+        repo_root=effective_root,
+        table_schemas=merged_table_schemas or None,
+        forbidden_source_values=forbidden_source_values,
+    )
+
+    return EdaPipelineRunResult(
+        mode="partial",
+        technical_status=summary.technical_status,
+        review_status=summary.review_status,
+        run_id=summary.run_id,
+        executed_modules=tuple(executed_names),
+        skipped_modules=tuple(skipped_names),
+        not_run_modules=tuple(not_run_names),
+        output_dir=resolved_output_dir,
+        summary=summary,
+        run_metadata=run_metadata,
+        manifest=manifest,
+        dry_run_plan=None,
+    )
