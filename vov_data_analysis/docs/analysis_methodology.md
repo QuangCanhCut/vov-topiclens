@@ -1,7 +1,7 @@
 # Phương pháp luận Nghiên cứu & Phân tích Dữ liệu Giai đoạn 03 (`vov_data_analysis`) — VOV-TopicLens
 
-- **Phiên bản tài liệu:** `1.0.0`
-- **Trạng thái:** Approved Design Baseline (Đã phê duyệt phương pháp; Chưa chạy EDA thực tế; Gates 1–4 `pending`)
+- **Phiên bản tài liệu:** `1.1.0`
+- **Trạng thái:** Revised Design Baseline (Step 01 + Rev 01 đã nghiệm thu kỹ thuật synthetic offline; Chưa chạy EDA thực tế; Gate 1 đóng do thay đổi phạm vi: `N/A — chủ dự án loại nhãn cũ khỏi phạm vi, chưa khảo sát nguồn`; Gates 2, 3, 4 `pending`)
 - **Tham chiếu liên kết:** [`architecture.md`](architecture.md) · [`implementation_plan.md`](implementation_plan.md) · [`research/research_questions.md`](../../research/research_questions.md)
 
 ---
@@ -13,18 +13,18 @@
 | Tầng | Bản chất khoa học | Đại diện trong Phase 03 | Giá trị chứng minh |
 | --- | --- | --- | --- |
 | **1. Descriptive Statistics** | Mô tả chính xác phân bố kho dữ liệu hiện có (tần suất, mean, std, percentiles) | `corpus_stats`, `transcript_stats`, `token_analysis`, `audio_stats` | Sự thật mô tả trên snapshot `2.611` bản ghi (không suy diễn vượt mẫu) |
-| **2. Data Quality Audit** | Kiểm toán toàn vẹn, phát hiện bất thường và đo sai số hệ thống | `loader` (`verify_published_outputs`), `dedup_audit`, `category_audit` | Đủ sức buộc dừng hoặc yêu cầu chạy lại Phase 02 (**Gates 1 & 2**) |
+| **2. Data Quality Audit** | Kiểm toán toàn vẹn, phát hiện bất thường và đo sai số hệ thống | `loader` (`verify_published_outputs`), `dedup_audit` | Đủ sức buộc dừng hoặc yêu cầu chạy lại Phase 02 (**Gate 2**) |
 | **3. Statistical Inference** | Kiểm định tương quan/khác biệt có ước lượng ý nghĩa thống kê | Tương quan `Pearson r` / `Spearman ρ` giữa audio & text (`audio_stats`) | Kiểm chứng giả thuyết tương quan âm thanh–văn bản |
 | **4. Exploratory Analysis** | Phân tích thăm dò xu hướng nhiễu ASR, độ lệch biên tập, template | `asr_analysis` (phân tầng CER/WER proxy, tìm tiền tố/hậu tố lặp) | Sinh giả thuyết cho `RQ5` và lọc nhiễu tiền xử lý topic |
 | **5. Unsupervised Topic Discovery** | Khám phá cấu trúc cụm ngữ nghĩa ẩn không nhãn | `topic_discovery` (TF-IDF + K-Means + NMF trên 2.521 cụm) | Gợi ý chủ đề ứng viên; **không** tự cấu thành nhãn đúng |
-| **6. Human Review** | Con người đọc mẫu đối chiếu, phân xử ca biên, diễn giải từ khóa | Gói `manual_review/` + 4 Notebooks (`01..04`) | Bắt buộc để chốt 4 Decision Gates |
+| **6. Human Review** | Con người đọc mẫu đối chiếu, phân xử ca biên, diễn giải từ khóa | Gói `manual_review/` + 4 Notebooks (`01..04`) | Bắt buộc để chốt 3 Decision Gates hiệu lực (Gates 2, 3, 4) và rà soát mẫu ASR Step 07 |
 | **7. Research Conclusions** | Tổng hợp bằng chứng chuyển giao sang Phase 04–08 | `eda_report.md` + bản ghi `EXP-YYYY-NNN` mới trong `research/experiment_log.md` | Chỉ chốt sau khi kết hợp kết quả định lượng và Human Review |
 
 > **Quy tắc về ngưỡng:** Mọi ngưỡng định lượng chưa được kiểm chứng trên kho dữ liệu VOV thật (ví dụ `multiplier = 1.5`, 5 dải `cer_severity_bins`, `min_valid_duration_sec = 1.0`, ngưỡng dải rà soát dưới `[0.75, tau_verify)`, `length_ratio_extreme_bounds = [0.5, 2.0]`, `k_values = [6..16]`) đều được gắn nhãn **`[PRELIMINARY / EXPERIMENTAL]`** và **không** được diễn giải thành tiêu chuẩn cố định của hệ thống. Ngoài ra, luôn tách biệt **`technical_status`** (chạy code/xuất artifact không lỗi) với **`review_status`** (duyệt nghiên cứu ở Decision Gate).
 
 ---
 
-## 2. Phương pháp luận Chi tiết Từng Nhiệm vụ Phân tích (Tasks 01–08)
+## 2. Phương pháp luận Chi tiết Từng Nhiệm vụ Phân tích (7 Module Hoạt động & Lịch sử Phạm vi)
 
 ### 2.1. Task 01 — Xác thực Toàn vẹn Đầu vào (`loader.py`)
 - **What:** Kiểm định SHA-256, byte size, số dòng và schema `ProcessedRecord` trên đầu ra Phase 02 trước khi bất kỳ phép phân tích nào chạy.
@@ -133,29 +133,16 @@
 - **Decision (**Decision Gate 2**):** Giữ nguyên cụm Phase 02 hiện hành hay điều chỉnh `near_dup_lsh_threshold` / `near_dup_verify_ratio` và chạy lại Phase 02 bằng `--from-interim` (hợp lệ khi chỉ đổi tham số `deduplication.*`).
 - **Downstream impact:** Quyết định trực tiếp tính hợp lệ chống rò rỉ dữ liệu của **Phase 05 (`vov_dataset`)**.
 
-### 2.6. Task 06 — Kiểm toán Danh mục Hiện có (`category_audit.py`)
-- **What:** Khảo sát xem cột `visible_cells` trong `manifest.jsonl` có chứa nhãn danh mục cũ khả dụng không (Tầng 1 Probe), và kiểm toán độ phủ, mất cân bằng, tính nhất quán nhãn cũ nếu tồn tại (Tầng 2 Audit).
-- **Why:** Trả lời nửa đầu của **`RQ1`** (*"Các nhãn danh mục hiện có trên hệ thống đáng tin cậy đến mức nào?"*) và giải quyết **Decision Gate 1** xem có cần chạy lại Phase 02 `fresh` để trích xuất `existing_category` hay không.
-- **How:**
-  - Phân biệt rõ **6 trạng thái kiểm toán (`CategoryAuditStatus`)**:
-    1. `not_probed`: Chưa thực hiện probe `manifest.jsonl` (ví dụ chạy chỉ riêng module khác).
-    2. `manifest_missing`: Cấu hình yêu cầu probe nhưng không tìm thấy/thiếu `manifest.jsonl` cục bộ.
-    3. `candidate_found`: Phát hiện cột trong `visible_cells` có khả năng chứa nhãn (theo thống kê cấu trúc/tín hiệu cột) nhưng chưa xác nhận được ý nghĩa thực tế hoặc chất lượng nhãn.
-    4. `confirmed_unavailable_in_source`: Đã đọc read-only `manifest.jsonl` qua `load_manifest_records()` và xác nhận `visible_cells` không có trường danh mục phù hợp; tổng hợp cấu trúc ẩn danh theo `cell_index` (cardinality, tỷ lệ xuất hiện, tỷ lệ nhiều dòng, độ dài min/median/max — **tuyệt đối không** xuất chuỗi thô), đánh dấu audit nhãn cũ là **`N/A`**, và đề xuất thu hẹp `RQ1`.
-    5. `available_low_quality`: Khi `existing_category_enabled=true`, đã trích xuất nhưng độ phủ thấp, mất cân bằng cực đoan hoặc nhiễu/mâu thuẫn nội cụm cao.
-    6. `available_usable`: Khi `existing_category_enabled=true`, tính coverage, Gini / Max-Min imbalance ratio, số lớp đuôi dài, độ nhất quán nội cụm `duplicate_cluster_id`, và rút mẫu phân tầng vào `manual_review/` để đo tỷ lệ nhiễu nhãn (`RQ1`).
-- **Input:** `LoadedCorpus`, read-only `manifest.jsonl` (nếu bật probe).
-- **Formula:**
-  - Đặt $C_{\text{labeled\_multi}} = \{c : |c| \ge 2 \land \forall r \in c,\ \text{category}_r \text{ hợp lệ khác null/rỗng}\}$ (tử số và mẫu số dùng **chính xác cùng một tập**).
-  - Độ nhất quán nội cụm (trả `None` nếu $|C_{\text{labeled\_multi}}| = 0$):
-    $$\text{ClusterConsistency} = \frac{|\{c \in C_{\text{labeled\_multi}} : |\text{distinct\_labels}(c)| = 1\}|}{|C_{\text{labeled\_multi}}|}$$
-  - Imbalance ratio: $\frac{\max_k n_k}{\min_k n_k}$ trên các lớp có $n_k > 0$ (trả `None` nếu số lớp $n_k > 0$ bằng `0`).
-- **Assumptions:** Thăm dò cấu trúc `visible_cells` chỉ ghi thống kê cấu trúc ẩn danh, không tiết lộ nội dung nhạy cảm ra ngoài máy cục bộ.
-- **Limitations:** Nếu Decision Gate 1 quyết định kích hoạt `existing_category`, **không dùng được `--from-interim`** của Phase 02 (vì `compute_extraction_config_fingerprint()` và `compute_source_verification_fingerprint()` trong Phase 02 gắn chặt với cấu hình `existing_category`) mà **bắt buộc chạy lại Phase 02 ở chế độ `fresh`**.
-- **Output:** `CategoryAuditResult`, `category_probe_structure.csv` (hoặc `category_distribution.csv`).
-- **Interpretation:** Tách biệt rành mạch giữa *chưa probe* (`not_probed`), *thiếu manifest* (`manifest_missing`), *có cột ứng viên chưa xác nhận chất lượng* (`candidate_found`), *xác nhận nguồn không có nhãn* (`confirmed_unavailable_in_source`), *có nhãn nhưng chất lượng thấp* (`available_low_quality`) và *khả dụng* (`available_usable`).
-- **Decision (**Decision Gate 1**):** Chạy lại Phase 02 `fresh` để lấy `existing_category` hay đánh dấu `N/A` và thu hẹp `RQ1` — **phải hoàn thành Gate 1 trước khi khóa snapshot cho Gate 2**.
-- **Downstream impact:** **Phase 04** (`vov_taxonomy` có thể đối chiếu nhãn cũ hoặc thiết kế mới hoàn toàn) và tài liệu `research/research_questions.md`.
+### 2.6. [ĐÃ LOẠI KHỎI PHẠM VI] Quyết định Loại Nhãn Hệ thống Cũ & Giới hạn Nghiên cứu (`category_audit`)
+- **Quyết định phạm vi của chủ dự án:** Loại bỏ hoàn toàn việc khảo sát (`visible_cells` trong `manifest.jsonl`), trích xuất, kiểm toán và sử dụng nhãn chuyên mục có sẵn trên hệ thống VOV (`existing_category`) khỏi phạm vi dự án hiện tại.
+- **Cơ sở lựa chọn phạm vi:** Theo thông tin nghiệp vụ do chủ dự án cung cấp, số lượng nhãn sẵn có hạn chế và độ chính xác chưa đủ tin cậy; định hướng của dự án là tự nghiên cứu và xây dựng hệ thống taxonomy mới dựa trên nội dung dữ liệu và yêu cầu nghiệp vụ thực tế.
+- **Giới hạn đo lường bắt buộc:** Dự án **chưa đo coverage, noise rate hay độ chính xác** của nhãn hệ thống cũ. Tuyệt đối không tự đưa số liệu, không khẳng định nguồn không có nhãn, và không gán bất kỳ kết quả kiểm toán giả nào.
+- **Đóng Decision Gate 1:** Gate 1 được đóng do thay đổi phạm vi với ghi nhận bằng lời: **`"N/A — chủ dự án loại nhãn cũ khỏi phạm vi, chưa khảo sát nguồn"`**. Đây **không phải** kết quả `confirmed_unavailable_in_source`, **không phải** Gate đã đạt trên dữ liệu, và **không phải** một enum mới trong code. *(Trong schema Step 01 đã nghiệm thu, bản ghi tương thích của `category_audit` được giữ ở trạng thái `skipped` với `reason="excluded_by_project_scope"` và `category_audit=None`, không khởi tạo kết quả giả).*
+- **Xử lý dữ liệu & Phase 02:** Giữ `existing_category_enabled=false` ở Phase 02; không probe `visible_cells`, không lấy mẫu nhãn cũ, không yêu cầu chạy lại Phase 02 vì nhãn (chỉ giữ khả năng xem xét lại deduplication theo Gate 2). Toàn bộ kho dữ liệu được xem là **chưa có nhãn chủ đề mục tiêu**; tuyệt đối không dùng nhãn cũ làm ground truth, tín hiệu gán nhãn yếu (weak label), feature, tiêu chí chọn mẫu, phân tầng, baseline, gợi ý cho người gán nhãn hay đầu vào cho Teacher/Student.
+- **Định hướng `RQ1` còn lại & Ranh giới giữa các Phase:**
+  - Phần `RQ1` trong phạm vi EDA Phase 03 tập trung vào việc khám phá các chủ đề quan sát được từ nội dung văn bản tiếng Việt của VOV (Step 08) và cung cấp bằng chứng thực nghiệm để xây dựng taxonomy độc lập ở Phase 04 (tách bạch `primary_topic`, `secondary_topics`, `content_type`, `unknown`, `insufficient_information`), làm nền cho gán nhãn và kiểm chứng Gold ở Phase 05 và pseudo-labeling ở Phase 06.
+  - Phase 03 chỉ đề xuất danh sách chủ đề ứng viên; con người quyết định thiết kế taxonomy ở Phase 04. Tuyệt đối không chuyển `duplicate_cluster_id`, cluster ID từ K-Means/NMF hay từ khóa TF-IDF thành nhãn Gold, nhãn gợi ý hoặc feature huấn luyện, và bảo toàn chống rò rỉ dữ liệu theo `duplicate_cluster_id`.
+  - **Lưu ý đồng bộ tài liệu:** Tài liệu này chỉ cập nhật phương pháp luận Phase 03; câu hỏi nghiên cứu chính thức trong `research/research_questions.md` chưa được chỉnh sửa trong lượt này và hiện chưa có kết quả thực nghiệm nào.
 
 ### 2.7. Task 07 — Phân tích Chất lượng Transcript & Độ lệch ASR (`asr_analysis.py`)
 - **What:** Phân tích thống kê các chỉ số cặp (`pair_char_similarity`, `pair_cer_proxy`, `pair_wer_proxy`, `pair_length_ratio`), lặp từ, ký tự bất thường và mẫu câu template phát thanh trên tập `has_paired_transcripts=True` (`2.563` cặp).
@@ -204,13 +191,12 @@
   - Nội cụm: Tính **100%** tất cả `119` cặp thuộc `77` cụm nhiều thành viên; tập rà soát thủ công bắt buộc là **hợp duy nhất (union, không áp trần lấy mẫu)** của: cụm `size = 8` (`1`), cụm `size = 4` (`1`), toàn bộ `5` cụm `size = 3`, và toàn bộ `10` cụm `near`. Bổ sung mẫu phân tầng tối đa `15` cặp từ các cụm `size = 2` (`exact`).
   - Liên cụm: Rà soát **100%** ứng viên nghi bỏ sót (`>= tau_verify`) nếu số lượng khả thi (hoặc tối đa `30` ứng viên theo độ tương đồng giảm dần + phân tầng) và mẫu phân tầng tối đa `20` cặp trong dải dưới ngưỡng `[0.75, tau_verify)`.
 - **ASR Analysis:** Lấy mẫu phân tầng theo **5 dải `pair_cer_proxy`** (`clean_or_near_exact`, `minor_asr_or_edits`, `moderate_divergence`, `heavy_divergence`, `extreme_or_rewrite`) cộng nhóm `pair_length_ratio` cực đoan (`< 0.5` hoặc `> 2.0`), tối đa `12–15` cặp mỗi nhóm (`[PRELIMINARY]`).
-- **Category Audit (nếu kích hoạt):** Lấy mẫu phân tầng theo tần suất lớp cũ (ưu tiên cả lớp phổ biến lẫn lớp đuôi dài) để ước lượng tỷ lệ nhiễu nhãn với khoảng tin cậy rõ ràng.
 - **Topic Discovery:** Rút `5` đại diện gần tâm nhất cho mỗi cụm ở các giá trị `K` ứng viên.
 
 ### 3.2. Quy trình Human Review chuẩn hóa, Bảo vệ PII & Làm mù (Blinding)
 1. **Cô lập tuyệt đối & Chống lộ PII/Tên riêng:** Toàn bộ trích đoạn transcript, mẫu câu template và danh sách từ khóa thô có khả năng chứa tên riêng, địa danh cụ thể hoặc thông tin nội bộ VOV chỉ được lưu trong `artifacts/reports/eda_v1/manual_review/` (git-ignored). Không chép trực tiếp trích đoạn hay từ khóa chứa tên riêng vào các tài liệu Git (`research/`, `vov_data_analysis/docs/`); chỉ ghi thống kê tổng hợp đã rà soát sạch.
-2. **Làm mù nguồn/giả thuyết khi cần:** Trong phiếu rà soát cặp dedup hoặc đánh giá nhiễu nhãn cũ, ẩn tên nhãn gợi ý hoặc trộn ngẫu nhiên các dải để người đọc không bị thiên lệch xác nhận (confirmation bias).
-3. **Ghi nhận quyết định có cấu trúc:** Mọi kết luận Human Review ở 4 Decision Gates phải được ghi tóm tắt (không kèm transcript thật hoặc tên riêng nhạy cảm) vào `research/experiment_log.md` (với mã `EXP-YYYY-NNN` lấy theo ngày chạy thực tế) trước khi kích hoạt Phase 04 hoặc chạy lại Phase 02.
+2. **Làm mù nguồn/giả thuyết khi cần:** Trong phiếu rà soát cặp dedup hoặc mẫu ASR, ẩn ngưỡng/dải phân loại hoặc trộn ngẫu nhiên thứ tự mẫu để người đọc không bị thiên lệch xác nhận (confirmation bias).
+3. **Ghi nhận quyết định có cấu trúc:** Mọi kết luận Human Review ở **3 Decision Gates hiệu lực (Gates 2, 3, 4; kèm ghi nhận Gate 1 đóng — `N/A`)** và rà soát mẫu ASR Step 07 phải được ghi tóm tắt (không kèm transcript thật hoặc tên riêng nhạy cảm) vào `research/experiment_log.md` (với mã `EXP-YYYY-NNN` lấy theo ngày chạy thực tế) trước khi kích hoạt Phase 04 hoặc chạy lại Phase 02.
 
 ---
 
@@ -234,7 +220,6 @@
 | Kết quả từ Phase 03 | Phase 04 (`vov_taxonomy`) | Phase 05 (`vov_dataset`) | Phase 06 (`vov_teacher`) | Phase 07 (`vov_student`) | Phase 08 (`vov_evaluation`) | RQs |
 | --- | --- | --- | --- | --- | --- | --- |
 | `corpus_stats` (eligibility & `too_short`) | Định nghĩa biên `INSUFFICIENT_INFORMATION` | Kích thước tối đa `Gold` & `Unlabeled Pool` | Quy mô `Unlabeled Pool` cần gắn nhãn giả | Cân đối dữ liệu huấn luyện | Tập con đánh giá cặp | `RQ1`, `RQ3` |
-| `category_audit` (probe / noise rate) | Tham chiếu hoặc loại bỏ nhãn cũ | Chiến lược phân tầng ban đầu | Kiểm tra độ đồng thuận với nhãn cũ | So sánh với nhãn yếu | Baseline tham chiếu nhãn hệ thống | `RQ1` |
 | `dedup_audit` (Gate 2) | — | **Bảo chứng khóa chia nhóm theo `duplicate_cluster_id`** | Tránh trùng mẫu few-shot ↔ val | Tránh rò rỉ Train ↔ Val/Test | Tính khách quan của `Gold Test` | `RQ1`–`RQ5` |
 | `token_analysis` (Gate 3) | — | — | Tham khảo độ dài văn bản khi thiết kế prompt | Chọn chunking PhoBERT `256` (`stride`) vs BamiBERT `2048` / CPU cap | Benchmark latency CPU theo số chunk | `RQ2`, `RQ4` |
 | `asr_analysis` (divergence & templates) | Ghi nhận lỗi ASR thường gặp trong guideline | — | Cảnh báo template trong prompt Teacher | Chọn char n-gram & ASR robustness strategy | Phân tầng độ bền theo 5 mức CER proxy | `RQ5` |
@@ -252,7 +237,8 @@
    - Tương quan audio–text cao chỉ là tín hiệu rà soát tổng thể, không bảo đảm từng cặp khớp nội dung 1-1 nếu chưa nghe/đọc kiểm tra.
    - `Silhouette Score` và `Reconstruction Error` chỉ đo tính tách biệt hình học trong không gian TF-IDF, không bảo đảm tự động chất lượng ngữ nghĩa của chủ đề nếu thiếu Human Review.
    - Khám phá chủ đề trên toàn bộ corpus trước khi chia tập Phase 05 tạo ra rủi ro *conceptual leakage* nhẹ cho `Gold Test`; cần ghi nhận giới hạn này và tuân thủ tuyệt đối các biện pháp kiểm soát mục 2.8.
-3. **External Validity:**
+3. **External & Scope Validity:**
    - Kho dữ liệu `2.611` bản ghi phản ánh phân bố của một đợt thu thập nội bộ từ giao diện VOV được cấp phép; các ngưỡng định lượng phát hiện ở Phase 03 cần tiếp tục theo dõi nếu mở rộng sang kênh phát thanh khác hoặc giai đoạn thu thập mới.
+   - Theo quyết định phạm vi của chủ dự án, nhãn chuyên mục sẵn có trên hệ thống nguồn không được khảo sát hay kiểm toán; do đó Phase 03 không đưa ra bất kỳ đánh giá định lượng nào về độ phủ hay độ chính xác của nhãn hệ thống nguồn và coi kho dữ liệu là chưa có nhãn chủ đề mục tiêu.
 4. **Conclusion Validity:**
    - Không biến các ngưỡng `[PRELIMINARY / EXPERIMENTAL]` thành quy luật cứng; phân biệt rõ `technical_status` (chạy test/code thành công) với `review_status` (duyệt nghiên cứu trên dữ liệu thật); chỉ đưa ra kết luận sau khi đối chiếu kết quả thống kê với mẫu kiểm tra thủ công và giữ nguyên khả năng lặp lại với `seed = 42`.

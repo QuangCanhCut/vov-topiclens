@@ -1,43 +1,42 @@
 # Kế hoạch Triển khai Chi tiết Giai đoạn 03 (`vov_data_analysis` & `notebooks`) — VOV-TopicLens
 
-- **Phiên bản tài liệu:** `1.0.0`
-- **Trạng thái:** Approved Design Baseline (Đã phê duyệt kế hoạch; Steps 01–10 chưa triển khai; Gates 1–4 `pending`)
+- **Phiên bản tài liệu:** `1.1.0`
+- **Trạng thái:** Revised Design Baseline (Step 01 + Revision 01 đã nghiệm thu kỹ thuật trên synthetic offline; Steps 02–10 chưa triển khai; Gate 1 đã đóng do thay đổi phạm vi: `N/A — chủ dự án loại nhãn cũ khỏi phạm vi, chưa khảo sát nguồn`; Gates 2, 3, 4 ở trạng thái `pending`)
 - **Nguyên tắc vận hành:** Triển khai tuần tự từng Step; sau mỗi Step phải chạy đủ lệnh kiểm tra, báo cáo thực tế và dừng chờ phê duyệt mới chuyển sang Step tiếp theo. Tuyệt đối không tự ý chạy trên dữ liệu thật hay commit khi chưa được yêu cầu.
 
 ---
 
 ## 1. Tổng quan Lộ trình 10 Steps & Thứ tự Ưu tiên
 
-Thiết kế lộ trình gồm **10 Steps** nhỏ gọn, độc lập kiểm thử và ưu tiên đẩy sớm hai Decision Gate có nguy cơ làm Phase 02 phải chạy lại (`Step 02: Existing Category` và `Step 03: Deduplication Audit`).
+Thiết kế lộ trình giữ nguyên **10 Steps**, **7 module phân tích hoạt động** (`corpus_stats`, `transcript_stats`, `token_analysis`, `audio_stats`, `dedup_audit`, `asr_analysis`, `topic_discovery`) và **3 Decision Gates hiệu lực giữ nguyên số** (Gate 2 ở Step 03, Gate 3 ở Step 05, Gate 4 ở Step 08/NB04). Step 01 đã nghiệm thu; **Step 02** được thiết kế lại thành **Pipeline & Partial Report Foundation** (xây khung điều phối mở rộng, xuất partial an toàn và tương thích schema Step 01) trước khi chạy module nghiệp vụ đầu tiên là `dedup_audit` ở Step 03 (Gate 2).
 
 | Step | Tên nhiệm vụ | Module / Thành phần chính | Phụ thuộc | Decision Gate | Mức ưu tiên |
 | --- | --- | --- | --- | --- | --- |
-| **Step 01** | Foundation, Config, Schemas, Loader & CLI Base | `__init__.py`, `config.py`, `schemas.py`, `loader.py`, `analysis.example.yaml`, `run_eda.py` | Phase 02 hoàn tất | — | P0 (Nền tảng) |
-| **Step 02** | Existing Category Probe/Audit & Incremental Orchestrator Slice 1 | `category_audit.py`, `report.py` (cơ bản), `pipeline.py` (cơ bản), `run_eda.py` (`--modules`) | Step 01 | **Gate 1** | P0 (Quyết định rerun Phase 02 `fresh`) |
-| **Step 03** | Deduplication Audit & Inter-Cluster Scan | `dedup_audit.py` + nối `pipeline.py` | Step 01, Gate 1 (khi chạy thật) | **Gate 2** | P0 (Quyết định giữ/sửa ngưỡng Phase 02) |
-| **Step 04** | Corpus Statistics, Missingness & Eligibility | `corpus_stats.py` + nối `pipeline.py` | Step 01 | — | P1 |
-| **Step 05** | Transcript Length & Multi-Tokenizer Analysis | `transcript_stats.py`, `token_analysis.py` + nối `pipeline.py` | Step 01 | **Gate 3** | P1 (PhoBERT 256 / BamiBERT 2048) |
-| **Step 06** | Audio Duration & Audio-Text Correlation | `audio_stats.py` + nối `pipeline.py` | Step 01 | — | P1 |
-| **Step 07** | Transcript Quality, 5-Bin ASR Proxy & Screening Review | `asr_analysis.py` + nối `pipeline.py` | Step 01 | — | P1 (Bằng chứng RQ5 & mẫu ASR) |
-| **Step 08** | Unsupervised Topic Discovery (Cluster-level) | `topic_discovery.py` + nối `pipeline.py` | Step 01, Gate 2 | **Gate 4** (đọc CSV ngay) | P1 (Ứng viên Taxonomy Phase 04) |
+| **Step 01** | Foundation, Config, Schemas, Loader & CLI Base *(Đã nghiệm thu + Rev 01)* | `__init__.py`, `config.py`, `schemas.py`, `loader.py`, `analysis.example.yaml`, `run_eda.py` | Phase 02 hoàn tất | — | P0 (Nền tảng — Đã xong) |
+| **Step 02** | Pipeline & Partial Report Foundation | `pipeline.py` (nền điều phối), `report.py` (xuất partial an toàn), nối `--modules`/`--force-overwrite` ở `run_eda.py` *(chưa có module nghiệp vụ mới)* | Step 01 | *(Gate 1 đóng — `N/A`)* | P0 (Hạ tầng điều phối & partial) |
+| **Step 03** | Deduplication Audit & Inter-Cluster Scan | `dedup_audit.py` + nối `pipeline.py` | Step 01, Step 02 | **Gate 2** | P0 (Module thực đầu tiên; quyết định giữ/sửa `dedup.*`) |
+| **Step 04** | Corpus Statistics, Missingness & Eligibility | `corpus_stats.py` + nối `pipeline.py` | Step 01, Step 02 | — | P1 |
+| **Step 05** | Transcript Length & Multi-Tokenizer Analysis | `transcript_stats.py`, `token_analysis.py` + nối `pipeline.py` | Step 01, Step 02 | **Gate 3** | P1 (PhoBERT 256 / BamiBERT 2048) |
+| **Step 06** | Audio Duration & Audio-Text Correlation | `audio_stats.py` + nối `pipeline.py` | Step 01, Step 02 | — | P1 |
+| **Step 07** | Transcript Quality, 5-Bin ASR Proxy & Screening Review | `asr_analysis.py` + nối `pipeline.py` | Step 01, Step 02 | — | P1 (Bằng chứng RQ5 & mẫu ASR) |
+| **Step 08** | Unsupervised Topic Discovery (Cluster-level) | `topic_discovery.py` + nối `pipeline.py` | Step 01, Step 02, Gate 2 | **Gate 4** (đọc CSV ngay) | P1 (Ứng viên Taxonomy Phase 04) |
 | **Step 09** | Visualization, Full Report/Reuse Guards & E2E CLI | `visualization.py`, hoàn thiện `report.py`, `pipeline.py`, `run_eda.py` | Steps 02–08 | — | P0 (Tích hợp & E2E) |
-| **Step 10** | Interactive Notebooks, Official Local EDA, Gates Final & Docs Sync | `notebooks/01..04`, `test_notebook_hygiene.py`, `experiment_log.md`, kiểm tra `AGENTS.md`/`methodology.md` | Step 09 | Cập nhật Gate 4 qua NB04 | P0 (Nghiệm thu Phase 03) |
+| **Step 10** | Interactive Notebooks, Official Local EDA, Gates Final & Docs Sync | `notebooks/01..04` (`03_dedup_audit.ipynb`), `test_notebook_hygiene.py`, `experiment_log.md`, đồng bộ `research/` & `README.md` | Step 09 | Cập nhật Gate 4 qua NB04 | P0 (Nghiệm thu Phase 03) |
 
 ### Sơ đồ phụ thuộc & Decision Gates
 
 ```mermaid
 flowchart TD
-    S01["Step 01: Foundation, Config, Schemas, Loader & CLI Base"] --> S02["Step 02: category_audit + pipeline/report cơ bản\n(Gate 1 + --modules)"]
-    S01 --> S03["Step 03: dedup_audit\n(Gate 2)"]
-    S02 -->|"Rerun Phase 02 fresh nếu bật existing_category\n(Phải chốt Gate 1 trước khi khóa snapshot Gate 2)"| S03
-    S01 --> S04["Step 04: corpus_stats"]
-    S01 --> S05["Step 05: transcript_stats & token_analysis\n(Gate 3: PhoBERT 256 / BamiBERT 2048)"]
-    S01 --> S06["Step 06: audio_stats"]
-    S01 --> S07["Step 07: asr_analysis\n(Review mẫu ASR)"]
+    S01["Step 01: Foundation, Config, Schemas, Loader & CLI Base\n(Đã nghiệm thu + Rev 01)"] --> S02["Step 02: Pipeline & Partial Report Foundation\n(pipeline.py + report.py cơ bản + --modules)"]
+    S02 --> S03["Step 03: dedup_audit\n(Gate 2 — Module thực đầu tiên)"]
+    S02 --> S04["Step 04: corpus_stats"]
+    S02 --> S05["Step 05: transcript_stats & token_analysis\n(Gate 3: PhoBERT 256 / BamiBERT 2048)"]
+    S02 --> S06["Step 06: audio_stats"]
+    S02 --> S07["Step 07: asr_analysis\n(Review mẫu ASR)"]
     S03 --> S08["Step 08: topic_discovery\n(Gate 4: Đọc CSV trực tiếp)"]
     S07 -.->|"Template stopword hints"| S08
-    S02 & S03 & S04 & S05 & S06 & S07 & S08 --> S09["Step 09: visualization, full report/reuse & E2E CLI"]
-    S09 --> S10["Step 10: Notebooks 01..04, Official EDA, Gate Final & Docs Sync"]
+    S03 & S04 & S05 & S06 & S07 & S08 --> S09["Step 09: visualization, full report/reuse & E2E CLI"]
+    S09 --> S10["Step 10: Notebooks 01..04, Official EDA, Gates Final & Docs Sync"]
 ```
 
 ---
@@ -48,7 +47,7 @@ flowchart TD
    - **Files to Create / Files to Modify (Tracked Git):** Chỉ tạo khi có mã thực thi/test sử dụng được trong Step hiện tại (cấm tạo skeleton/placeholder rỗng).
    - **Files Generated (Tracked hoặc Artifact sinh tự động):** Chỉ sinh bằng lệnh hợp lệ của Step.
    - **Local Output Only (`artifacts/reports/...`):** Đường dẫn chạy thử/Gate trên máy cục bộ, bị `.gitignore` loại trừ và tách biệt với đầu ra chính thức `artifacts/reports/eda_v1/`.
-   - **Files Read-Only (Cấm sửa):** thư mục `vov_data_collector/data/`, tệp `vov_data_collector/data/manifest.jsonl`, `data/processed/records_v1.jsonl`, `data/processed/preprocessing_summary.json`, và mã nguồn Phase 02 trong `vov_data_preprocessing/`.
+   - **Files Read-Only (Cấm sửa):** thư mục `vov_data_collector/data/`, `data/processed/records_v1.jsonl`, `data/processed/preprocessing_summary.json`, `data/interim/records_interim.meta.json`, và mã nguồn Phase 02 trong `vov_data_preprocessing/`. *(Lưu ý: `manifest.jsonl` không còn là tài nguyên EDA bắt buộc sau khi loại nhãn cũ khỏi phạm vi).*
 2. **Thao tác BẮT BUỘC TRƯỚC MỖI STEP:**
    - Đọc lại toàn bộ mục Step tương ứng trong `implementation_plan.md` và phần module liên quan trong `architecture.md`.
    - Công bố rõ danh sách đường dẫn dự định tạo/sửa đúng theo bảng Step đó.
@@ -65,7 +64,9 @@ flowchart TD
 
 ---
 
-## Step 01 — Foundation, Configuration, Schemas, Verified Data Loader & CLI Skeleton
+## Step 01 — Foundation, Configuration, Schemas, Verified Data Loader & CLI Skeleton *(Đã nghiệm thu + Revision 01)*
+
+> **Trạng thái nghiệm thu:** Step 01 và Revision 01 đã được triển khai và nghiệm thu kỹ thuật trên dữ liệu tổng hợp offline (`test_config.py`, `test_schemas.py`, `test_loader.py`). Mục dưới đây được giữ nguyên như hồ sơ thiết kế ban đầu của Step 01; hiện trạng code Step 01 vẫn còn 8 tên trong `CANONICAL_ANALYSIS_MODULES` (gồm `category_audit`), `CategoryAuditStatus`, `CategoryAuditResult` và khóa `category_audit` trong `configs/analysis.example.yaml` — các Step tiếp theo giữ nguyên code Step 01 và áp dụng quy tắc tương thích ở Step 02+.
 
 ### 1. Objective
 Thiết lập nền tảng kỹ thuật cho `vov_data_analysis/`: môi trường thư viện phân tích tối thiểu, cấu hình nhiều tầng, toàn bộ hợp đồng dữ liệu Pydantic + JSON Schema, bộ nạp kiểm định `loader.py` tái sử dụng `verify_published_outputs()` của Phase 02, và CLI skeleton `scripts/run_eda.py`.
@@ -163,116 +164,126 @@ Mọi module phân tích phía sau đều phải đọc dữ liệu sạch đã 
 
 ---
 
-## Step 02 — Existing Category Feasibility Probe & Incremental Gate 1 Execution (**Decision Gate 1**)
+## Step 02 — Pipeline & Partial Report Foundation
+
+> **Cơ sở thiết kế lại Step 02:** Chủ dự án đã quyết định loại hoàn toàn việc khảo sát, trích xuất, kiểm toán và sử dụng nhãn chuyên mục cũ (`existing_category`) khỏi phạm vi dự án (do số lượng nhãn sẵn có hạn chế và độ chính xác chưa đủ tin cậy; chưa đo coverage, noise rate hay độ chính xác). Gate 1 được đóng với ghi nhận: **`"N/A — chủ dự án loại nhãn cũ khỏi phạm vi, chưa khảo sát nguồn"`**. Step 02 được thiết kế lại thành tầng nền tảng điều phối (`pipeline.py`) và xuất báo cáo từng phần an toàn (`report.py`) cho **7 module phân tích hoạt động** (giữ tương thích schema 8 bản ghi của Step 01).
 
 ### 1. Objective
-Triển khai `category_audit.py` kết hợp phần lõi ban đầu của `report.py`, `pipeline.py` và cờ `--modules` trong `scripts/run_eda.py` để khảo sát `visible_cells` trong `manifest.jsonl`, xuất bảng CSV kiểm chứng và chạy kiểm thử/quyết định **Gate 1** ngay tại cuối Step 02.
+Triển khai phần lõi điều phối có thể mở rộng của `vov_data_analysis/pipeline.py`, cơ chế xuất partial an toàn của `vov_data_analysis/report.py`, và mở rộng cờ CLI tối thiểu (`--modules`, `--force-overwrite`) trong `scripts/run_eda.py` trên nền `loader.py` đã xác minh ở Step 01. Step 02 **chưa** triển khai bất kỳ module phân tích nghiệp vụ mới nào.
 
 ### 2. Why
-Đây là bước có khả năng kích hoạt chạy lại Phase 02 **`fresh`** (Bước 2→7, không `--from-interim`) nếu phát hiện `visible_cells` chứa cột danh mục VOV dùng được. Đồng thời **Gate 1 phải được quyết định trước khi khóa snapshot dữ liệu cho Gate 2 (Step 03)**.
+Tách bạch hạ tầng điều phối, lựa chọn module hợp lệ, xử lý tương thích Step 01 (`category_audit` bị loại khỏi phạm vi), ghi artifact/manifest nguyên tử và chống ghi đè thành một bước nền tảng sạch sẽ trước khi nối module nghiệp vụ đầu tiên (`dedup_audit` tại Step 03 — Gate 2).
 
 ### 3. Prerequisites
-- Step 01 hoàn tất.
+- Step 01 (+ Revision 01) đã hoàn tất và pass toàn bộ tests (`test_config.py`, `test_schemas.py`, `test_loader.py`).
 
 ### 4. Scope
-- Triển khai `vov_data_analysis/category_audit.py` với **6 trạng thái `CategoryAuditStatus`** thống nhất (`not_probed`, `manifest_missing`, `candidate_found`, `confirmed_unavailable_in_source`, `available_low_quality`, `available_usable`).
-- Triển khai phần lõi tối thiểu sử dụng được của `vov_data_analysis/report.py` (xuất CSV, `eda_summary.json`, `run_metadata.json`, `eda_manifest.json` nguyên tử) và `vov_data_analysis/pipeline.py` (điều phối `--modules` trên các module đã tồn tại kèm `.dataframe_copy()`, gắn `technical_status="partial"` và tách đường dẫn xuất riêng khỏi bản chính thức).
-- Nối `--modules` và `--force-overwrite` trong `scripts/run_eda.py`.
-- Viết `tests/analysis/test_category_audit.py`.
+- Triển khai `vov_data_analysis/pipeline.py` (khung điều phối mở rộng cho 7 module hoạt động, quy tắc lọc/từ chối `category_audit`, ghi đủ 8 `ModuleExecutionRecord` tương thích schema Step 01, nạp `load_verified_corpus()` đúng 1 lần, cô lập `dataframe_copy()`, quản lý `technical_status="partial"` vs `review_status="pending_human_review"`).
+- Triển khai `vov_data_analysis/report.py` phần lõi xuất partial an toàn (xuất bảng CSV, `manual_review/` nếu có, `eda_summary.json`, `run_metadata.json`, ghi `eda_manifest.json` **cuối cùng** kèm SHA-256 mọi artifact, `InputFingerprints`, `config_snapshot_sha256`, `resource_fingerprints`, chống ghi đè khi chưa `--force-overwrite`, bảo toàn đầu ra cũ khi lỗi ghi giữa chừng).
+- Cập nhật `scripts/run_eda.py` nối `--modules` và `--force-overwrite` (giữ nguyên `--help`, `--validate-config`, `--verify-inputs`, `--dry-run`, `--output-dir`, `--allow-trial-input` và mã thoát `0`/`1`/`2`).
+- Tạo `tests/analysis/test_pipeline_and_cli.py` và `tests/analysis/test_visualization_and_report.py` *(dùng lại đúng tên tệp dự kiến của Step 09; ở Step 02 chỉ kiểm thử điều phối, CLI và xuất partial bằng test double trong `tests/analysis/`, chưa kiểm thử biểu đồ)*.
 
 ### 5. Out of Scope
-- Không tự sửa `configs/preprocessing.local.yaml`, không tự chạy lại Phase 02.
-- Không vẽ biểu đồ (`visualization.py`) hay xuất Markdown đầy đủ (`eda_report.md` thuộc Step 09).
-- Không sửa `research/research_questions.md` khi chưa có quyết định của người dùng tại Decision Gate 1.
+- **Không** triển khai `dedup_audit.py` hay bất kỳ module phân tích nghiệp vụ nào khác trong Step 02 (không đẩy dedup từ Step 03 lên Step 02).
+- **Không** tạo `category_audit.py`, `test_category_audit.py`, module demo trong mã nguồn sản phẩm, hoặc đăng ký tên module giả vào CLI / `schemas.py`.
+- **Không** probe `manifest.jsonl` (`visible_cells`), không chạy lại Phase 02, không sửa code/test/YAML/schema Step 01.
+- **Không** vẽ biểu đồ (`visualization.py`), không sinh `eda_report.md` đầy đủ hay `--report-only` (thuộc Step 09).
+- **Không** chạy trên dữ liệu VOV thật tại Step 02.
 
-### 6. Files to Create (Tracked — Đường dẫn từ root)
-- `vov_data_analysis/category_audit.py`
-- `vov_data_analysis/report.py`
+### 6. Files to Create (Tracked — Đường dẫn từ root; dự kiến cho Step 02 sau khi được duyệt)
 - `vov_data_analysis/pipeline.py`
-- `tests/analysis/test_category_audit.py`
+- `vov_data_analysis/report.py`
+- `tests/analysis/test_pipeline_and_cli.py`
+- `tests/analysis/test_visualization_and_report.py`
 
 ### 6b. Local Output Only & Read-Only
-- **Local Output Only (khi được yêu cầu chạy Gate 1 cục bộ):** `artifacts/reports/eda_gate1_category/tables/category_probe_structure.csv`, `artifacts/reports/eda_gate1_category/tables/category_distribution.csv`, `artifacts/reports/eda_gate1_category/eda_summary.json`, `artifacts/reports/eda_gate1_category/run_metadata.json`, `artifacts/reports/eda_gate1_category/eda_manifest.json`, `artifacts/reports/eda_gate1_category/manual_review/`
-- **Read-Only (Cấm sửa):** `vov_data_collector/data/manifest.jsonl`, `data/processed/records_v1.jsonl`, `data/processed/preprocessing_summary.json`
+- **Local Output Only:** Không chạy trên dữ liệu VOV thật tại Step 02 (mọi kiểm thử ghi vào `tmp_path`).
+- **Read-Only (Cấm sửa):** `vov_data_collector/data/**`, `data/processed/records_v1.jsonl`, `data/processed/preprocessing_summary.json`, `data/interim/records_interim.meta.json`, và toàn bộ tệp Step 01 đã nghiệm thu (`vov_data_analysis/__init__.py`, `config.py`, `schemas.py`, `loader.py`, `configs/analysis.example.yaml`, `schemas/eda_report.schema.json`, `tests/analysis/test_config.py`, `test_schemas.py`, `test_loader.py`).
 
-### 7. Files to Modify (Tracked — Đường dẫn từ root)
+### 7. Files to Modify (Tracked — Đường dẫn từ root; dự kiến cho Step 02 sau khi được duyệt)
 - `scripts/run_eda.py`
 - `vov_data_analysis/README.md`
 
-### 7b. Conditional Files to Modify (Chỉ cập nhật khi thỏa đủ điều kiện Gate)
-- `research/experiment_log.md` — **CHỈ** được phép cập nhật khi thỏa đồng thời 3 điều kiện: (1) đã có kết quả chạy cục bộ thực tế, (2) người dùng đã xác nhận kết luận Decision Gate 1, và (3) có yêu cầu ghi nhận kết quả. Tuyệt đối không cập nhật chỉ vì synthetic tests pass.
-
 ### 8. Implementation Details
-- **Phân tách 6 trạng thái (`CategoryAuditStatus`):**
-  1. `not_probed`: không bật probe và `existing_category_enabled=false`.
-  2. `manifest_missing`: bật probe nhưng không tìm thấy `manifest.jsonl` cục bộ.
-  3. `candidate_found`: đã probe `visible_cells` và phát hiện cột có khả năng chứa nhãn theo tín hiệu cấu trúc, nhưng chưa xác nhận được ý nghĩa thực tế hoặc chất lượng nhãn.
-  4. `confirmed_unavailable_in_source`: đọc read-only `manifest.jsonl` qua `load_manifest_records()`, tổng hợp cấu trúc ẩn danh theo `cell_index`/`line_index` (số bản ghi có cột, tỷ lệ nhiều dòng `\n`, tỷ lệ rỗng, cardinality, độ dài min/median/max — **tuyệt đối không** xuất text thô), xác nhận nguồn không có cột danh mục dùng được → đặt audit nhãn cũ là **`N/A`** và đề xuất thu hẹp `RQ1`.
-  5. `available_low_quality`: khi `existing_category_enabled=true`, đã trích xuất nhưng độ phủ thấp, mất cân bằng cực đoan hoặc nhiễu/mâu thuẫn nội cụm cao.
-  6. `available_usable`: khi `existing_category_enabled=true`, tính coverage, phân bố lớp, imbalance ratio, Gini, long-tail, độ nhất quán nội cụm **trên chính xác cùng một tập `eligible_labeled_multi_clusters`** (mẫu số `== 0` trả `None`), và trích mẫu phân tầng vào `manual_review/` (`RQ1`).
-- **Tích hợp CLI/Pipeline tối thiểu:** `pipeline.py` đăng ký `category_audit`, dùng `corpus.dataframe_copy()`, và xuất bảng + `eda_summary.json` + `eda_manifest.json` với `technical_status="partial"`, `review_status="pending_human_review"` vào thư mục riêng `artifacts/reports/eda_gate1_category/`.
+- **Phân tách 7 module hoạt động vs 8 bản ghi schema Step 01:**
+  - `pipeline.py` khai báo `ACTIVE_ANALYSIS_MODULES = ("corpus_stats", "transcript_stats", "token_analysis", "audio_stats", "dedup_audit", "asr_analysis", "topic_discovery")` (7 module) và `EXCLUDED_SCOPE_MODULES = ("category_audit",)`.
+  - Không đăng ký `category_audit` vào registry module có thể chạy. Tự động loại `category_audit` khỏi lựa chọn mặc định ngay cả khi `configs/analysis.example.yaml` hoặc cấu hình cũ đặt `enabled_modules.category_audit: true` (và không đọc/probe `manifest.jsonl`).
+  - Nếu người dùng truyền tường minh `--modules category_audit` (hoặc bất kỳ tên không hợp lệ nào), CLI/pipeline **từ chối ngay trước I/O** (trước khi gọi `load_verified_corpus()`) với thông báo rõ ràng và mã thoát `2`.
+  - Khi sinh `RunMetadata` và `EdaSummaryReport`: ghi bản ghi tương thích cố định cho `category_audit` trong `module_executions` với `status=ModuleRunState.SKIPPED` (`"skipped"`), `duration_sec=None`, `reason="excluded_by_project_scope"`, `resource_fingerprints={}`, và giữ `EdaSummaryReport.category_audit = None` (không khởi tạo `CategoryAuditResult` giả; không đưa `"N/A"`, `"pending"` hay `"excluded_by_project_scope"` vào các Enum không cho phép). Các module hoạt động chưa chọn/chưa triển khai ghi `status=ModuleRunState.NOT_RUN` (`"not_run"`), `duration_sec=None`, kèm `reason`.
+- **Không tạo module demo & Không xuất báo cáo rỗng:** Ở Step 02 chưa có module phân tích thật nào được đăng ký trong registry sản phẩm; khi chạy chế độ thực thi (không truyền `--validate-config`/`--verify-inputs`/`--dry-run`) mà không có module hoạt động khả dụng nào, CLI báo rõ cho người dùng và **không** xuất bộ báo cáo rỗng như thành công. Đường chạy khung điều phối đầy đủ được kiểm chứng bằng **test double** truyền qua tham số kiểm thử nội bộ trong `tests/analysis/` trên dữ liệu synthetic ở `tmp_path`.
+- **Nạp dữ liệu 1 lần & Cô lập:** Gọi `load_verified_corpus()` đúng 1 lần cho mỗi lượt chạy; truyền `corpus.dataframe_copy()` cho từng module để đảm bảo tính cô lập.
+- **Xuất partial nguyên tử & Manifest ghi cuối (`report.py`):**
+  - Khi chạy tập con module (hoặc qua test double tại Step 02), luôn gán `technical_status="partial"` và `review_status="pending_human_review"`.
+  - Ghi mọi bảng CSV, `manual_review/` (nếu có — luôn gắn `sensitivity="local_only_sensitive"`), `eda_summary.json` và `run_metadata.json` qua tệp tạm `.tmp` rồi `os.replace`.
+  - Tính SHA-256 và byte size thực trên đĩa của tất cả artifact vừa ghi, rồi mới ghi **`eda_manifest.json` sau cùng**.
+  - Kiểm tra chống ghi đè: nếu `output_dir` đã chứa `eda_manifest.json` hợp lệ và `force_overwrite=False`, từ chối ghi đè (`ReportExportError`, mã thoát `1`).
+  - Xử lý lỗi ghi giữa chừng / gián đoạn: chuẩn bị/ghi tạm vào staging hoặc `.tmp` trước khi thay thế đích; nếu thất bại giữa chừng, dọn tệp tạm và **bảo toàn nguyên vẹn** bộ artifact hợp lệ cũ (nếu có).
 
 ### 9. Input / Output
-- **Input:** `LoadedCorpus`, `AnalysisConfig`, tùy chọn read-only `manifest.jsonl`.
-- **Output:** `CategoryAuditOutput` (`result: CategoryAuditResult`, `probe_structure_df`, `category_distribution_df`, `manual_review_tables`, `resource_fingerprints`).
+- **Input:** `AnalysisConfig`, cờ CLI (`--modules`, `--force-overwrite`, `--validate-config`, `--verify-inputs`, `--dry-run`, `--output-dir`, `--allow-trial-input`), `LoadedCorpus` (nạp 1 lần).
+- **Output:** `EdaPipelineRunResult`, `EdaSummaryReport` (`technical_status="partial"`, `review_status="pending_human_review"`), `RunMetadata`, `EdaOutputManifest`, bảng CSV/JSON trong `tmp_path` (khi test).
 
 ### 10. Edge Cases
-- `manifest.jsonl` không tồn tại trên môi trường chỉ có `records_v1.jsonl` → trả `manifest_missing`, không crash.
-- Tập cụm nhiều thành viên đủ nhãn có kích thước `0` → `intra_cluster_consistency = None` (mẫu số `0`).
-- Độ dài mảng `visible_cells` khác nhau giữa các bản ghi hoặc ô gộp `tiêu đề\nchuyên mục`.
+- YAML Step 01 bật `enabled_modules.category_audit: true` và `category_audit.probe_manifest_visible_cells: true` → tuyệt đối không probe `manifest.jsonl`, không báo lỗi thiếu `manifest.jsonl`.
+- `--modules category_audit` hoặc `--modules unknown_mod` → từ chối ngay trước I/O (không đọc `records_v1.jsonl`), mã thoát `2`.
+- Chạy thực thi ở Step 02 khi chưa có module thật nào triển khai → báo rõ chưa có module hoạt động khả dụng, không xuất bộ báo cáo rỗng với mã `0`.
+- Lỗi ghi giữa chừng (disk/OS error mô phỏng) khi đã có output hợp lệ trước đó → output cũ vẫn toàn vẹn 100%, không tạo `eda_manifest.json` nửa vời.
+- Tránh rò rỉ PII, `title`, `local_key`, `local_path` hoặc transcript vào `eda_summary.json`, `run_metadata.json`, `eda_manifest.json` và log CLI.
 
 ### 11. Testing Plan
-- Test đủ **6 trạng thái** (`not_probed`, `manifest_missing`, `candidate_found`, `confirmed_unavailable_in_source`, `available_low_quality`, `available_usable`) trên `manifest_sample.jsonl` tổng hợp và `tmp_path`.
-- Xác nhận không rò rỉ chuỗi chữ `visible_cells` vào JSON/CSV công khai.
-- Test tính `intra_cluster_consistency` khi có cụm bị thiếu nhãn 1 phần (bảo đảm tử số và mẫu số dùng chung đúng tập cụm đủ nhãn) và khi mẫu số `0` trả `None`.
-- Test chạy `scripts/run_eda.py --modules category_audit --output-dir <tmp>` trên dữ liệu synthetic.
+- `test_pipeline_and_cli.py` (tạo ở Step 02 — synthetic offline trong `tmp_path`):
+  1. YAML Step 01 bật `category_audit: true` & `probe_manifest_visible_cells: true` vẫn không probe/đọc `manifest.jsonl` (kể cả khi `manifest.jsonl` không tồn tại).
+  2. CLI từ chối `--modules category_audit` (và tên lạ) **trước I/O** (xác nhận `load_verified_corpus` không được gọi, exit code `2`).
+  3. Kiểm tra chỉ gọi `load_verified_corpus()` **đúng 1 lần** dù chạy nhiều module test double.
+  4. Đường chạy `partial` hợp lệ với test double trên synthetic corpus: xuất `eda_summary.json` (`technical_status="partial"`, `review_status="pending_human_review"`), `run_metadata.json`, `eda_manifest.json`, kiểm chứng phân biệt **7 module hoạt động** vs **8 bản ghi tương thích** (`category_audit` có `status="skipped"`, `reason="excluded_by_project_scope"`, `category_audit=None`; các module hoạt động chưa chạy là `not_run` kèm `reason`).
+  5. Không rò rỉ PII/transcript/path cá nhân vào output công khai hay thông báo CLI.
+  6. Chạy CLI thực thi khi chưa có module hoạt động khả dụng báo rõ trạng thái và không xuất bộ báo cáo rỗng như thành công.
+  7. Bảo toàn toàn bộ chế độ Step 01 (`--help`, `--validate-config`, `--verify-inputs`, `--dry-run`, mã thoát `0`/`1`/`2`).
+- `test_visualization_and_report.py` (tạo ở Step 02 — phần partial report & manifest):
+  1. Ghi nguyên tử CSV/JSON/`manual_review/` (`sensitivity="local_only_sensitive"`), ghi `eda_manifest.json` **cuối cùng** kèm SHA-256 và `resource_fingerprints` khớp 100%.
+  2. Chống ghi đè khi thư mục đã có `eda_manifest.json` hợp lệ và chưa bật `--force-overwrite`; cho phép khi bật `--force-overwrite`.
+  3. Mô phỏng lỗi ghi giữa chừng (`OSError`/exception trong lúc xuất) → kiểm chứng bộ artifact hợp lệ cũ trước đó được **bảo toàn nguyên vẹn**, không bị ghi đè hay hỏng manifest.
 
 ### 12. Validation Commands
 ```powershell
-# Lệnh test tự động bắt buộc (synthetic offline):
-.\.venv\Scripts\python.exe -m pytest tests/analysis/test_category_audit.py -v --basetemp=.pytest_cache/tmp
+.\.venv\Scripts\python.exe -m pytest tests/analysis/ -v --basetemp=.pytest_cache/tmp
+.\.venv\Scripts\python.exe scripts/run_eda.py --help
 .\.venv\Scripts\python.exe -m ruff check vov_data_analysis scripts tests/analysis
-
-# Lệnh chạy Gate 1 cục bộ trên dữ liệu thật (CHỈ chạy khi được yêu cầu):
-.\.venv\Scripts\python.exe scripts/run_eda.py --modules category_audit --output-dir artifacts/reports/eda_gate1_category
+.\.venv\Scripts\python.exe -m ruff format --check vov_data_analysis scripts tests/analysis
 ```
 
 ### 13. Expected Artifacts
-- `category_audit.py`, khung chạy `pipeline.py`/`report.py`/`run_eda.py` cho `--modules`.
-- *(Chỉ khi chạy Gate 1 cục bộ)* Bộ CSV & manifest tại `artifacts/reports/eda_gate1_category/`.
+- `vov_data_analysis/pipeline.py`, `vov_data_analysis/report.py`, `scripts/run_eda.py` (`--modules`, `--force-overwrite`), `tests/analysis/test_pipeline_and_cli.py`, `tests/analysis/test_visualization_and_report.py`.
 
 ### 14. Acceptance Criteria
-- Test tự động pass 100% ở trạng thái synthetic offline (`technical_status` đạt chuẩn).
-- **Trạng thái Gate 1:** giữ **`pending`** nếu chỉ mới chạy synthetic test; chỉ đánh dấu đã chốt khi người dùng chạy lệnh Gate 1 trên `manifest.jsonl` thật và ghi kết luận vào `research/experiment_log.md`.
+- Toàn bộ tests Step 01 + Step 02 pass 100% offline trên dữ liệu synthetic; `ruff check` & `ruff format --check` sạch 0 lỗi.
+- Khung `pipeline.py` & `report.py` xử lý đúng 7 module hoạt động / 8 bản ghi tương thích, từ chối `category_audit` trước I/O, không tạo module demo sản phẩm và bảo toàn đầu ra cũ khi lỗi ghi giữa chừng.
+- **Chưa** chạy EDA trên dữ liệu VOV thật; giữ nguyên Gate 1 đóng (`N/A`) và Gates 2–4 `pending`.
 
-### 15. Human Review (**Decision Gate 1**)
-- **Người duyệt:** Chủ dự án / Tech Lead; **nơi ghi kết luận:** `research/experiment_log.md` (`EXP-YYYY-NNN`).
-- **Đọc trực tiếp:** `artifacts/reports/eda_gate1_category/tables/category_probe_structure.csv` (hoặc `category_distribution.csv`).
-- **Quyết định bắt buộc trước khi khóa snapshot cho Gate 2:**
-  - *Phương án A:* Có cột chuyên mục → cấu hình `existing_category` trong `configs/preprocessing.local.yaml` và chạy lại Phase 02 **`fresh` (`Step 2→7`, không dùng `--from-interim`)** vì `compute_extraction_config_fingerprint()` thay đổi.
-  - *Phương án B:* Không có/quá nhiễu → giữ `existing_category_enabled=false`, đánh dấu audit nhãn cũ là `N/A` và thu hẹp `RQ1`.
+### 15. Human Review
+- Tech Lead / Chủ dự án rà soát hợp đồng `pipeline.py`, `report.py`, xử lý tương thích Step 01 và bộ test offline trước khi chuyển sang Step 03 (`dedup_audit`, Decision Gate 2).
 
 ### 16. Risks & Mitigation
-- *Rủi ro:* Hiểu nhầm `--from-interim` lấy lại được `existing_category` hoặc dùng test synthetic để tự phê duyệt Gate 1. *Giảm thiểu:* Bắt buộc chạy `fresh` nếu chọn Phương án A và mặc định giữ Gate 1 `pending` nếu thiếu rà soát thật.
+- *Rủi ro:* Vô tình tạo module giả trong mã nguồn sản phẩm hoặc làm thay đổi hành vi CLI Step 01 (`--validate-config`, `--verify-inputs`, `--dry-run`). *Giảm thiểu:* Chỉ dùng test double tiêm trong `tests/analysis/` và chạy lại toàn bộ regression tests Step 01.
 
 ### 17. Dependencies for Next Step
-- Sau khi Decision Gate 1 được chốt (có rerun Phase 02 hay giữ nguyên `records_v1.jsonl`), mới chốt dữ liệu cho Step 03–08.
+- Bàn giao khung `pipeline.py` và `report.py` (partial publishing) sẵn sàng cho Step 03 (`--modules dedup_audit`) và các Step 04–08 nối thẳng vào mà không phải viết lại hạ tầng điều phối.
 
 ### 18. Suggested Git Commit Message
-`feat(analysis): implement phase 03 step 02 existing category probe and audit`
+`feat(analysis): implement phase 03 step 02 pipeline and partial report foundation`
 
 ---
 
 ## Step 03 — Deduplication Audit & Inter-Cluster Scan (**Decision Gate 2**)
 
 ### 1. Objective
-Triển khai `dedup_audit.py` và nối vào `pipeline.py`/`scripts/run_eda.py` để kiểm toán **100% toàn bộ `77` multi-record clusters (`119` cặp nội cụm theo baseline)**, tính dải rà soát `[0.75, tau_verify)`, phát hiện chaining và quét ứng viên nghi bỏ sót liên cụm cho **Gate 2** ngay cuối Step 03.
+Triển khai `dedup_audit.py` (module phân tích thực đầu tiên) và nối vào `pipeline.py`/`scripts/run_eda.py` để kiểm toán **100% toàn bộ `77` multi-record clusters (`119` cặp nội cụm theo baseline)**, tính dải rà soát `[0.75, tau_verify)`, phát hiện chaining và quét ứng viên nghi bỏ sót liên cụm cho **Gate 2** ngay cuối Step 03.
 
 ### 2. Why
-Phase 05 dựa hoàn toàn vào `duplicate_cluster_id` để chống rò rỉ dữ liệu giữa `Gold Train/Val/Test` và `Unlabeled Pool`. Phải kiểm toán sau khi Gate 1 đã khóa snapshot dữ liệu.
+Phase 05 dựa hoàn toàn vào `duplicate_cluster_id` để chống rò rỉ dữ liệu giữa `Gold Train/Val/Test` và `Unlabeled Pool`. Do Gate 1 đã đóng (`N/A`) và `existing_category_enabled=false` được giữ nguyên ở Phase 02, `dedup_audit` là Decision Gate sớm đầu tiên quyết định có giữ hay chỉnh tham số `deduplication.*` của Phase 02 trước khi chạy Topic Discovery (Step 08).
 
 ### 3. Prerequisites
-- Step 01 hoàn tất; **Decision Gate 1** phải được chốt trước khi khóa snapshot dữ liệu cho Step 03 chạy chính thức trên dữ liệu thật.
+- Step 01 đã nghiệm thu và Step 02 (`pipeline.py`, `report.py` foundation) đã hoàn thành. *(Không còn điều kiện chờ probe, rerun hay duyệt Gate 1).*
 
 ### 4. Scope
 - Triển khai `vov_data_analysis/dedup_audit.py`.
@@ -332,7 +343,7 @@ Phase 05 dựa hoàn toàn vào `duplicate_cluster_id` để chống rò rỉ d�
 .\.venv\Scripts\python.exe -m pytest tests/analysis/test_dedup_audit.py -v --basetemp=.pytest_cache/tmp
 .\.venv\Scripts\python.exe -m ruff check vov_data_analysis scripts tests/analysis
 
-# Lệnh chạy Gate 2 cục bộ trên dữ liệu thật (CHỈ chạy khi được yêu cầu và Gate 1 đã xong):
+# Lệnh chạy Gate 2 cục bộ trên dữ liệu thật (CHỈ chạy khi được yêu cầu):
 .\.venv\Scripts\python.exe scripts/run_eda.py --modules dedup_audit --output-dir artifacts/reports/eda_gate2_dedup
 ```
 
@@ -368,7 +379,7 @@ Triển khai `corpus_stats.py` phân tích ma trận hiện diện phương th�
 Cung cấp bảng thống kê nền chuẩn xác về mức độ thiếu dữ liệu trước khi chọn quy mô tập Gold/Silver (Phase 05) và định nghĩa ứng viên `INSUFFICIENT_INFORMATION` (Phase 04).
 
 ### 3. Prerequisites
-- Step 01 hoàn tất.
+- Step 01 (+ Revision 01) và Step 02 (hạ tầng `pipeline.py`, `report.py`) hoàn tất.
 
 ### 4. Scope
 - Triển khai `vov_data_analysis/corpus_stats.py` và `tests/analysis/test_corpus_stats.py`.
@@ -445,7 +456,7 @@ Triển khai `transcript_stats.py` (ký tự, whitespace units, từ tiếng Vi�
 Các Encoder có thông số khác biệt rõ rệt: **PhoBERT** (`vinai/phobert-base-v2`, `256` token, bắt buộc tách từ ngoài `pyvi`), **BamiBERT** (`Qualcomm-AI-Research/BamiBERT`, theo model card hỗ trợ tối đa **`2048` token**, đầu vào văn bản thô không cần tách từ ngoài), và **XLM-R** (`xlm-roberta-base`, `512` token, đối chứng). Cần đo chính xác tỷ lệ tràn và số chunk để chốt chiến lược cho **Gate 3** ở Phase 07 mà không nhầm giới hạn mô hình.
 
 ### 3. Prerequisites
-- Step 01 hoàn tất.
+- Step 01 (+ Revision 01) và Step 02 (hạ tầng `pipeline.py`, `report.py`) hoàn tất.
 
 ### 4. Scope
 - Triển khai `vov_data_analysis/transcript_stats.py` và `vov_data_analysis/token_analysis.py`.
@@ -541,7 +552,7 @@ Triển khai `audio_stats.py` đọc metadata & thời lượng toàn bộ tệp
 Kiểm tra độ khớp giữa độ dài âm thanh thực tế và transcript ASR (phát hiện các ca ASR nhận dạng sót nửa bài hoặc audio rỗng/hỏng header), đồng thời định lượng dữ liệu phục vụ hướng mở rộng đa phương thức.
 
 ### 3. Prerequisites
-- Step 01 hoàn tất (`mutagen` được cài trong `.venv/`).
+- Step 01 (+ Revision 01, `mutagen` được cài trong `.venv/`) và Step 02 (hạ tầng `pipeline.py`, `report.py`) hoàn tất.
 
 ### 4. Scope
 - Triển khai `vov_data_analysis/audio_stats.py` và `tests/analysis/test_audio_stats.py`.
@@ -620,7 +631,7 @@ Triển khai `asr_analysis.py` phân tích sai lệch giữa `original_text` và
 Xác lập baseline định lượng và định tính về tác động của nhiễu ASR trước khi thiết kế chiến lược tăng cường độ bền vững ở Phase 07–08 (`RQ5`), đồng thời phát hiện các template phát thanh gây nhiễu cho Topic Discovery (Step 08).
 
 ### 3. Prerequisites
-- Step 01 hoàn tất.
+- Step 01 (+ Revision 01) và Step 02 (hạ tầng `pipeline.py`, `report.py`) hoàn tất.
 
 ### 4. Scope
 - Triển khai `vov_data_analysis/asr_analysis.py` và `tests/analysis/test_asr_analysis.py`.
@@ -697,7 +708,7 @@ Triển khai `topic_discovery.py` chạy mô hình hóa chủ đề không giám
 Đảm bảo bộ chủ đề trong `vov_taxonomy/taxonomy.yaml` được đề xuất từ cấu trúc thực tế của kho dữ liệu VOV thay vì tự nghĩ ra danh mục chủ quan.
 
 ### 3. Prerequisites
-- Step 01 & Step 03 (Decision Gate 2 xác nhận cụm sạch trên dữ liệu thật khi chạy chính thức) hoàn tất; tham khảo kết quả template đã rà soát sạch PII từ Step 07.
+- Step 01 (+ Revision 01), Step 02 và Step 03 (Decision Gate 2 xác nhận cụm sạch trên dữ liệu thật khi chạy chính thức) hoàn tất; tham khảo kết quả template đã rà soát sạch PII từ Step 07.
 
 ### 4. Scope
 - Triển khai `vov_data_analysis/topic_discovery.py`.
@@ -771,7 +782,7 @@ Triển khai `topic_discovery.py` chạy mô hình hóa chủ đề không giám
 - *Rủi ro:* Khám phá chủ đề trên toàn bộ 2.521 cụm gây *conceptual leakage* nhẹ cho tập `Gold Test` về sau, hoặc nhầm lẫn biến nhóm với biến phân tầng. *Giảm thiểu:* Ghi nhận giới hạn này; chỉ diễn giải ở mức vĩ mô; ở Phase 05 dùng `duplicate_cluster_id` làm **biến nhóm (group key)** tách biệt hoàn toàn khỏi **biến phân tầng (stratification)**; không mang nhãn/từ khóa TF-IDF sang Phase 05–07.
 
 ### 17. Dependencies for Next Step
-- Toàn bộ 8 module phân tích đã nối vào `pipeline.py`/`report.py` và sẵn sàng cho Step 09 hoàn thiện biểu đồ, báo cáo Markdown đầy đủ & kiểm thử E2E.
+- Toàn bộ 7 module phân tích hoạt động đã nối vào `pipeline.py`/`report.py` (kèm bản ghi tương thích `category_audit="skipped"`) và sẵn sàng cho Step 09 hoàn thiện biểu đồ, báo cáo Markdown đầy đủ & kiểm thử E2E.
 
 ### 18. Suggested Git Commit Message
 `feat(analysis): implement phase 03 step 08 unsupervised topic discovery`
@@ -784,23 +795,21 @@ Triển khai `topic_discovery.py` chạy mô hình hóa chủ đề không giám
 Triển khai `visualization.py`, hoàn thiện đầy đủ `report.py` (báo cáo Markdown tiếng Việt, cơ chế kiểm định tái sử dụng `--report-only` nghiêm ngặt), `pipeline.py` và CLI `scripts/run_eda.py` để tạo trọn bộ `eda_summary.json`, `eda_report.md`, `tables/`, `figures/`, `manual_review/`, `run_metadata.json` và `eda_manifest.json`.
 
 ### 2. Why
-Hợp nhất toàn bộ 8 module phân tích thành quy trình E2E chuẩn hóa, trực quan hóa đầy đủ biểu đồ và khóa chặt an toàn tái sử dụng / chống gián đoạn trước khi chạy trên dữ liệu thật ở Step 10.
+Hợp nhất toàn bộ 7 module phân tích hoạt động thành quy trình E2E chuẩn hóa, trực quan hóa đầy đủ biểu đồ và khóa chặt an toàn tái sử dụng / chống gián đoạn trước khi chạy trên dữ liệu thật ở Step 10.
 
 ### 3. Prerequisites
 - Steps 01–08 hoàn tất và pass toàn bộ unit tests.
 
 ### 4. Scope
 - Triển khai `vov_data_analysis/visualization.py`.
-- Hoàn thiện `vov_data_analysis/report.py` (báo cáo tiếng Việt, tách `technical_status` vs `review_status`, kiểm định tái sử dụng 4 lớp), `vov_data_analysis/pipeline.py` (full DAG, `--dry-run`, `--report-only`) và `scripts/run_eda.py`.
-- Viết `tests/analysis/test_visualization_and_report.py` và `tests/analysis/test_pipeline_and_cli.py`.
+- Hoàn thiện `vov_data_analysis/report.py` (báo cáo tiếng Việt, tách `technical_status` vs `review_status`, kiểm định tái sử dụng 4 lớp), `vov_data_analysis/pipeline.py` (full DAG cho 7 module hoạt động + bản ghi tương thích `category_audit="skipped"`, `--dry-run`, `--report-only`) và `scripts/run_eda.py`.
+- Mở rộng `tests/analysis/test_visualization_and_report.py` (thêm biểu đồ, Markdown, `--report-only`) và `tests/analysis/test_pipeline_and_cli.py` (thêm E2E đầy đủ 7 module).
 
 ### 5. Out of Scope
 - Chưa viết 4 Jupyter notebooks và chưa chạy EDA chính thức trên kho VOV thật (thuộc Step 10).
 
 ### 6. Files to Create (Tracked — Đường dẫn từ root)
 - `vov_data_analysis/visualization.py`
-- `tests/analysis/test_visualization_and_report.py`
-- `tests/analysis/test_pipeline_and_cli.py`
 
 ### 6b. Local Output Only & Read-Only
 - **Local Output Only (E2E trên synthetic tmp_path trong test):** không ghi đè `artifacts/reports/eda_v1/` thật.
@@ -811,13 +820,15 @@ Hợp nhất toàn bộ 8 module phân tích thành quy trình E2E chuẩn hóa,
 - `vov_data_analysis/pipeline.py`
 - `scripts/run_eda.py`
 - `vov_data_analysis/README.md`
+- `tests/analysis/test_visualization_and_report.py`
+- `tests/analysis/test_pipeline_and_cli.py`
 
 ### 8. Implementation Details
 - `visualization.py`: Sinh 8 biểu đồ PNG 300 DPI với `matplotlib.use("Agg")`, font `DejaVu Sans`, đóng figure trong `finally`, ghi nguyên tử `.tmp` → `os.replace`.
 - `report.py`:
-  - Tạo `EdaSummaryReport` (tách `technical_status` vs `review_status="pending_human_review"`), `RunMetadata`, `eda_report.md` tiếng Việt (`[PRELIMINARY / EXPERIMENTAL]` cho các ngưỡng heuristic), ghi vào thư mục làm việc/staging riêng và **chỉ xuất `eda_manifest.json` với `technical_status="complete"` sau khi xác minh toàn bộ file đầu ra khớp SHA-256**.
-  - Kiểm định tái sử dụng (`verify_eda_outputs` / `--report-only`): kiểm tra đủ (1) `eda_manifest.json` & checksum mọi artifact đầu ra, (2) `InputFingerprints`, (3) `config_snapshot_sha256`, và (4) `resource_fingerprints` từng module (tokenizer cục bộ, file stopwords/templates, manifest). **Từ chối gộp/tái dùng** nếu có bất kỳ thay đổi nào dù `records_v1.jsonl` giữ nguyên.
-- `pipeline.py`: Chạy theo DAG với `corpus.dataframe_copy()`, đo thời gian từng module, hỗ trợ `--modules`, `--dry-run`, `--report-only --from-artifacts`.
+  - Tạo `EdaSummaryReport` (tách `technical_status` vs `review_status="pending_human_review"`), `RunMetadata`, `eda_report.md` tiếng Việt (`[PRELIMINARY / EXPERIMENTAL]` cho các ngưỡng heuristic), ghi vào thư mục làm việc/staging riêng và **chỉ xuất `eda_manifest.json` với `technical_status="complete"` sau khi xác minh toàn bộ file đầu ra khớp SHA-256** (đủ 7 module hoạt động `completed`/`skipped` + bản ghi tương thích `category_audit` là `skipped`, `reason="excluded_by_project_scope"`, `category_audit=None`).
+  - Kiểm định tái sử dụng (`verify_eda_outputs` / `--report-only`): kiểm tra đủ (1) `eda_manifest.json` & checksum mọi artifact đầu ra, (2) `InputFingerprints`, (3) `config_snapshot_sha256`, và (4) `resource_fingerprints` từng module hoạt động (tokenizer cục bộ, file stopwords/templates). **Từ chối gộp/tái dùng** nếu có bất kỳ thay đổi nào dù `records_v1.jsonl` giữ nguyên.
+- `pipeline.py`: Chạy theo DAG 7 module hoạt động với `corpus.dataframe_copy()`, đo thời gian từng module, hỗ trợ `--modules`, `--dry-run`, `--report-only --from-artifacts`.
 
 ### 9. Input / Output
 - **Input:** `AnalysisConfig`, cờ CLI.
@@ -829,8 +840,8 @@ Hợp nhất toàn bộ 8 module phân tích thành quy trình E2E chuẩn hóa,
 - Chạy đè lần 2 lên thư mục đã hoàn chỉnh không truyền `--force-overwrite` → dừng an toàn.
 
 ### 11. Testing Plan
-- `test_visualization_and_report.py`: kiểm tra tạo đủ PNG không rỗng, `EdaSummaryReport` pass `eda_report.schema.json`, `verify_eda_outputs()` phát hiện sửa 1 byte trên CSV/JSON, chặn ghi đè khi chưa `--force-overwrite`, test **gián đoạn ghi (`interrupted`)**, trạng thái **`partial`**, và **từ chối `--report-only` khi đổi tham số config, đổi tokenizer spec hoặc đổi nội dung file stopwords dù `records_v1.jsonl` không đổi**.
-- `test_pipeline_and_cli.py`: E2E trên `tmp_repo` tổng hợp đủ các chế độ (`--help`, `--validate-config`, `--verify-inputs`, `--dry-run`, full run, `--modules` partial, `--report-only`, lỗi checksum lệch).
+- `test_visualization_and_report.py` *(mở rộng từ Step 02)*: bổ sung kiểm tra tạo đủ PNG không rò bộ nhớ, `eda_report.md`, `EdaSummaryReport` pass `eda_report.schema.json`, `verify_eda_outputs()` phát hiện sửa 1 byte trên CSV/JSON, và **từ chối `--report-only` khi đổi tham số config, đổi tokenizer spec hoặc đổi nội dung file stopwords dù `records_v1.jsonl` không đổi** (bên cạnh các test partial/overwrite/gián đoạn đã có ở Step 02).
+- `test_pipeline_and_cli.py` *(mở rộng từ Step 02)*: bổ sung E2E trên `tmp_repo` tổng hợp đầy đủ 7 module hoạt động + bản ghi tương thích `category_audit="skipped"`, `--report-only`, lỗi checksum lệch (bên cạnh các test Step 02).
 
 ### 12. Validation Commands
 ```powershell
@@ -863,7 +874,7 @@ Hợp nhất toàn bộ 8 module phân tích thành quy trình E2E chuẩn hóa,
 ## Step 10 — Interactive Notebooks, Official Local EDA Run & Documentation Sync
 
 ### 1. Objective
-Xây dựng 4 Jupyter Notebooks chuẩn sạch (`notebooks/01..04`), kiểm thử vệ sinh notebook tự động, thực thi EDA chính thức trên dữ liệu VOV cục bộ (`2.611` bản ghi — **chỉ khi được yêu cầu**), đối chiếu & chốt toàn bộ 4 Decision Gates với sự rà soát của người dùng (Notebook 04 diễn giải bổ sung cho Gate 4 trên **đúng cùng phiên bản dữ liệu & cấu hình**), và đồng bộ tài liệu dự án (`research/experiment_log.md`, `research/roadmap.md`, `README.md`, kiểm tra đồng bộ `AGENTS.md` và `research/methodology.md`).
+Xây dựng 4 Jupyter Notebooks chuẩn sạch (`notebooks/01..04`, với notebook 03 là `03_dedup_audit.ipynb`), kiểm thử vệ sinh notebook tự động, thực thi EDA chính thức trên dữ liệu VOV cục bộ (`2.611` bản ghi — **chỉ khi được yêu cầu**), đối chiếu & chốt **3 Decision Gates hiệu lực (Gates 2, 3, 4; ghi nhận Gate 1 đã đóng — `N/A — chủ dự án loại nhãn cũ khỏi phạm vi, chưa khảo sát nguồn`)** với sự rà soát của người dùng (Notebook 04 diễn giải bổ sung cho Gate 4 trên **đúng cùng phiên bản dữ liệu & cấu hình**), và đồng bộ tài liệu dự án (`research/experiment_log.md`, `research/roadmap.md`, `README.md`, kiểm tra đồng bộ `research/research_questions.md`, `research/literature_review.md`, `research/methodology.md`, `AGENTS.md`).
 
 ### 2. Why
 Biến kết quả tính toán thành báo cáo nghiên cứu có diễn giải của con người và bằng chứng thực nghiệm sẵn sàng chuyển sang **Phase 04 (`vov_taxonomy`)** và **Phase 05 (`vov_dataset`)**, đồng thời bảo đảm không có sự lệch pha giữa code thực tế và tài liệu dự án.
@@ -875,10 +886,10 @@ Biến kết quả tính toán thành báo cáo nghiên cứu có diễn giải 
 - Tạo 4 notebooks trong `notebooks/` gọi thẳng module `vov_data_analysis.*`.
 - Tạo `tests/analysis/test_notebook_hygiene.py`.
 - Chạy `scripts/run_eda.py` trên dữ liệu cục bộ (`artifacts/reports/eda_v1/` — chỉ khi được yêu cầu).
-- Thực hiện Human Review cho 4 Decision Gates và kiểm chứng Notebook 04 đọc đúng phiên bản dữ liệu/cấu hình đã chạy ở Step 08/10.
+- Thực hiện Human Review cho 3 Decision Gates hiệu lực (Gates 2, 3, 4) + rà soát mẫu ASR và kiểm chứng Notebook 04 đọc đúng phiên bản dữ liệu/cấu hình đã chạy ở Step 08/10.
 - Xóa toàn bộ cell outputs của 4 notebooks trước khi chốt.
 - Cập nhật `notebooks/README.md`, `vov_data_analysis/README.md`, `README.md`, `research/roadmap.md`, `research/experiment_log.md` (chọn mã `EXP-YYYY-NNN` theo đúng quy ước và **thời điểm chạy thật**, không ghi transcript thật hay tên riêng PII).
-- Kiểm tra rà soát trạng thái cũ/lệch pha ở `research/methodology.md` và `AGENTS.md` (nếu cần cập nhật `AGENTS.md`, báo và xin duyệt phần mở rộng trước khi sửa).
+- Kiểm tra rà soát trạng thái/tham chiếu nhãn cũ ở `research/research_questions.md`, `research/literature_review.md`, `research/methodology.md`, `vov_taxonomy/taxonomy.yaml` và `AGENTS.md` (xin duyệt trước khi sửa `AGENTS.md` hoặc các tài liệu ngoài phạm vi nếu có chỉnh sửa).
 
 ### 5. Out of Scope
 - Không chốt `vov_taxonomy/taxonomy.yaml` (thuộc Phase 04); không gán nhãn Gold/Silver (thuộc Phase 05); không ghi nội dung chứa PII/tên riêng vào tài liệu Git.
@@ -886,13 +897,13 @@ Biến kết quả tính toán thành báo cáo nghiên cứu có diễn giải 
 ### 6. Files to Create (Tracked — Đường dẫn từ root)
 - `notebooks/01_corpus_overview.ipynb`
 - `notebooks/02_transcript_length_and_asr_quality.ipynb`
-- `notebooks/03_dedup_and_category_audit.ipynb`
+- `notebooks/03_dedup_audit.ipynb`
 - `notebooks/04_topic_discovery.ipynb`
 - `tests/analysis/test_notebook_hygiene.py`
 
 ### 6b. Local Output Only & Read-Only
 - **Local Output Only (chạy chính thức cục bộ):** `artifacts/reports/eda_v1/eda_summary.json`, `artifacts/reports/eda_v1/eda_report.md`, `artifacts/reports/eda_v1/run_metadata.json`, `artifacts/reports/eda_v1/eda_manifest.json`, `artifacts/reports/eda_v1/tables/*.csv` *(local only)*, `artifacts/reports/eda_v1/figures/*.png` *(local only)*, `artifacts/reports/eda_v1/manual_review/*` *(local only)*
-- **Read-Only (Cấm sửa):** `vov_data_collector/data/**`, `data/processed/records_v1.jsonl` (trừ trường hợp Gate 1/2 có quyết định rerun Phase 02 riêng)
+- **Read-Only (Cấm sửa):** `vov_data_collector/data/**`, `data/processed/records_v1.jsonl` (trừ trường hợp Gate 2 có quyết định rerun Phase 02 `--from-interim` riêng cho `deduplication.*`)
 
 ### 7. Files to Modify (Tracked — Đường dẫn từ root)
 - `notebooks/README.md`
@@ -900,8 +911,8 @@ Biến kết quả tính toán thành báo cáo nghiên cứu có diễn giải 
 - `README.md`
 - `research/roadmap.md`
 - `research/experiment_log.md`
-- `research/methodology.md` *(nếu kiểm tra thấy nội dung trạng thái/kế hoạch Phase 03 đã cũ)*
-- `AGENTS.md` *(chỉ kiểm tra đồng bộ mục Current Development Progress và xin duyệt trước khi sửa nếu có chỉnh sửa)*
+- `research/research_questions.md`, `research/literature_review.md`, `research/methodology.md` *(nếu kiểm tra cần đồng bộ quyết định loại nhãn cũ & trạng thái Phase 03)*
+- `AGENTS.md` *(chỉ kiểm tra đồng bộ mục Current Development Progress / mô tả Phase 03 và xin duyệt trước khi sửa nếu có chỉnh sửa)*
 
 ### 8. Implementation Details
 - Mỗi notebook chỉ chứa cell Markdown giải thích câu hỏi/diễn giải + cell Python ngắn gọi hàm `vov_data_analysis.*` và hiển thị bảng/biểu đồ từ `artifacts/reports/eda_v1/`.
@@ -939,7 +950,7 @@ git check-ignore -v artifacts/reports/eda_v1/ configs/analysis.local.yaml
 - Toàn bộ checklist nghiệm thu cuối Phase 03 bên dưới đạt 100% (tách bạch `technical_status == "complete"` với `review_status == "approved"` sau khi hoàn tất Human Review).
 
 ### 15. Human Review
-- Nghiệm thu toàn bộ kết quả thực tế tại `artifacts/reports/eda_v1/eda_report.md` + `manual_review/` (bảo vệ PII/tên riêng) và chốt bằng văn bản toàn bộ 4 Decision Gates trước khi chuyển sang Phase 04.
+- Nghiệm thu toàn bộ kết quả thực tế tại `artifacts/reports/eda_v1/eda_report.md` + `manual_review/` (bảo vệ PII/tên riêng) và chốt bằng văn bản **3 Decision Gates hiệu lực (Gates 2, 3, 4; ghi nhận Gate 1 đóng — `N/A`)** trước khi chuyển sang Phase 04.
 
 ### 16. Risks & Mitigation
 - *Rủi ro:* Quên xóa cell output chứa transcript thật trong `.ipynb` trước khi commit. *Giảm thiểu:* Bắt buộc `test_notebook_hygiene.py` fail ngay nếu còn `outputs`, kiểm tra sạch PII trước khi cập nhật `experiment_log.md`, và giữ trạng thái Gate `pending` nếu thiếu rà soát dữ liệu thật.
@@ -954,8 +965,8 @@ git check-ignore -v artifacts/reports/eda_v1/ configs/analysis.local.yaml
 
 ## 3. Bảng Theo dõi Tiến độ Triển khai (Markdown Checklist)
 
-- [ ] **Step 01:** Foundation, Configuration, Schemas, Verified Data Loader & CLI Base
-- [ ] **Step 02:** Existing Category Feasibility Probe & Incremental Gate 1 Execution (**Decision Gate 1**)
+- [x] **Step 01:** Foundation, Configuration, Schemas, Verified Data Loader & CLI Base *(Đã nghiệm thu kỹ thuật synthetic offline + Revision 01)*
+- [ ] **Step 02:** Pipeline & Partial Report Foundation *(Gate 1 đóng: `N/A — chủ dự án loại nhãn cũ khỏi phạm vi, chưa khảo sát nguồn`)*
 - [ ] **Step 03:** Deduplication Audit & Inter-Cluster Scan (**Decision Gate 2**)
 - [ ] **Step 04:** Corpus Statistics, Missingness & Eligibility Analysis
 - [ ] **Step 05:** Transcript Length & Extensible Multi-Tokenizer Analysis (**Decision Gate 3**)
@@ -971,8 +982,8 @@ git check-ignore -v artifacts/reports/eda_v1/ configs/analysis.local.yaml
 
 - [ ] Toàn bộ test tự động (`pytest tests/analysis/` và `pytest tests/preprocessing/`) đạt 100% trên dữ liệu tổng hợp, offline, không dùng dữ liệu VOV thật (`technical_status` của code & tests).
 - [ ] `ruff check` và `ruff format --check` sạch 0 lỗi; `python -W error::RuntimeWarning -m vov_data_analysis.schemas` thoát mã 0.
-- [ ] Đã chạy `scripts/run_eda.py` thành công trên `2.611` bản ghi cục bộ khi được yêu cầu (`technical_status == "complete"`), `verify_eda_outputs()` xác minh toàn vẹn checksum mọi artifact, config snapshot và resource fingerprints trong `artifacts/reports/eda_v1/`.
-- [ ] Đã chốt rõ bằng văn bản (`review_status == "approved"`) cả **4 Decision Gates** trên dữ liệu thật: (1) Gate 1 `existing_category` (khóa trước Gate 2); (2) Gate 2 ngưỡng dedup (sau rà soát 100% hợp `size=8`, `size=4`, `5` cụm `size=3`, `10` cụm `near` & liên cụm `[0.75, tau_verify)` / `>= tau_verify`); (3) Gate 3 chiến lược chunking dựa trên exact tokenizer cho PhoBERT `256` / BamiBERT `2048` (+ XLM-R `512` đối chứng); (4) Gate 4 danh sách chủ đề ứng viên (đọc CSV ở Step 08 và đối chiếu đúng phiên bản qua Notebook 04 ở Step 10).
-- [ ] Toàn bộ 4 file `.ipynb` đã được xóa sạch cell outputs/metadata nhạy cảm (pass `test_notebook_hygiene.py`).
-- [ ] `vov_data_collector/data/` và `data/processed/records_v1.jsonl` (trừ trường hợp Gate 1/2 có quyết định rerun Phase 02 riêng) không bị chỉnh sửa ngoài ý muốn.
-- [ ] `vov_data_analysis/README.md`, `notebooks/README.md`, `README.md`, `research/roadmap.md`, `research/experiment_log.md` (mã `EXP-YYYY-NNN` theo ngày chạy thật), và đồng bộ kiểm tra `research/methodology.md`, `AGENTS.md` đã được cập nhật số liệu tổng hợp đã kiểm chứng sạch PII.
+- [ ] Đã chạy `scripts/run_eda.py` thành công trên `2.611` bản ghi cục bộ khi được yêu cầu (`technical_status == "complete"`), `verify_eda_outputs()` xác minh toàn vẹn checksum mọi artifact, config snapshot và resource fingerprints trong `artifacts/reports/eda_v1/` (với 7 module hoạt động `completed`/`skipped` và bản ghi tương thích `category_audit="skipped"`, `reason="excluded_by_project_scope"`).
+- [ ] Đã chốt rõ bằng văn bản (`review_status == "approved"`) cả **3 Decision Gates hiệu lực** trên dữ liệu thật (và ghi nhận Gate 1 đã đóng do thay đổi phạm vi: `N/A — chủ dự án loại nhãn cũ khỏi phạm vi, chưa khảo sát nguồn`): (1) **Gate 2** ngưỡng dedup (sau rà soát 100% hợp `size=8`, `size=4`, `5` cụm `size=3`, `10` cụm `near` & liên cụm `[0.75, tau_verify)` / `>= tau_verify`); (2) **Gate 3** chiến lược chunking dựa trên exact tokenizer cho PhoBERT `256` / BamiBERT `2048` (+ XLM-R `512` đối chứng); (3) **Gate 4** danh sách chủ đề ứng viên (đọc CSV ở Step 08 và đối chiếu đúng phiên bản qua Notebook 04 ở Step 10).
+- [ ] Toàn bộ 4 file `.ipynb` (`01_corpus_overview.ipynb`, `02_transcript_length_and_asr_quality.ipynb`, `03_dedup_audit.ipynb`, `04_topic_discovery.ipynb`) đã được xóa sạch cell outputs/metadata nhạy cảm (pass `test_notebook_hygiene.py`).
+- [ ] `vov_data_collector/data/` và `data/processed/records_v1.jsonl` (trừ trường hợp Gate 2 có quyết định rerun Phase 02 `--from-interim` riêng cho `deduplication.*`) không bị chỉnh sửa ngoài ý muốn, và `existing_category_enabled=false` được giữ nguyên ở Phase 02.
+- [ ] `vov_data_analysis/README.md`, `notebooks/README.md`, `README.md`, `research/roadmap.md`, `research/experiment_log.md` (mã `EXP-YYYY-NNN` theo ngày chạy thật), và đồng bộ kiểm tra `research/research_questions.md`, `research/literature_review.md`, `research/methodology.md`, `AGENTS.md` đã được cập nhật số liệu tổng hợp đã kiểm chứng sạch PII.
