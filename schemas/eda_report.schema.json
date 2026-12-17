@@ -1,0 +1,1823 @@
+{
+  "$defs": {
+    "AsrAnalysisResult": {
+      "additionalProperties": false,
+      "description": "Hợp đồng kết quả của `asr_analysis.py` (tín hiệu rà soát nhiễu ASR vs biên tập).",
+      "properties": {
+        "cer_proxy_stats": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DistributionSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "cer_stratum_counts": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "title": "Cer Stratum Counts",
+          "type": "object"
+        },
+        "extreme_length_ratio_count": {
+          "minimum": 0,
+          "title": "Extreme Length Ratio Count",
+          "type": "integer"
+        },
+        "is_screening_signal_only": {
+          "const": true,
+          "default": true,
+          "title": "Is Screening Signal Only",
+          "type": "boolean"
+        },
+        "length_ratio_stats": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DistributionSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "non_vn_diff_median": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Non Vn Diff Median"
+        },
+        "paired_transcript_count": {
+          "minimum": 0,
+          "title": "Paired Transcript Count",
+          "type": "integer"
+        },
+        "repetition_diff_median": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Repetition Diff Median"
+        },
+        "template_candidate_count": {
+          "minimum": 0,
+          "title": "Template Candidate Count",
+          "type": "integer"
+        },
+        "wer_proxy_stats": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DistributionSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "paired_transcript_count",
+        "extreme_length_ratio_count",
+        "template_candidate_count"
+      ],
+      "title": "AsrAnalysisResult",
+      "type": "object"
+    },
+    "AudioStatsResult": {
+      "additionalProperties": false,
+      "description": "Hợp đồng kết quả của `audio_stats.py`.",
+      "properties": {
+        "cps_original_stats": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DistributionSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "duration_sec_stats": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DistributionSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "eligible_audio_count": {
+          "minimum": 0,
+          "title": "Eligible Audio Count",
+          "type": "integer"
+        },
+        "fallback_ffprobe_count": {
+          "minimum": 0,
+          "title": "Fallback Ffprobe Count",
+          "type": "integer"
+        },
+        "invalid_duration_count": {
+          "minimum": 0,
+          "title": "Invalid Duration Count",
+          "type": "integer"
+        },
+        "missing_or_ineligible_count": {
+          "minimum": 0,
+          "title": "Missing Or Ineligible Count",
+          "type": "integer"
+        },
+        "outlier_count": {
+          "minimum": 0,
+          "title": "Outlier Count",
+          "type": "integer"
+        },
+        "pearson_duration_char_r": {
+          "anyOf": [
+            {
+              "maximum": 1.0,
+              "minimum": -1.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Pearson Duration Char R"
+        },
+        "pearson_p_value": {
+          "anyOf": [
+            {
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Pearson P Value"
+        },
+        "probed_error_count": {
+          "minimum": 0,
+          "title": "Probed Error Count",
+          "type": "integer"
+        },
+        "probed_success_count": {
+          "minimum": 0,
+          "title": "Probed Success Count",
+          "type": "integer"
+        },
+        "spearman_duration_char_rho": {
+          "anyOf": [
+            {
+              "maximum": 1.0,
+              "minimum": -1.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Spearman Duration Char Rho"
+        },
+        "spearman_p_value": {
+          "anyOf": [
+            {
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Spearman P Value"
+        },
+        "wpm_original_stats": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DistributionSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "eligible_audio_count",
+        "probed_success_count",
+        "probed_error_count",
+        "missing_or_ineligible_count",
+        "fallback_ffprobe_count",
+        "invalid_duration_count",
+        "outlier_count"
+      ],
+      "title": "AudioStatsResult",
+      "type": "object"
+    },
+    "CategoryAuditResult": {
+      "additionalProperties": false,
+      "description": "Hợp đồng kết quả của `category_audit.py` (Decision Gate 1).",
+      "properties": {
+        "candidate_column_count": {
+          "minimum": 0,
+          "title": "Candidate Column Count",
+          "type": "integer"
+        },
+        "category_audit_status": {
+          "$ref": "#/$defs/CategoryAuditStatus"
+        },
+        "coverage_ratio": {
+          "anyOf": [
+            {
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Coverage Ratio"
+        },
+        "distinct_category_count": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Distinct Category Count"
+        },
+        "eligible_labeled_multi_cluster_count": {
+          "minimum": 0,
+          "title": "Eligible Labeled Multi Cluster Count",
+          "type": "integer"
+        },
+        "existing_category_enabled_phase02": {
+          "title": "Existing Category Enabled Phase02",
+          "type": "boolean"
+        },
+        "gini_coefficient": {
+          "anyOf": [
+            {
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Gini Coefficient"
+        },
+        "imbalance_ratio": {
+          "anyOf": [
+            {
+              "minimum": 1.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Imbalance Ratio"
+        },
+        "intra_cluster_consistency": {
+          "anyOf": [
+            {
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Intra Cluster Consistency"
+        },
+        "manifest_probed": {
+          "title": "Manifest Probed",
+          "type": "boolean"
+        },
+        "probe_record_count": {
+          "minimum": 0,
+          "title": "Probe Record Count",
+          "type": "integer"
+        },
+        "recommended_rq1_action": {
+          "title": "Recommended Rq1 Action",
+          "type": "string"
+        }
+      },
+      "required": [
+        "category_audit_status",
+        "existing_category_enabled_phase02",
+        "manifest_probed",
+        "probe_record_count",
+        "candidate_column_count",
+        "eligible_labeled_multi_cluster_count",
+        "recommended_rq1_action"
+      ],
+      "title": "CategoryAuditResult",
+      "type": "object"
+    },
+    "CategoryAuditStatus": {
+      "description": "6 trạng thái chuẩn hóa của bước khảo sát & kiểm toán danh mục hiện có (Gate 1).",
+      "enum": [
+        "not_probed",
+        "manifest_missing",
+        "candidate_found",
+        "confirmed_unavailable_in_source",
+        "available_low_quality",
+        "available_usable"
+      ],
+      "title": "CategoryAuditStatus",
+      "type": "string"
+    },
+    "CorpusStatsResult": {
+      "additionalProperties": false,
+      "description": "Hợp đồng kết quả của `corpus_stats.py` (phương thức, cờ chất lượng, eligibility).",
+      "properties": {
+        "collector_status_counts": {
+          "additionalProperties": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object"
+          },
+          "title": "Collector Status Counts",
+          "type": "object"
+        },
+        "eligibility_counts": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "title": "Eligibility Counts",
+          "type": "object"
+        },
+        "high_non_vn_unique_count": {
+          "minimum": 0,
+          "title": "High Non Vn Unique Count",
+          "type": "integer"
+        },
+        "modality_coverage_ratios": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "title": "Modality Coverage Ratios",
+          "type": "object"
+        },
+        "modality_presence_counts": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "title": "Modality Presence Counts",
+          "type": "object"
+        },
+        "quality_flag_cluster_counts": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "propertyNames": {
+            "$ref": "#/$defs/QualityFlag"
+          },
+          "title": "Quality Flag Cluster Counts",
+          "type": "object"
+        },
+        "quality_flag_counts": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "propertyNames": {
+            "$ref": "#/$defs/QualityFlag"
+          },
+          "title": "Quality Flag Counts",
+          "type": "object"
+        },
+        "text_usability_by_audio_counts": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "title": "Text Usability By Audio Counts",
+          "type": "object"
+        },
+        "too_short_unique_count": {
+          "minimum": 0,
+          "title": "Too Short Unique Count",
+          "type": "integer"
+        },
+        "total_clusters": {
+          "minimum": 0,
+          "title": "Total Clusters",
+          "type": "integer"
+        },
+        "total_records": {
+          "minimum": 0,
+          "title": "Total Records",
+          "type": "integer"
+        },
+        "unique_anomaly_union_count": {
+          "minimum": 0,
+          "title": "Unique Anomaly Union Count",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "total_records",
+        "total_clusters",
+        "too_short_unique_count",
+        "high_non_vn_unique_count",
+        "unique_anomaly_union_count"
+      ],
+      "title": "CorpusStatsResult",
+      "type": "object"
+    },
+    "DedupAuditResult": {
+      "additionalProperties": false,
+      "description": "Hợp đồng kết quả của `dedup_audit.py` (Decision Gate 2).",
+      "properties": {
+        "chaining_suspected_cluster_count": {
+          "minimum": 0,
+          "title": "Chaining Suspected Cluster Count",
+          "type": "integer"
+        },
+        "computed_inter_pairs": {
+          "minimum": 0,
+          "title": "Computed Inter Pairs",
+          "type": "integer"
+        },
+        "indel_pruned_pairs": {
+          "minimum": 0,
+          "title": "Indel Pruned Pairs",
+          "type": "integer"
+        },
+        "inter_coverage_ratio": {
+          "anyOf": [
+            {
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Inter Coverage Ratio"
+        },
+        "inter_scan_mode": {
+          "enum": [
+            "exact_full",
+            "sampled"
+          ],
+          "title": "Inter Scan Mode",
+          "type": "string"
+        },
+        "intercluster_cluster_count": {
+          "minimum": 0,
+          "title": "Intercluster Cluster Count",
+          "type": "integer"
+        },
+        "intercluster_variant_count": {
+          "minimum": 0,
+          "title": "Intercluster Variant Count",
+          "type": "integer"
+        },
+        "lower_band_pair_count": {
+          "minimum": 0,
+          "title": "Lower Band Pair Count",
+          "type": "integer"
+        },
+        "lsh_threshold_from_phase02": {
+          "exclusiveMinimum": 0.0,
+          "maximum": 1.0,
+          "title": "Lsh Threshold From Phase02",
+          "type": "number"
+        },
+        "mandatory_review_cluster_count": {
+          "minimum": 0,
+          "title": "Mandatory Review Cluster Count",
+          "type": "integer"
+        },
+        "review_lower_bound": {
+          "exclusiveMaximum": 1.0,
+          "exclusiveMinimum": 0.0,
+          "title": "Review Lower Bound",
+          "type": "number"
+        },
+        "suspected_missed_pair_count": {
+          "minimum": 0,
+          "title": "Suspected Missed Pair Count",
+          "type": "integer"
+        },
+        "tau_verify_from_phase02": {
+          "exclusiveMinimum": 0.0,
+          "maximum": 1.0,
+          "title": "Tau Verify From Phase02",
+          "type": "number"
+        },
+        "theoretical_inter_pairs": {
+          "minimum": 0,
+          "title": "Theoretical Inter Pairs",
+          "type": "integer"
+        },
+        "total_intra_cluster_pairs": {
+          "minimum": 0,
+          "title": "Total Intra Cluster Pairs",
+          "type": "integer"
+        },
+        "total_multi_clusters": {
+          "minimum": 0,
+          "title": "Total Multi Clusters",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "tau_verify_from_phase02",
+        "lsh_threshold_from_phase02",
+        "review_lower_bound",
+        "total_multi_clusters",
+        "total_intra_cluster_pairs",
+        "chaining_suspected_cluster_count",
+        "mandatory_review_cluster_count",
+        "intercluster_variant_count",
+        "intercluster_cluster_count",
+        "theoretical_inter_pairs",
+        "indel_pruned_pairs",
+        "computed_inter_pairs",
+        "inter_scan_mode",
+        "lower_band_pair_count",
+        "suspected_missed_pair_count"
+      ],
+      "title": "DedupAuditResult",
+      "type": "object"
+    },
+    "DistributionSummary": {
+      "additionalProperties": false,
+      "description": "Tóm tắt thống kê mô tả và phân vị chuẩn hóa cho một biến số học.",
+      "properties": {
+        "count": {
+          "minimum": 1,
+          "title": "Count",
+          "type": "integer"
+        },
+        "iqr": {
+          "minimum": 0.0,
+          "title": "Iqr",
+          "type": "number"
+        },
+        "max": {
+          "title": "Max",
+          "type": "number"
+        },
+        "mean": {
+          "title": "Mean",
+          "type": "number"
+        },
+        "min": {
+          "title": "Min",
+          "type": "number"
+        },
+        "p10": {
+          "title": "P10",
+          "type": "number"
+        },
+        "p25": {
+          "title": "P25",
+          "type": "number"
+        },
+        "p50": {
+          "title": "P50",
+          "type": "number"
+        },
+        "p75": {
+          "title": "P75",
+          "type": "number"
+        },
+        "p90": {
+          "title": "P90",
+          "type": "number"
+        },
+        "p95": {
+          "title": "P95",
+          "type": "number"
+        },
+        "p99": {
+          "title": "P99",
+          "type": "number"
+        },
+        "std": {
+          "minimum": 0.0,
+          "title": "Std",
+          "type": "number"
+        }
+      },
+      "required": [
+        "count",
+        "mean",
+        "std",
+        "min",
+        "p10",
+        "p25",
+        "p50",
+        "p75",
+        "p90",
+        "p95",
+        "p99",
+        "max",
+        "iqr"
+      ],
+      "title": "DistributionSummary",
+      "type": "object"
+    },
+    "InputFingerprints": {
+      "additionalProperties": false,
+      "description": "Dấu vân tay toàn vẹn SHA-256 và siêu dữ liệu nguồn Giai đoạn 02.",
+      "properties": {
+        "interim_meta_sha256": {
+          "title": "Interim Meta Sha256",
+          "type": "string"
+        },
+        "is_trial_input": {
+          "title": "Is Trial Input",
+          "type": "boolean"
+        },
+        "phase02_from_interim": {
+          "title": "Phase02 From Interim",
+          "type": "boolean"
+        },
+        "phase02_schema_version": {
+          "title": "Phase02 Schema Version",
+          "type": "string"
+        },
+        "phase02_total_records": {
+          "minimum": 1,
+          "title": "Phase02 Total Records",
+          "type": "integer"
+        },
+        "processed_records_sha256": {
+          "title": "Processed Records Sha256",
+          "type": "string"
+        },
+        "processed_summary_sha256": {
+          "title": "Processed Summary Sha256",
+          "type": "string"
+        }
+      },
+      "required": [
+        "processed_summary_sha256",
+        "processed_records_sha256",
+        "interim_meta_sha256",
+        "phase02_schema_version",
+        "phase02_total_records",
+        "phase02_from_interim",
+        "is_trial_input"
+      ],
+      "title": "InputFingerprints",
+      "type": "object"
+    },
+    "ModuleExecutionRecord": {
+      "additionalProperties": false,
+      "description": "Nhật ký thực thi của từng module phân tích.",
+      "properties": {
+        "duration_sec": {
+          "anyOf": [
+            {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Duration Sec"
+        },
+        "module_name": {
+          "enum": [
+            "corpus_stats",
+            "transcript_stats",
+            "token_analysis",
+            "audio_stats",
+            "dedup_audit",
+            "category_audit",
+            "asr_analysis",
+            "topic_discovery"
+          ],
+          "title": "Module Name",
+          "type": "string"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reason"
+        },
+        "resource_fingerprints": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Resource Fingerprints",
+          "type": "object"
+        },
+        "status": {
+          "$ref": "#/$defs/ModuleRunState"
+        }
+      },
+      "required": [
+        "module_name",
+        "status"
+      ],
+      "title": "ModuleExecutionRecord",
+      "type": "object"
+    },
+    "ModuleRunState": {
+      "description": "Trạng thái thực thi của từng module phân tích trong một lần chạy.",
+      "enum": [
+        "completed",
+        "skipped",
+        "failed",
+        "not_run"
+      ],
+      "title": "ModuleRunState",
+      "type": "string"
+    },
+    "QualityFlag": {
+      "description": "Các cờ chuẩn hóa ghi nhận lỗi toàn vẹn, thiếu phương thức và cảnh báo chất lượng.",
+      "enum": [
+        "missing_original",
+        "missing_edited",
+        "missing_audio",
+        "unavailable_original",
+        "unavailable_edited",
+        "unavailable_audio",
+        "error_original",
+        "error_edited",
+        "error_audio",
+        "file_not_found_original",
+        "file_not_found_edited",
+        "file_not_found_audio",
+        "size_mismatch_original",
+        "size_mismatch_edited",
+        "size_mismatch_audio",
+        "sha256_mismatch_original",
+        "sha256_mismatch_edited",
+        "sha256_mismatch_audio",
+        "corrupt_original_docx",
+        "corrupt_edited_docx",
+        "empty_original",
+        "empty_edited",
+        "too_short_original",
+        "too_short_edited",
+        "high_repetition_original",
+        "high_repetition_edited",
+        "high_non_vn_ratio_original",
+        "high_non_vn_ratio_edited"
+      ],
+      "title": "QualityFlag",
+      "type": "string"
+    },
+    "ReviewStatus": {
+      "description": "Trạng thái rà soát và phê duyệt nghiên cứu bởi con người.",
+      "enum": [
+        "pending_human_review",
+        "approved",
+        "rerun_required"
+      ],
+      "title": "ReviewStatus",
+      "type": "string"
+    },
+    "SafeAnalysisConfigSnapshot": {
+      "additionalProperties": false,
+      "description": "Ảnh chụp tường minh mọi siêu tham số phân tích an toàn để định danh phiên bản chạy.\n\nLoại bỏ có chủ đích (không đưa vào snapshot):\n- `paths.*`: đường dẫn thư mục/tệp đầu vào và thư mục xuất báo cáo có thể chứa bố cục máy/run tag.\n- `token_analysis.models[*].local_path`: đường dẫn cục bộ trên máy cá nhân (chỉ giữ cờ `has_local_path_configured`).\n- `logging.level`: mức độ chi tiết log vận hành, không làm thay đổi kết quả phân tích hay nội dung artifact.",
+      "properties": {
+        "allow_network_download": {
+          "const": false,
+          "default": false,
+          "title": "Allow Network Download",
+          "type": "boolean"
+        },
+        "audit_all_multi_clusters": {
+          "title": "Audit All Multi Clusters",
+          "type": "boolean"
+        },
+        "cer_severity_bins": {
+          "items": {
+            "type": "number"
+          },
+          "title": "Cer Severity Bins",
+          "type": "array"
+        },
+        "comparison_thresholds": {
+          "items": {
+            "type": "integer"
+          },
+          "title": "Comparison Thresholds",
+          "type": "array"
+        },
+        "enable_indel_length_upper_bound": {
+          "title": "Enable Indel Length Upper Bound",
+          "type": "boolean"
+        },
+        "enabled_modules": {
+          "items": {
+            "enum": [
+              "corpus_stats",
+              "transcript_stats",
+              "token_analysis",
+              "audio_stats",
+              "dedup_audit",
+              "category_audit",
+              "asr_analysis",
+              "topic_discovery"
+            ],
+            "type": "string"
+          },
+          "title": "Enabled Modules",
+          "type": "array"
+        },
+        "export_csv_tables": {
+          "title": "Export Csv Tables",
+          "type": "boolean"
+        },
+        "export_json": {
+          "title": "Export Json",
+          "type": "boolean"
+        },
+        "export_manual_review_bundles": {
+          "title": "Export Manual Review Bundles",
+          "type": "boolean"
+        },
+        "export_markdown": {
+          "title": "Export Markdown",
+          "type": "boolean"
+        },
+        "extreme_length_ratio_max": {
+          "exclusiveMinimum": 0.0,
+          "title": "Extreme Length Ratio Max",
+          "type": "number"
+        },
+        "extreme_length_ratio_min": {
+          "exclusiveMinimum": 0.0,
+          "title": "Extreme Length Ratio Min",
+          "type": "number"
+        },
+        "ffprobe_timeout_sec": {
+          "exclusiveMinimum": 0.0,
+          "title": "Ffprobe Timeout Sec",
+          "type": "number"
+        },
+        "imbalance_warn_ratio": {
+          "exclusiveMinimum": 1.0,
+          "title": "Imbalance Warn Ratio",
+          "type": "number"
+        },
+        "inter_scan_mode": {
+          "enum": [
+            "exact_full",
+            "sampled"
+          ],
+          "title": "Inter Scan Mode",
+          "type": "string"
+        },
+        "k_values": {
+          "items": {
+            "type": "integer"
+          },
+          "title": "K Values",
+          "type": "array"
+        },
+        "mandatory_cluster_min_size": {
+          "minimum": 2,
+          "title": "Mandatory Cluster Min Size",
+          "type": "integer"
+        },
+        "manual_review_per_stratum": {
+          "minimum": 1,
+          "title": "Manual Review Per Stratum",
+          "type": "integer"
+        },
+        "max_manual_review_excerpt_chars": {
+          "maximum": 5000,
+          "minimum": 50,
+          "title": "Max Manual Review Excerpt Chars",
+          "type": "integer"
+        },
+        "min_char_length": {
+          "minimum": 1,
+          "title": "Min Char Length",
+          "type": "integer"
+        },
+        "min_valid_duration_sec": {
+          "exclusiveMinimum": 0.0,
+          "title": "Min Valid Duration Sec",
+          "type": "number"
+        },
+        "missing_tokenizer_policy": {
+          "enum": [
+            "warn_and_skip_exact",
+            "fail"
+          ],
+          "title": "Missing Tokenizer Policy",
+          "type": "string"
+        },
+        "outlier_iqr_factor": {
+          "exclusiveMinimum": 0.0,
+          "title": "Outlier Iqr Factor",
+          "type": "number"
+        },
+        "overlap_tokens": {
+          "minimum": 0,
+          "title": "Overlap Tokens",
+          "type": "integer"
+        },
+        "probe_manifest_visible_cells": {
+          "title": "Probe Manifest Visible Cells",
+          "type": "boolean"
+        },
+        "probe_sample_limit": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Probe Sample Limit"
+        },
+        "random_seed": {
+          "minimum": 0,
+          "title": "Random Seed",
+          "type": "integer"
+        },
+        "representatives_per_cluster": {
+          "minimum": 1,
+          "title": "Representatives Per Cluster",
+          "type": "integer"
+        },
+        "review_lower_ratio": {
+          "exclusiveMaximum": 1.0,
+          "exclusiveMinimum": 0.0,
+          "title": "Review Lower Ratio",
+          "type": "number"
+        },
+        "seed": {
+          "minimum": 0,
+          "title": "Seed",
+          "type": "integer"
+        },
+        "stability_matching": {
+          "const": "hungarian",
+          "default": "hungarian",
+          "title": "Stability Matching",
+          "type": "string"
+        },
+        "stability_seeds": {
+          "items": {
+            "type": "integer"
+          },
+          "title": "Stability Seeds",
+          "type": "array"
+        },
+        "template_edge_chars": {
+          "minimum": 20,
+          "title": "Template Edge Chars",
+          "type": "integer"
+        },
+        "template_min_doc_freq_ratio": {
+          "exclusiveMinimum": 0.0,
+          "maximum": 1.0,
+          "title": "Template Min Doc Freq Ratio",
+          "type": "number"
+        },
+        "text_preference": {
+          "enum": [
+            "edited_first",
+            "original_first"
+          ],
+          "title": "Text Preference",
+          "type": "string"
+        },
+        "tfidf_max_df": {
+          "exclusiveMinimum": 0.0,
+          "maximum": 1.0,
+          "title": "Tfidf Max Df",
+          "type": "number"
+        },
+        "tfidf_max_features": {
+          "minimum": 10,
+          "title": "Tfidf Max Features",
+          "type": "integer"
+        },
+        "tfidf_min_df": {
+          "minimum": 1,
+          "title": "Tfidf Min Df",
+          "type": "integer"
+        },
+        "tfidf_ngram_range": {
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "integer"
+            }
+          ],
+          "title": "Tfidf Ngram Range",
+          "type": "array"
+        },
+        "tokenizers": {
+          "items": {
+            "$ref": "#/$defs/SafeTokenizerSnapshot"
+          },
+          "title": "Tokenizers",
+          "type": "array"
+        },
+        "top_k_keywords": {
+          "minimum": 1,
+          "title": "Top K Keywords",
+          "type": "integer"
+        },
+        "use_ffprobe_fallback": {
+          "title": "Use Ffprobe Fallback",
+          "type": "boolean"
+        },
+        "use_mutagen": {
+          "title": "Use Mutagen",
+          "type": "boolean"
+        },
+        "use_vietnamese_word_segmentation": {
+          "title": "Use Vietnamese Word Segmentation",
+          "type": "boolean"
+        },
+        "visualization_dpi": {
+          "maximum": 1200,
+          "minimum": 72,
+          "title": "Visualization Dpi",
+          "type": "integer"
+        },
+        "visualization_figure_format": {
+          "const": "png",
+          "default": "png",
+          "title": "Visualization Figure Format",
+          "type": "string"
+        },
+        "visualization_font_family": {
+          "title": "Visualization Font Family",
+          "type": "string"
+        }
+      },
+      "required": [
+        "seed",
+        "random_seed",
+        "manual_review_per_stratum",
+        "max_manual_review_excerpt_chars",
+        "enabled_modules",
+        "comparison_thresholds",
+        "overlap_tokens",
+        "missing_tokenizer_policy",
+        "tokenizers",
+        "use_mutagen",
+        "use_ffprobe_fallback",
+        "ffprobe_timeout_sec",
+        "min_valid_duration_sec",
+        "outlier_iqr_factor",
+        "audit_all_multi_clusters",
+        "mandatory_cluster_min_size",
+        "review_lower_ratio",
+        "inter_scan_mode",
+        "enable_indel_length_upper_bound",
+        "probe_manifest_visible_cells",
+        "imbalance_warn_ratio",
+        "cer_severity_bins",
+        "extreme_length_ratio_min",
+        "extreme_length_ratio_max",
+        "template_min_doc_freq_ratio",
+        "template_edge_chars",
+        "text_preference",
+        "min_char_length",
+        "use_vietnamese_word_segmentation",
+        "tfidf_min_df",
+        "tfidf_max_df",
+        "tfidf_ngram_range",
+        "tfidf_max_features",
+        "k_values",
+        "stability_seeds",
+        "top_k_keywords",
+        "representatives_per_cluster",
+        "visualization_dpi",
+        "visualization_font_family",
+        "export_csv_tables",
+        "export_markdown",
+        "export_json",
+        "export_manual_review_bundles"
+      ],
+      "title": "SafeAnalysisConfigSnapshot",
+      "type": "object"
+    },
+    "SafeTokenizerSnapshot": {
+      "additionalProperties": false,
+      "description": "Ảnh chụp an toàn của cấu hình tokenizer (tuyệt đối không chứa `local_path`).",
+      "properties": {
+        "checkpoint_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Checkpoint Id"
+        },
+        "checkpoint_max_length": {
+          "minimum": 2,
+          "title": "Checkpoint Max Length",
+          "type": "integer"
+        },
+        "deployment_eval_cap": {
+          "anyOf": [
+            {
+              "minimum": 2,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Deployment Eval Cap"
+        },
+        "enabled": {
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "has_local_path_configured": {
+          "title": "Has Local Path Configured",
+          "type": "boolean"
+        },
+        "is_priority_model": {
+          "title": "Is Priority Model",
+          "type": "boolean"
+        },
+        "mode": {
+          "enum": [
+            "estimator",
+            "exact"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "multiplier": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Multiplier"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "special_tokens": {
+          "minimum": 0,
+          "title": "Special Tokens",
+          "type": "integer"
+        },
+        "tokenizer_revision": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tokenizer Revision"
+        },
+        "word_segmentation": {
+          "enum": [
+            "none",
+            "pyvi"
+          ],
+          "title": "Word Segmentation",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "mode",
+        "word_segmentation",
+        "checkpoint_max_length",
+        "special_tokens",
+        "is_priority_model",
+        "enabled",
+        "has_local_path_configured"
+      ],
+      "title": "SafeTokenizerSnapshot",
+      "type": "object"
+    },
+    "TechnicalStatus": {
+      "description": "Trạng thái hoàn tất kỹ thuật của một lượt chạy phân tích.",
+      "enum": [
+        "complete",
+        "partial",
+        "failed",
+        "interrupted"
+      ],
+      "title": "TechnicalStatus",
+      "type": "string"
+    },
+    "TokenAnalysisResult": {
+      "additionalProperties": false,
+      "description": "Hợp đồng kết quả của `token_analysis.py`.",
+      "properties": {
+        "gate3_ready_for_decision": {
+          "title": "Gate3 Ready For Decision",
+          "type": "boolean"
+        },
+        "models": {
+          "items": {
+            "$ref": "#/$defs/TokenizerModelSummary"
+          },
+          "title": "Models",
+          "type": "array"
+        },
+        "priority_models_exact_ready": {
+          "title": "Priority Models Exact Ready",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "priority_models_exact_ready",
+        "gate3_ready_for_decision"
+      ],
+      "title": "TokenAnalysisResult",
+      "type": "object"
+    },
+    "TokenizerModelSummary": {
+      "additionalProperties": false,
+      "description": "Kết quả thống kê độ dài token và tràn ngữ cảnh cho từng cấu hình tokenizer.",
+      "properties": {
+        "checkpoint_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Checkpoint Id"
+        },
+        "checkpoint_max_length": {
+          "minimum": 2,
+          "title": "Checkpoint Max Length",
+          "type": "integer"
+        },
+        "chunk_count_stats": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DistributionSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "deployment_eval_cap": {
+          "anyOf": [
+            {
+              "minimum": 2,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Deployment Eval Cap"
+        },
+        "is_exact": {
+          "title": "Is Exact",
+          "type": "boolean"
+        },
+        "model_name": {
+          "title": "Model Name",
+          "type": "string"
+        },
+        "overflow_rates_by_threshold": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "title": "Overflow Rates By Threshold",
+          "type": "object"
+        },
+        "skip_reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Skip Reason"
+        },
+        "special_tokens": {
+          "minimum": 0,
+          "title": "Special Tokens",
+          "type": "integer"
+        },
+        "status": {
+          "enum": [
+            "completed",
+            "skipped"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "total_content_tokens": {
+          "minimum": 0,
+          "title": "Total Content Tokens",
+          "type": "integer"
+        },
+        "word_segmentation": {
+          "enum": [
+            "none",
+            "pyvi"
+          ],
+          "title": "Word Segmentation",
+          "type": "string"
+        }
+      },
+      "required": [
+        "model_name",
+        "status",
+        "is_exact",
+        "word_segmentation",
+        "checkpoint_max_length",
+        "special_tokens",
+        "total_content_tokens"
+      ],
+      "title": "TokenizerModelSummary",
+      "type": "object"
+    },
+    "TopicDiscoveryResult": {
+      "additionalProperties": false,
+      "description": "Hợp đồng kết quả của `topic_discovery.py` (Decision Gate 4, không chốt taxonomy).",
+      "properties": {
+        "clusters_excluded": {
+          "minimum": 0,
+          "title": "Clusters Excluded",
+          "type": "integer"
+        },
+        "clusters_used": {
+          "minimum": 0,
+          "title": "Clusters Used",
+          "type": "integer"
+        },
+        "exclusion_reasons": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "propertyNames": {
+            "enum": [
+              "no_usable_text",
+              "below_min_char_length",
+              "empty_after_template_removal"
+            ]
+          },
+          "title": "Exclusion Reasons",
+          "type": "object"
+        },
+        "k_metrics": {
+          "items": {
+            "$ref": "#/$defs/TopicKMetrics"
+          },
+          "title": "K Metrics",
+          "type": "array"
+        },
+        "k_values_evaluated": {
+          "items": {
+            "type": "integer"
+          },
+          "title": "K Values Evaluated",
+          "type": "array"
+        },
+        "k_values_skipped": {
+          "items": {
+            "type": "integer"
+          },
+          "title": "K Values Skipped",
+          "type": "array"
+        },
+        "stability_method": {
+          "const": "hungarian_linear_sum_assignment",
+          "default": "hungarian_linear_sum_assignment",
+          "title": "Stability Method",
+          "type": "string"
+        },
+        "taxonomy_frozen": {
+          "const": false,
+          "default": false,
+          "title": "Taxonomy Frozen",
+          "type": "boolean"
+        },
+        "total_clusters_input": {
+          "minimum": 0,
+          "title": "Total Clusters Input",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "total_clusters_input",
+        "clusters_used",
+        "clusters_excluded"
+      ],
+      "title": "TopicDiscoveryResult",
+      "type": "object"
+    },
+    "TopicKMetrics": {
+      "additionalProperties": false,
+      "description": "Chỉ số đánh giá chất lượng và độ ổn định cụm chủ đề tại một giá trị `K`.",
+      "properties": {
+        "k": {
+          "minimum": 2,
+          "title": "K",
+          "type": "integer"
+        },
+        "kmeans_silhouette": {
+          "anyOf": [
+            {
+              "maximum": 1.0,
+              "minimum": -1.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Kmeans Silhouette"
+        },
+        "kmeans_stability_hungarian": {
+          "anyOf": [
+            {
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Kmeans Stability Hungarian"
+        },
+        "max_cluster_size": {
+          "minimum": 0,
+          "title": "Max Cluster Size",
+          "type": "integer"
+        },
+        "min_cluster_size": {
+          "minimum": 0,
+          "title": "Min Cluster Size",
+          "type": "integer"
+        },
+        "nmf_reconstruction_error": {
+          "anyOf": [
+            {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Nmf Reconstruction Error"
+        },
+        "nmf_stability_hungarian": {
+          "anyOf": [
+            {
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Nmf Stability Hungarian"
+        }
+      },
+      "required": [
+        "k",
+        "min_cluster_size",
+        "max_cluster_size"
+      ],
+      "title": "TopicKMetrics",
+      "type": "object"
+    },
+    "TranscriptStatsResult": {
+      "additionalProperties": false,
+      "description": "Hợp đồng kết quả của `transcript_stats.py`.",
+      "properties": {
+        "cluster_rep_char_stats": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DistributionSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "cluster_rep_word_stats": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DistributionSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "edited_char_stats": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DistributionSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "edited_word_stats": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DistributionSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "original_char_stats": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DistributionSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "original_word_stats": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DistributionSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "outlier_record_count": {
+          "minimum": 0,
+          "title": "Outlier Record Count",
+          "type": "integer"
+        },
+        "word_segmentation_mode": {
+          "title": "Word Segmentation Mode",
+          "type": "string"
+        }
+      },
+      "required": [
+        "word_segmentation_mode",
+        "outlier_record_count"
+      ],
+      "title": "TranscriptStatsResult",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Báo cáo tổng hợp cấp cao nhất cho Giai đoạn 03 (`eda_summary.json`).",
+  "properties": {
+    "asr_analysis": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/AsrAnalysisResult"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "audio_stats": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/AudioStatsResult"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "category_audit": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/CategoryAuditResult"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "corpus_stats": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/CorpusStatsResult"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "dedup_audit": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/DedupAuditResult"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "eda_schema_version": {
+      "default": "1.0.0",
+      "title": "Eda Schema Version",
+      "type": "string"
+    },
+    "input_fingerprints": {
+      "$ref": "#/$defs/InputFingerprints"
+    },
+    "is_trial_input": {
+      "title": "Is Trial Input",
+      "type": "boolean"
+    },
+    "module_executions": {
+      "items": {
+        "$ref": "#/$defs/ModuleExecutionRecord"
+      },
+      "title": "Module Executions",
+      "type": "array"
+    },
+    "review_status": {
+      "$ref": "#/$defs/ReviewStatus"
+    },
+    "run_id": {
+      "title": "Run Id",
+      "type": "string"
+    },
+    "safe_config": {
+      "$ref": "#/$defs/SafeAnalysisConfigSnapshot"
+    },
+    "technical_status": {
+      "$ref": "#/$defs/TechnicalStatus"
+    },
+    "token_analysis": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/TokenAnalysisResult"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "topic_discovery": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/TopicDiscoveryResult"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "transcript_stats": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/TranscriptStatsResult"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "warnings": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Warnings",
+      "type": "array"
+    }
+  },
+  "required": [
+    "run_id",
+    "technical_status",
+    "review_status",
+    "is_trial_input",
+    "input_fingerprints",
+    "safe_config"
+  ],
+  "title": "EdaSummaryReport",
+  "type": "object"
+}

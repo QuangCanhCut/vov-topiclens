@@ -1,15 +1,30 @@
 # Thư mục Schema Dữ liệu (`schemas`)
 
-**Trạng thái:** Đã lên kế hoạch — Hợp đồng Dữ liệu cho các Giai đoạn 02, 05, 06 và 08
+**Trạng thái:** Đang hoạt động — Lưu trữ JSON Schema cho Giai đoạn 02 (đã hoàn tất) và Giai đoạn 03 (Step 01); dự phòng cho Giai đoạn 05, 06, 08
 
 ## Tổng quan
 
-`schemas/` sẽ lưu trữ các định nghĩa JSON Schema (và/hoặc đặc tả Pydantic) quy định cấu trúc dữ liệu chuẩn giữa các bước trong pipeline:
+`schemas/` lưu trữ các định nghĩa JSON Schema sinh tự động từ Pydantic v2 làm hợp đồng dữ liệu chuẩn giữa các giai đoạn trong pipeline:
 
-- **Schema Bản ghi Tiền xử lý**: Văn bản transcript đã chuẩn hóa, cờ hiện diện tệp, `local_key`, `duplicate_cluster_id` và chỉ số chất lượng.
-- **Schema Gán nhãn Thủ công**: Mã người gán nhãn (ẩn danh), `primary_topic`, `secondary_topics`, `content_type`, cờ không chắc chắn và trạng thái phân xử.
-- **Schema Đầu ra Teacher**: Phản hồi JSON có cấu trúc gồm `primary_topic`, `secondary_topics`, độ tin cậy/giải thích, tên mô hình và `prompt_version`.
-- **Schema Manifest Chia tập**: Phiên bản tập dữ liệu, số lượng mẫu từng phân vùng, phân bố lớp và checksum xác minh không rò rỉ.
+- **`preprocessed_record.schema.json`** *(Giai đoạn 02 — đã khóa)*: Schema của `ProcessedRecord` (văn bản chuẩn hóa, cờ hiện diện tệp, `local_key`, `duplicate_cluster_id`, chỉ số chất lượng).
+- **`eda_report.schema.json`** *(Giai đoạn 03 — Step 01, sinh tự động)*: JSON Schema **Draft 2020-12** sinh trực tiếp từ `EdaSummaryReport` (`vov_data_analysis/schemas.py`), quy định cấu trúc báo cáo tổng hợp `eda_summary.json` và 8 mô hình kết quả phân tích.
+- **Schema Gán nhãn Thủ công / Teacher / Chia tập** *(Giai đoạn 05–08 — dự kiến)*.
+
+## Sinh lại & Kiểm tra Đồng bộ `eda_report.schema.json`
+
+Không sửa tay tệp `schemas/eda_report.schema.json`. Sinh lại từ gốc repository bằng:
+
+```powershell
+.\.venv\Scripts\python.exe -W error::RuntimeWarning -m vov_data_analysis.schemas --output schemas/eda_report.schema.json
+```
+
+Kiểm tra schema hợp lệ chuẩn Draft 2020-12 và đồng bộ với mô hình Pydantic:
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest tests/analysis/test_schemas.py -v
+```
+
+> Lưu ý: JSON Schema kiểm tra cấu trúc, kiểu, enum và giới hạn số học; các ràng buộc liên trường nâng cao (ví dụ cân bằng `total_clusters_input == clusters_used + clusters_excluded`, trạng thái module khớp kết quả) được thực thi bởi Pydantic `model_validator` trong `vov_data_analysis/schemas.py`.
 
 Tài liệu schema và fixture kiểm thử chỉ được phép dùng ví dụ tổng hợp (synthetic).
 

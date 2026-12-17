@@ -1,17 +1,29 @@
 # ==============================================================================
-# Phase 03: vov_data_analysis — Candidate Dependencies (Planned)
-# Status: Not yet implemented. Uncomment and pin versions when Phase 03 begins.
+# Giai đoạn 03: vov_data_analysis — Dependencies
 # ==============================================================================
+# Cài đặt trong `.venv/` tại thư mục gốc dự án (tách biệt với `vov_data_collector/.venv/`).
+# Giữ tương thích với ràng buộc Pydantic / PyYAML của `vov_data_preprocessing`.
 
-# pandas>=2.2,<3               # Corpus statistics and aggregation
-# numpy>=1.26,<3               # Numerical summaries
-# scipy>=1.13,<2               # Statistical distributions
-# matplotlib>=3.9,<4           # Distribution plots
-# seaborn>=0.13,<1             # Exploratory visualizations
-# scikit-learn>=1.5,<2         # TF-IDF and exploratory topic clustering
-# jiwer>=3.0,<4                # WER/CER comparison between original and edited DOCX
-# mutagen>=1.47,<2             # Audio duration and header inspection
-# jupyterlab>=4.2,<5           # Interactive local notebooks
+# Dependencies trực tiếp kế thừa & cấu hình
+pydantic>=2.7,<3               # Hợp đồng dữ liệu, kiểm định schema & JSON Schema
+PyYAML>=6.0,<7                 # Nạp cấu hình YAML nhiều tầng (`analysis.*.yaml`)
 
-# Optional external system dependency (only if mutagen cannot probe all formats):
-# - FFmpeg / ffprobe (system binary, not installed via pip)
+# Core EDA dependencies (Step 01)
+pandas>=2.2,<3                 # Tổng hợp bảng thống kê, crosstab & phân tích kho dữ liệu
+numpy>=1.26,<3                 # Tính toán số học & phân vị thống kê
+scipy>=1.13,<2                 # Tương quan thống kê & đối sánh Hungarian (`linear_sum_assignment`)
+matplotlib>=3.9,<4             # Sinh biểu đồ phân tích chất lượng xuất bản
+seaborn>=0.13,<1               # Trực quan hóa phân bố dữ liệu
+scikit-learn>=1.5,<2           # TF-IDF & khám phá chủ đề không giám sát (Step 08)
+mutagen>=1.47,<2               # Đọc metadata & thời lượng tệp âm thanh (Step 06)
+jupyterlab>=4.2,<5             # Môi trường chạy 4 notebooks tương tác cục bộ (Step 10)
+nbformat>=5.10,<6              # Kiểm tra vệ sinh notebook & xóa cell output (Step 10)
+
+# Optional exact tokenizer dependencies (CHƯA cài ở Step 01 — dùng từ Step 05 nếu đánh giá exact offline)
+# transformers>=4.44,<5        # AutoTokenizer offline (`local_files_only=True`) cho PhoBERT / BamiBERT / XLM-R
+# tokenizers>=0.19,<1          # Engine tokenizer nhanh đi kèm `transformers`
+# pyvi>=0.1.1,<1               # Tách từ tiếng Việt bắt buộc trước khi tokenize PhoBERT
+# sentencepiece>=0.2,<1        # Tokenizer phụ trợ cho họ mô hình dùng SentencePiece (ví dụ XLM-R)
+
+# Optional external system binary (chỉ cần nếu mutagen không đọc được một số định dạng audio đặc biệt):
+# - FFmpeg / ffprobe (system binary, không cài qua pip)

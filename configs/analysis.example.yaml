@@ -1,0 +1,137 @@
+# ==============================================================================
+# Mẫu Cấu hình Phân tích Khám phá Giai đoạn 03 (EDA) — VOV-TopicLens
+# ==============================================================================
+# Sao chép thành `configs/analysis.local.yaml` để ghi đè cục bộ (git-ignored).
+# Thứ tự ưu tiên: Cờ CLI > configs/analysis.local.yaml > configs/analysis.example.yaml.
+# Tham số Phase 02 KHÔNG lặp lại tại đây mà được đọc động từ `preprocessing_summary.json`.
+# ==============================================================================
+
+seed: 42
+
+paths:
+  processed_summary_path: "data/processed/preprocessing_summary.json"
+  processed_records_path: "data/processed/records_v1.jsonl"
+  interim_meta_path: "data/interim/records_interim.meta.json"
+  raw_data_dir: "vov_data_collector/data"
+  manifest_filename: "manifest.jsonl"
+  output_dir: "artifacts/reports/eda_v1"
+
+enabled_modules:
+  corpus_stats: true
+  transcript_stats: true
+  token_analysis: true
+  audio_stats: true
+  dedup_audit: true
+  category_audit: true
+  asr_analysis: true
+  topic_discovery: true
+
+sampling:
+  random_seed: 42
+  manual_review_per_stratum: 15             # [PRELIMINARY] Số mẫu rút trích mỗi tầng để rà soát thủ công
+  max_manual_review_excerpt_chars: 400      # Chỉ dùng trong manual_review/ (LOCAL ONLY)
+
+token_analysis:
+  comparison_thresholds: [256, 512, 1024, 2048, 4096]
+  overlap_tokens: 64                        # [PRELIMINARY] Số token nội dung chồng lấn O (0 <= O < M - S)
+  allow_network_download: false             # Bắt buộc false để bảo vệ dữ liệu & tái lập offline
+  missing_tokenizer_policy: "warn_and_skip_exact"  # warn_and_skip_exact | fail
+  models:
+    - name: "lightweight_whitespace_1_5x"
+      mode: "estimator"
+      checkpoint_id: null
+      tokenizer_revision: null
+      multiplier: 1.5                       # [PRELIMINARY] Chỉ dùng chạy thử kỹ thuật, không đủ chốt Gate 3
+      word_segmentation: "none"
+      checkpoint_max_length: 256
+      special_tokens: 2
+      deployment_eval_cap: null
+      is_priority_model: false
+      enabled: true
+    - name: "phobert_base_v2"
+      mode: "exact"
+      checkpoint_id: "vinai/phobert-base-v2"
+      tokenizer_revision: "main"
+      local_path: null                      # Cấu hình đường dẫn cục bộ trong analysis.local.yaml
+      word_segmentation: "pyvi"             # PhoBERT bắt buộc tách từ dạng Công_nghệ
+      checkpoint_max_length: 256
+      special_tokens: 2
+      deployment_eval_cap: null
+      is_priority_model: true
+      enabled: false
+    - name: "bamibert"
+      mode: "exact"
+      checkpoint_id: "Qualcomm-AI-Research/BamiBERT"
+      tokenizer_revision: "main"
+      local_path: null
+      word_segmentation: "none"             # Model card BamiBERT nhận văn bản thô, không cần pyvi
+      checkpoint_max_length: 2048           # Theo model card chính thức Qualcomm-AI-Research/BamiBERT
+      special_tokens: 2
+      deployment_eval_cap: null             # Có thể đặt 512 nếu thử giới hạn CPU ([EXPERIMENTAL])
+      is_priority_model: true
+      enabled: false
+    - name: "xlm_roberta_base"
+      mode: "exact"
+      checkpoint_id: "xlm-roberta-base"
+      tokenizer_revision: "main"
+      local_path: null
+      word_segmentation: "none"
+      checkpoint_max_length: 512
+      special_tokens: 2
+      deployment_eval_cap: null
+      is_priority_model: false              # Đối chứng nếu có sẵn cục bộ
+      enabled: false
+
+audio_analysis:
+  use_mutagen: true
+  use_ffprobe_fallback: true
+  ffprobe_timeout_sec: 10.0
+  min_valid_duration_sec: 1.0               # [PRELIMINARY] Ngưỡng phát hiện audio quá ngắn/rỗng
+  outlier_iqr_factor: 1.5                   # [PRELIMINARY]
+
+dedup_audit:
+  audit_all_multi_clusters: true
+  mandatory_cluster_min_size: 3             # Rà soát đủ hợp size>=3 (1 size 8, 1 size 4, 5 size 3) + toàn bộ near
+  review_lower_ratio: 0.75                  # [PRELIMINARY] Cận dưới dải [0.75, tau_verify); tau_verify lấy từ Phase 02
+  inter_scan_mode: "exact_full"             # exact_full | sampled
+  enable_indel_length_upper_bound: true     # Chỉ lọc nhánh fuzz.ratio bằng 2*min(m,n)/(m+n) < review_lower_ratio
+
+category_audit:
+  probe_manifest_visible_cells: true        # Thăm dò cấu trúc visible_cells (ẩn danh) khi Phase 02 tắt existing_category
+  probe_sample_limit: null                  # null = quét thống kê cấu trúc toàn bộ manifest (chỉ đếm, không lưu text)
+  imbalance_warn_ratio: 10.0                # [PRELIMINARY]
+
+asr_analysis:
+  cer_severity_bins: [0.0, 0.02, 0.10, 0.25, 0.50]  # [PRELIMINARY] 5 dải: <0.02, 0.02-0.10, 0.10-0.25, 0.25-0.50, >=0.50
+  extreme_length_ratio_min: 0.5             # [PRELIMINARY]
+  extreme_length_ratio_max: 2.0             # [PRELIMINARY]
+  template_min_doc_freq_ratio: 0.03         # [PRELIMINARY] Tần suất xuất hiện đầu/cuối bản tin để phát hiện template
+  template_edge_chars: 160
+
+topic_discovery:
+  text_preference: "edited_first"           # edited_first | original_first
+  min_char_length: 50                       # [PRELIMINARY] Đồng bộ mặc định với Phase 02
+  use_vietnamese_word_segmentation: false
+  tfidf_min_df: 5                           # [PRELIMINARY]
+  tfidf_max_df: 0.85                        # [PRELIMINARY]
+  tfidf_ngram_range: [1, 2]
+  tfidf_max_features: 10000
+  k_values: [6, 8, 10, 12, 14, 16]          # [PRELIMINARY]
+  stability_seeds: [42, 43, 44]
+  stability_matching: "hungarian"           # Đối sánh một-một cố định bằng scipy.optimize.linear_sum_assignment
+  top_k_keywords: 15
+  representatives_per_cluster: 5
+
+visualization:
+  dpi: 300
+  figure_format: "png"
+  font_family: "DejaVu Sans"
+
+reporting:
+  export_csv_tables: true
+  export_markdown: true
+  export_json: true
+  export_manual_review_bundles: true        # Chỉ ghi trong manual_review/ (git-ignored)
+
+logging:
+  level: "INFO"
