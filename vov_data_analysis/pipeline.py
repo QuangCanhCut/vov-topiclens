@@ -1,11 +1,12 @@
 """Bộ điều phối DAG thực thi cho Giai đoạn 03 (`vov_data_analysis`).
 
-Nhiệm vụ của file này (Step 02 Foundation + Step 03 `dedup_audit` + Step 04 `corpus_stats`):
+Nhiệm vụ của file này (Step 02 Foundation + Steps 03–06: `dedup_audit`, `corpus_stats`, `transcript_stats`, `token_analysis`, `audio_stats`):
 - Phân tách rõ 7 module phân tích thuộc phạm vi (`ACTIVE_ANALYSIS_MODULES`) với
   1 module đã loại khỏi phạm vi nghiên cứu (`EXCLUDED_SCOPE_MODULES = ("category_audit",)`),
   trong khi vẫn phát hành đủ 8 `ModuleExecutionRecord` chuẩn hóa theo Step 01.
-- Đăng ký các module phân tích thực đã triển khai (`corpus_stats`, `dedup_audit`) vào
-  `_build_module_registry()`; các module Step 05–08 giữ nguyên `not_run` (`module_not_registered`).
+- Đăng ký các module phân tích thực đã triển khai (`corpus_stats`, `transcript_stats`,
+  `token_analysis`, `audio_stats`, `dedup_audit`) vào `_build_module_registry()`;
+  các module Step 07–08 giữ nguyên `not_run` (`module_not_registered`).
 - Xác thực lựa chọn `--modules` và đường dẫn đích `partial` hoàn toàn **trước I/O**,
   chặn triệt để `category_audit`, tên lạ, trùng tên, danh sách rỗng hoặc module chưa nối.
 - Khóa bất biến cấu hình hiệu lực (`effective_config`), `SafeAnalysisConfigSnapshot`,
@@ -20,6 +21,7 @@ Nhiệm vụ của file này (Step 02 Foundation + Step 03 `dedup_audit` + Step 
 
 from __future__ import annotations
 
+import functools
 import subprocess
 import time
 import uuid
@@ -32,6 +34,11 @@ from typing import Literal, Protocol
 import pandas as pd
 from pydantic import ValidationError
 
+from vov_data_analysis.audio_stats import (
+    ALLOWED_AUDIO_STATS_ERROR_CODES,
+    AudioStatsError,
+    analyze_audio_stats,
+)
 from vov_data_analysis.config import REPO_ROOT, AnalysisConfig
 from vov_data_analysis.corpus_stats import (
     ALLOWED_CORPUS_STATS_ERROR_CODES,
@@ -436,6 +443,44 @@ def _run_token_analysis_module(
     )
 
 
+def _run_audio_stats_module(
+    corpus: LoadedCorpus,
+    config: AnalysisConfig,
+    df: pd.DataFrame,
+    *,
+    repo_root: Path | str | None = None,
+) -> ModuleRunOutput:
+    """Adapter nối `audio_stats.analyze_audio_stats()` vào `pipeline.py`."""
+    _ = df
+    audio_output = analyze_audio_stats(corpus, config, repo_root=repo_root)
+    if not audio_output.has_any_usable_backend:
+        return ModuleRunOutput(
+            result=None,
+            status=ModuleRunState.SKIPPED,
+            reason=audio_output.module_skip_reason or "no_audio_backend_available",
+            tables={},
+            resource_fingerprints={},
+            warnings=audio_output.warnings,
+            public_table_schemas={},
+        )
+    return ModuleRunOutput(
+        result=audio_output.result,
+        status=ModuleRunState.COMPLETED,
+        tables={
+            "audio_summary": audio_output.audio_summary_df,
+            "audio_correlations": audio_output.audio_correlations_df,
+        },
+        resource_fingerprints=audio_output.resource_fingerprints,
+        warnings=audio_output.warnings,
+        public_table_schemas={
+            "audio_summary": _require_canonical_public_schema("audio_summary"),
+            "audio_correlations": _require_canonical_public_schema(
+                "audio_correlations"
+            ),
+        },
+    )
+
+
 def _run_dedup_audit_module(
     corpus: LoadedCorpus,
     config: AnalysisConfig,
@@ -468,11 +513,12 @@ def _run_dedup_audit_module(
 
 
 def _build_module_registry() -> dict[str, ModuleRunner]:
-    """Trả về ánh xạ module phân tích đã triển khai (`corpus_stats`, `transcript_stats`, `token_analysis`, `dedup_audit`)."""
+    """Trả về ánh xạ module phân tích đã triển khai (`corpus_stats`, `transcript_stats`, `token_analysis`, `audio_stats`, `dedup_audit`)."""
     return {
         "corpus_stats": _run_corpus_stats_module,
         "transcript_stats": _run_transcript_stats_module,
         "token_analysis": _run_token_analysis_module,
+        "audio_stats": _run_audio_stats_module,
         "dedup_audit": _run_dedup_audit_module,
     }
 
@@ -889,6 +935,11 @@ def run_eda_pipeline(
         if repo_root is not None
         else REPO_ROOT.resolve(strict=False)
     )
+    run_registry = dict(active_registry)
+    if run_registry.get("audio_stats") is _run_audio_stats_module:
+        run_registry["audio_stats"] = functools.partial(
+            _run_audio_stats_module, repo_root=effective_root
+        )
 
     # Với lượt chạy thực thi partial, xác thực đích xuất (gồm cấm eda_v1 và alias) trước I/O dữ liệu.
     if not dry_run:
@@ -952,7 +1003,7 @@ def run_eda_pipeline(
     collected_warnings: list[str] = []
 
     for module_name in selected_modules:
-        runner = active_registry[module_name]
+        runner = run_registry[module_name]
         isolated_df = corpus.dataframe_copy()
         runner_config = effective_config.model_copy(deep=True)
         t_start = time.monotonic()
@@ -1017,6 +1068,22 @@ def run_eda_pipeline(
                 raise PipelineExecutionError(
                     exc.error_code,
                     "Deduplication audit failed input contract or configuration validation.",
+                    exit_code=1,
+                ) from None
+            raise PipelineExecutionError(
+                "module_execution_failed",
+                f"Analysis module {module_name!r} raised an unexpected error during execution.",
+                exit_code=1,
+            ) from None
+        except AudioStatsError as exc:
+            if (
+                module_name == "audio_stats"
+                and isinstance(exc.error_code, str)
+                and exc.error_code in ALLOWED_AUDIO_STATS_ERROR_CODES
+            ):
+                raise PipelineExecutionError(
+                    exc.error_code,
+                    "Audio statistics failed input contract, path safety, or configuration validation.",
                     exit_code=1,
                 ) from None
             raise PipelineExecutionError(

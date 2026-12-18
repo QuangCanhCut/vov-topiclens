@@ -3574,13 +3574,16 @@ def test_rev03_pyvi_submodule_fresh_process_token_analysis_and_cli(
                     assert out_bad.result.gate3_ready_for_decision is False
 
         # TF-IDF đơn lẻ không phụ thuộc PyVi
-        monkeypatch.setitem(sys.modules, "pyvi", None)  # type: ignore[arg-type]
-        cfg_tfidf_only = load_analysis_config(
-            tmp_repo / "configs" / "analysis.example.yaml", repo_root=tmp_repo
-        )
-        out_tfidf = analyze_token_lengths(corpus, cfg_tfidf_only, repo_root=tmp_repo)
-        assert out_tfidf.result.tfidf is not None
-        assert out_tfidf.result.tfidf.status == "completed"
+        with monkeypatch.context() as mp:
+            mp.setitem(sys.modules, "pyvi", None)  # type: ignore[arg-type]
+            cfg_tfidf_only = load_analysis_config(
+                tmp_repo / "configs" / "analysis.example.yaml", repo_root=tmp_repo
+            )
+            out_tfidf = analyze_token_lengths(
+                corpus, cfg_tfidf_only, repo_root=tmp_repo
+            )
+            assert out_tfidf.result.tfidf is not None
+            assert out_tfidf.result.tfidf.status == "completed"
 
         # 3. Lượt CLI E2E với cấu trúc gói PyVi đúng upstream: đọc lại CSV, JSON và manifest
         for mod_name in list(sys.modules):

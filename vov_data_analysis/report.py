@@ -41,6 +41,7 @@ from typing import Any, Literal
 import numpy as np
 import pandas as pd
 from pydantic import ValidationError
+from scipy import stats as scipy_stats
 
 from vov_data_analysis.schemas import (
     CANONICAL_ANALYSIS_MODULES,
@@ -240,6 +241,138 @@ _CANONICAL_CHECKPOINT_IDS = frozenset(
 )
 _STEP05_ORDER_TOL = 1e-12
 _STEP05_FLOAT_TOL = 1e-6
+_STEP06_FLOAT_TOL = 1e-6
+_CANONICAL_AUDIO_EXTENSION_GROUPS = frozenset(
+    {
+        "mp3",
+        "wav",
+        "m4a",
+        "ogg",
+        "flac",
+        "aac",
+        "wma",
+        "amr",
+        "opus",
+        "webm",
+        "other",
+        "unknown",
+    }
+)
+_CANONICAL_AUDIO_PROBE_STATUSES = frozenset({"success", "error", "ineligible"})
+_CANONICAL_AUDIO_BACKENDS = frozenset({"mutagen", "ffprobe"})
+_CANONICAL_AUDIO_CODECS = frozenset(
+    {
+        "pcm_wav",
+        "mp3",
+        "aac",
+        "mp4_alac",
+        "flac",
+        "ogg_vorbis",
+        "ogg_opus",
+        "opus",
+        "wma",
+        "amr",
+        "aiff",
+        "webm",
+        "unknown",
+        "other",
+    }
+)
+_CANONICAL_AUDIO_INELIGIBLE_CODES = frozenset(
+    {
+        "no_audio",
+        "file_not_exists",
+        "integrity_not_passed",
+        "missing_audio_rel_path",
+    }
+)
+_CANONICAL_AUDIO_PATH_ERROR_CODES = frozenset(
+    {
+        "unsafe_audio_path",
+        "outside_audio_subdir",
+        "symlink_escape",
+        "symlink_loop",
+        "file_not_found",
+        "permission_denied",
+        "io_error",
+        "not_regular_file",
+        "size_mismatch",
+    }
+)
+_CANONICAL_AUDIO_MUTAGEN_ERROR_CODES = frozenset(
+    {
+        "mutagen_unavailable",
+        "mutagen_unrecognized_format",
+        "mutagen_corrupt_header",
+        "mutagen_missing_info",
+        "mutagen_read_error",
+        "invalid_duration",
+    }
+)
+_CANONICAL_AUDIO_FFPROBE_ERROR_CODES = frozenset(
+    {
+        "ffprobe_unavailable",
+        "ffprobe_blocked_extension",
+        "ffprobe_timeout",
+        "ffprobe_nonzero_exit",
+        "ffprobe_empty_output",
+        "ffprobe_decode_error",
+        "ffprobe_invalid_json",
+        "no_audio_stream",
+        "audio_duration_unavailable",
+        "ffprobe_parse_error",
+        "ffprobe_exec_error",
+        "invalid_duration",
+    }
+)
+_CANONICAL_AUDIO_ERROR_CODES = (
+    _CANONICAL_AUDIO_INELIGIBLE_CODES
+    | _CANONICAL_AUDIO_PATH_ERROR_CODES
+    | _CANONICAL_AUDIO_MUTAGEN_ERROR_CODES
+    | _CANONICAL_AUDIO_FFPROBE_ERROR_CODES
+    | frozenset({"no_audio_backend_available"})
+)
+_AUDIO_ERROR_CODE_PRIORITY: dict[str, int] = {
+    "invalid_duration": 0,
+    "no_audio_stream": 1,
+    "unsafe_audio_path": 2,
+    "outside_audio_subdir": 2,
+    "symlink_escape": 2,
+    "symlink_loop": 2,
+    "file_not_found": 3,
+    "permission_denied": 3,
+    "io_error": 3,
+    "not_regular_file": 3,
+    "size_mismatch": 3,
+    "audio_duration_unavailable": 4,
+    "ffprobe_timeout": 5,
+    "ffprobe_exec_error": 5,
+    "mutagen_read_error": 5,
+    "ffprobe_nonzero_exit": 6,
+    "mutagen_corrupt_header": 7,
+    "mutagen_missing_info": 7,
+    "mutagen_unrecognized_format": 7,
+    "ffprobe_decode_error": 8,
+    "ffprobe_invalid_json": 8,
+    "ffprobe_empty_output": 8,
+    "ffprobe_parse_error": 8,
+    "ffprobe_blocked_extension": 8,
+    "mutagen_unavailable": 9,
+    "ffprobe_unavailable": 9,
+    "no_audio_backend_available": 10,
+}
+_CANONICAL_AUDIO_TEXT_METRICS = frozenset(
+    {"char_count_original", "word_count_original"}
+)
+_CANONICAL_AUDIO_CORR_METHODS = frozenset({"pearson", "spearman"})
+_CANONICAL_AUDIO_CORR_REASON_CODES = frozenset(
+    {
+        "insufficient_pairs",
+        "constant_input",
+        "undefined_p_value_n2",
+        "non_finite_result",
+    }
+)
 _CANONICAL_CER_STRATA_KEYS = frozenset(
     {
         "clean_or_near_exact",
@@ -726,6 +859,104 @@ _CANONICAL_PUBLIC_TABLE_SPECS: Mapping[str, PublicTableSchema] = MappingProxyTyp
                     "variant": _CANONICAL_VARIANT_KEYS,
                     "profile_name": _CANONICAL_QWEN_PROFILES,
                     "limit_kind": _CANONICAL_QWEN_LIMIT_KINDS,
+                }
+            ),
+        ),
+        "audio_summary.csv": PublicTableSchema(
+            expected_columns=(
+                "row_no",
+                "extension_group",
+                "eligible",
+                "probe_status",
+                "probe_error_code",
+                "probe_backend",
+                "mutagen_error_code",
+                "ffprobe_attempted",
+                "ffprobe_error_code",
+                "fallback_used",
+                "ffprobe_available",
+                "duration_sec",
+                "sample_rate_hz",
+                "bitrate_bps",
+                "codec",
+                "too_short_for_rate",
+                "original_usable",
+                "char_count_original",
+                "word_count_original",
+                "words_per_minute",
+                "chars_per_second",
+                "duration_outlier",
+                "wpm_outlier",
+                "cps_outlier",
+                "any_outlier",
+                "long_sparse_review",
+            ),
+            column_kinds=MappingProxyType(
+                {
+                    "row_no": "int",
+                    "extension_group": "code",
+                    "eligible": "bool",
+                    "probe_status": "code",
+                    "probe_error_code": "nullable_code",
+                    "probe_backend": "nullable_code",
+                    "mutagen_error_code": "nullable_code",
+                    "ffprobe_attempted": "bool",
+                    "ffprobe_error_code": "nullable_code",
+                    "fallback_used": "bool",
+                    "ffprobe_available": "bool",
+                    "duration_sec": "float",
+                    "sample_rate_hz": "int",
+                    "bitrate_bps": "int",
+                    "codec": "nullable_code",
+                    "too_short_for_rate": "bool",
+                    "original_usable": "bool",
+                    "char_count_original": "int",
+                    "word_count_original": "int",
+                    "words_per_minute": "float",
+                    "chars_per_second": "float",
+                    "duration_outlier": "bool",
+                    "wpm_outlier": "bool",
+                    "cps_outlier": "bool",
+                    "any_outlier": "bool",
+                    "long_sparse_review": "bool",
+                }
+            ),
+            allowed_values=MappingProxyType(
+                {
+                    "extension_group": _CANONICAL_AUDIO_EXTENSION_GROUPS,
+                    "probe_status": _CANONICAL_AUDIO_PROBE_STATUSES,
+                    "probe_error_code": _CANONICAL_AUDIO_ERROR_CODES,
+                    "probe_backend": _CANONICAL_AUDIO_BACKENDS,
+                    "mutagen_error_code": _CANONICAL_AUDIO_MUTAGEN_ERROR_CODES,
+                    "ffprobe_error_code": _CANONICAL_AUDIO_FFPROBE_ERROR_CODES,
+                    "codec": _CANONICAL_AUDIO_CODECS,
+                }
+            ),
+        ),
+        "audio_correlations.csv": PublicTableSchema(
+            expected_columns=(
+                "text_metric",
+                "method",
+                "n_pairs",
+                "coefficient",
+                "p_value",
+                "reason_code",
+            ),
+            column_kinds=MappingProxyType(
+                {
+                    "text_metric": "code",
+                    "method": "code",
+                    "n_pairs": "int",
+                    "coefficient": "float",
+                    "p_value": "float",
+                    "reason_code": "nullable_code",
+                }
+            ),
+            allowed_values=MappingProxyType(
+                {
+                    "text_metric": _CANONICAL_AUDIO_TEXT_METRICS,
+                    "method": _CANONICAL_AUDIO_CORR_METHODS,
+                    "reason_code": _CANONICAL_AUDIO_CORR_REASON_CODES,
                 }
             ),
         ),
@@ -2332,6 +2563,17 @@ def _require_non_null_bool(val: Any) -> bool:
     return bool(val)
 
 
+def _as_optional_bool(val: Any) -> bool | None:
+    if _is_null_scalar(val):
+        return None
+    if not isinstance(val, (bool, np.bool_)):
+        raise ReportExportError(
+            "public_table_schema_violation",
+            "Expected boolean or null value in public aggregate table.",
+        )
+    return bool(val)
+
+
 def _check_ratio_value(ratio: float | None, numerator: int, denominator: int) -> None:
     if denominator == 0:
         if ratio is not None or numerator != 0:
@@ -3650,6 +3892,1002 @@ def _validate_step05_cross_table_semantics(
             )
 
 
+def _compute_pure_dist_dict(values: Sequence[float]) -> dict[str, Any] | None:
+    if not values:
+        return None
+    arr = np.asarray(values, dtype=np.float64)
+    count = int(arr.size)
+    mean_val = float(np.mean(arr))
+    std_val = 0.0 if count == 1 else float(np.std(arr, ddof=0))
+    min_val = float(np.min(arr))
+    max_val = float(np.max(arr))
+    p10, p25, p50, p75, p90, p95, p99 = (
+        float(x)
+        for x in np.percentile(arr, [10, 25, 50, 75, 90, 95, 99], method="linear")
+    )
+    iqr_val = max(0.0, p75 - p25)
+    return {
+        "count": count,
+        "mean": mean_val,
+        "std": std_val,
+        "min": min_val,
+        "p10": p10,
+        "p25": p25,
+        "p50": p50,
+        "p75": p75,
+        "p90": p90,
+        "p95": p95,
+        "p99": p99,
+        "max": max_val,
+        "iqr": iqr_val,
+    }
+
+
+def _assert_audio_dist_matches(
+    actual: Any,
+    values: Sequence[float],
+    *,
+    label: str,
+) -> dict[str, Any] | None:
+    expected = _compute_pure_dist_dict(values)
+    if expected is None:
+        if actual is not None:
+            raise ReportExportError(
+                "public_table_schema_violation",
+                f"AudioStatsResult.{label} must be None when sample count is 0.",
+            )
+        return None
+    if actual is None:
+        raise ReportExportError(
+            "public_table_schema_violation",
+            f"AudioStatsResult.{label} must not be None when samples exist.",
+        )
+    if int(actual.count) != int(expected["count"]):
+        raise ReportExportError(
+            "public_table_schema_violation",
+            f"AudioStatsResult.{label}.count disagrees with audio_summary.csv.",
+        )
+    for attr in (
+        "mean",
+        "std",
+        "min",
+        "p10",
+        "p25",
+        "p50",
+        "p75",
+        "p90",
+        "p95",
+        "p99",
+        "max",
+        "iqr",
+    ):
+        a_val = float(getattr(actual, attr))
+        e_val = float(expected[attr])
+        tol = max(_STEP06_FLOAT_TOL, 1e-4 * max(1.0, abs(e_val)))
+        if abs(a_val - e_val) > tol:
+            raise ReportExportError(
+                "public_table_schema_violation",
+                f"AudioStatsResult.{label}.{attr} disagrees with audio_summary.csv.",
+            )
+    return expected
+
+
+def _compute_pure_pair_corr(
+    durations: Sequence[float],
+    counts: Sequence[int],
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    n_pairs = len(durations)
+    if n_pairs < 2:
+        empty = {
+            "n_pairs": n_pairs,
+            "coefficient": None,
+            "p_value": None,
+            "reason_code": "insufficient_pairs",
+        }
+        return dict(empty), dict(empty)
+    x_arr = np.asarray(durations, dtype=np.float64)
+    y_arr = np.asarray([float(c) for c in counts], dtype=np.float64)
+    if np.all(x_arr == x_arr[0]) or np.all(y_arr == y_arr[0]):
+        const_res = {
+            "n_pairs": n_pairs,
+            "coefficient": None,
+            "p_value": None,
+            "reason_code": "constant_input",
+        }
+        return dict(const_res), dict(const_res)
+
+    def _clamp(val: float, low: float, high: float) -> float | None:
+        if not math.isfinite(val):
+            return None
+        if low - _STEP05_ORDER_TOL <= val < low:
+            return low
+        if high < val <= high + _STEP05_ORDER_TOL:
+            return high
+        return val if low <= val <= high else None
+
+    pr = scipy_stats.pearsonr(x_arr, y_arr, alternative="two-sided")
+    r_val = _clamp(float(pr.statistic), -1.0, 1.0)
+    p_pr = _clamp(float(pr.pvalue), 0.0, 1.0)
+    p_res = (
+        {
+            "n_pairs": n_pairs,
+            "coefficient": r_val,
+            "p_value": p_pr,
+            "reason_code": None,
+        }
+        if r_val is not None and p_pr is not None
+        else {
+            "n_pairs": n_pairs,
+            "coefficient": None,
+            "p_value": None,
+            "reason_code": "non_finite_result",
+        }
+    )
+
+    sr = scipy_stats.spearmanr(x_arr, y_arr, alternative="two-sided")
+    rho_val = _clamp(float(sr.statistic), -1.0, 1.0)
+    if n_pairs == 2:
+        s_res = (
+            {
+                "n_pairs": n_pairs,
+                "coefficient": rho_val,
+                "p_value": None,
+                "reason_code": "undefined_p_value_n2",
+            }
+            if rho_val is not None
+            else {
+                "n_pairs": n_pairs,
+                "coefficient": None,
+                "p_value": None,
+                "reason_code": "non_finite_result",
+            }
+        )
+    else:
+        p_sr = _clamp(float(sr.pvalue), 0.0, 1.0)
+        s_res = (
+            {
+                "n_pairs": n_pairs,
+                "coefficient": rho_val,
+                "p_value": p_sr,
+                "reason_code": None,
+            }
+            if rho_val is not None and p_sr is not None
+            else {
+                "n_pairs": n_pairs,
+                "coefficient": None,
+                "p_value": None,
+                "reason_code": "non_finite_result",
+            }
+        )
+    return p_res, s_res
+
+
+def _validate_required_step06_tables_presence(
+    validated_summary: EdaSummaryReport,
+    normalized_tables_by_cf: Mapping[str, str],
+) -> None:
+    """Xác nhận sự hiện diện hoặc vắng mặt hợp lệ của 2 CSV Step 06 (`audio_stats`)."""
+    exec_by_mod = {rec.module_name: rec for rec in validated_summary.module_executions}
+    audio_exec = exec_by_mod.get("audio_stats")
+    audio_res = validated_summary.audio_stats
+    export_csv = validated_summary.safe_config.export_csv_tables
+
+    if audio_exec is not None and audio_exec.status == ModuleRunState.COMPLETED:
+        if audio_res is None:
+            raise ReportExportError(
+                "invalid_report_contract",
+                "Completed audio_stats execution requires EdaSummaryReport.audio_stats.",
+            )
+        if export_csv:
+            for req_tbl in ("audio_summary.csv", "audio_correlations.csv"):
+                if req_tbl not in normalized_tables_by_cf:
+                    raise ReportExportError(
+                        "public_table_schema_violation",
+                        f"Completed audio_stats requires {req_tbl} when export_csv_tables=True.",
+                    )
+    else:
+        if audio_res is not None:
+            raise ReportExportError(
+                "invalid_report_contract",
+                "Non-completed audio_stats execution must keep EdaSummaryReport.audio_stats=None.",
+            )
+        for forb_tbl in ("audio_summary.csv", "audio_correlations.csv"):
+            if forb_tbl in normalized_tables_by_cf:
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    f"{forb_tbl} cannot be emitted when audio_stats did not complete.",
+                )
+
+
+def _select_final_audio_error_code(
+    mutagen_error: str | None,
+    ffprobe_error: str | None,
+) -> str:
+    """Khớp quy tắc ưu tiên chọn mã lỗi cuối của `audio_stats.py`."""
+    candidates = [code for code in (mutagen_error, ffprobe_error) if code is not None]
+    if not candidates:
+        return "no_audio_backend_available"
+    return min(candidates, key=lambda code: _AUDIO_ERROR_CODE_PRIORITY.get(code, 99))
+
+
+def _validate_step06_json_positive_distribution(
+    dist: Any,
+    *,
+    max_count: int,
+    exact_count: int | None = None,
+    label: str,
+) -> None:
+    """Kiểm định tính hữu hạn, miền dương và đơn điệu của `DistributionSummary` ngay cả khi không xuất CSV."""
+    cnt = int(dist.count)
+    if cnt < 1 or cnt > max_count or (exact_count is not None and cnt != exact_count):
+        raise ReportExportError(
+            "public_table_schema_violation",
+            f"AudioStatsResult.{label}.count is out of valid range.",
+        )
+    vals = {attr: float(getattr(dist, attr)) for attr in _STEP05_DIST_STATS}
+    for num in vals.values():
+        if not math.isfinite(num):
+            raise ReportExportError(
+                "public_table_schema_violation",
+                f"AudioStatsResult.{label} contains non-finite values.",
+            )
+    if vals["min"] <= 0.0 or vals["std"] < 0.0 or vals["iqr"] < 0.0:
+        raise ReportExportError(
+            "public_table_schema_violation",
+            f"AudioStatsResult.{label} violates positive-metric domain invariants.",
+        )
+    ordered = (
+        vals["min"],
+        vals["p10"],
+        vals["p25"],
+        vals["p50"],
+        vals["p75"],
+        vals["p90"],
+        vals["p95"],
+        vals["p99"],
+        vals["max"],
+    )
+    for idx in range(len(ordered) - 1):
+        if ordered[idx] > ordered[idx + 1] + _STEP05_ORDER_TOL:
+            raise ReportExportError(
+                "public_table_schema_violation",
+                f"AudioStatsResult.{label} quantiles are not monotonically non-decreasing.",
+            )
+    mean_tol = max(_STEP05_FLOAT_TOL, 1e-6 * max(1.0, abs(vals["mean"])))
+    if vals["mean"] < vals["min"] - mean_tol or vals["mean"] > vals["max"] + mean_tol:
+        raise ReportExportError(
+            "public_table_schema_violation",
+            f"AudioStatsResult.{label}.mean must lie within [min, max].",
+        )
+    iqr_tol = max(_STEP05_FLOAT_TOL, 1e-6 * max(1.0, abs(vals["p75"])))
+    if abs(vals["iqr"] - (vals["p75"] - vals["p25"])) > iqr_tol:
+        raise ReportExportError(
+            "public_table_schema_violation",
+            f"AudioStatsResult.{label}.iqr must equal p75 - p25.",
+        )
+    if (
+        abs(vals["max"] - vals["min"]) <= _STEP05_ORDER_TOL
+        and vals["std"] > _STEP05_FLOAT_TOL
+    ):
+        raise ReportExportError(
+            "public_table_schema_violation",
+            f"AudioStatsResult.{label}.std must be 0 when min == max.",
+        )
+
+
+def _validate_step06_audio_semantics(
+    validated_summary: EdaSummaryReport,
+    raw_tables_by_cf: Mapping[str, pd.DataFrame],
+) -> None:
+    """Kiểm định ngữ nghĩa, khóa, công thức và đối soát đầy đủ JSON (kể cả khi tắt CSV) ↔ 2 CSV."""
+    audio_res = validated_summary.audio_stats
+    has_summary = "audio_summary.csv" in raw_tables_by_cf
+    has_corr = "audio_correlations.csv" in raw_tables_by_cf
+    if has_summary != has_corr:
+        raise ReportExportError(
+            "public_table_schema_violation",
+            "audio_summary.csv and audio_correlations.csv must always be emitted together.",
+        )
+    if audio_res is None:
+        return
+
+    safe_cfg = validated_summary.safe_config
+    total_n = int(validated_summary.input_fingerprints.phase02_total_records)
+    s_total = int(audio_res.probed_success_count)
+
+    if (
+        audio_res.eligible_audio_count + audio_res.missing_or_ineligible_count
+        != total_n
+    ):
+        raise ReportExportError(
+            "public_table_schema_violation",
+            "AudioStatsResult eligible + missing_or_ineligible must equal phase02_total_records.",
+        )
+    if (
+        audio_res.probed_success_count + audio_res.probed_error_count
+        != audio_res.eligible_audio_count
+    ):
+        raise ReportExportError(
+            "public_table_schema_violation",
+            "AudioStatsResult probed_success + probed_error must equal eligible_audio_count.",
+        )
+    if audio_res.invalid_duration_count > audio_res.probed_error_count:
+        raise ReportExportError(
+            "public_table_schema_violation",
+            "AudioStatsResult.invalid_duration_count cannot exceed probed_error_count.",
+        )
+    if audio_res.outlier_count > s_total:
+        raise ReportExportError(
+            "public_table_schema_violation",
+            "AudioStatsResult.outlier_count cannot exceed probed_success_count.",
+        )
+    if (
+        not safe_cfg.use_mutagen or not safe_cfg.use_ffprobe_fallback
+    ) and audio_res.fallback_ffprobe_count != 0:
+        raise ReportExportError(
+            "public_table_schema_violation",
+            "fallback_ffprobe_count must be 0 unless both use_mutagen and use_ffprobe_fallback are enabled.",
+        )
+    if audio_res.fallback_ffprobe_count > s_total:
+        raise ReportExportError(
+            "public_table_schema_violation",
+            "AudioStatsResult.fallback_ffprobe_count cannot exceed probed_success_count.",
+        )
+
+    for cname, cval, low_b, high_b in (
+        ("pearson_duration_char_r", audio_res.pearson_duration_char_r, -1.0, 1.0),
+        ("pearson_p_value", audio_res.pearson_p_value, 0.0, 1.0),
+        (
+            "spearman_duration_char_rho",
+            audio_res.spearman_duration_char_rho,
+            -1.0,
+            1.0,
+        ),
+        ("spearman_p_value", audio_res.spearman_p_value, 0.0, 1.0),
+    ):
+        if cval is not None:
+            fval = float(cval)
+            if not math.isfinite(fval) or fval < low_b or fval > high_b:
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    f"AudioStatsResult.{cname} must lie strictly within [{low_b}, {high_b}].",
+                )
+
+    if s_total == 0:
+        if (
+            audio_res.duration_sec_stats is not None
+            or audio_res.wpm_original_stats is not None
+            or audio_res.cps_original_stats is not None
+            or audio_res.outlier_count != 0
+            or audio_res.pearson_duration_char_r is not None
+            or audio_res.pearson_p_value is not None
+            or audio_res.spearman_duration_char_rho is not None
+            or audio_res.spearman_p_value is not None
+        ):
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "AudioStatsResult distributions and correlations must be null/0 when probed_success_count=0.",
+            )
+    else:
+        if audio_res.duration_sec_stats is None:
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "AudioStatsResult.duration_sec_stats must not be None when probed_success_count > 0.",
+            )
+        _validate_step06_json_positive_distribution(
+            audio_res.duration_sec_stats,
+            max_count=s_total,
+            exact_count=s_total,
+            label="duration_sec_stats",
+        )
+        if audio_res.wpm_original_stats is not None:
+            _validate_step06_json_positive_distribution(
+                audio_res.wpm_original_stats,
+                max_count=s_total,
+                label="wpm_original_stats",
+            )
+        if audio_res.cps_original_stats is not None:
+            _validate_step06_json_positive_distribution(
+                audio_res.cps_original_stats,
+                max_count=s_total,
+                label="cps_original_stats",
+            )
+
+        n_char_pairs = (
+            int(audio_res.cps_original_stats.count)
+            if audio_res.cps_original_stats is not None
+            else 0
+        )
+        if n_char_pairs < 2:
+            if (
+                audio_res.pearson_duration_char_r is not None
+                or audio_res.pearson_p_value is not None
+                or audio_res.spearman_duration_char_rho is not None
+                or audio_res.spearman_p_value is not None
+            ):
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "AudioStatsResult correlations must be null when char pair count < 2.",
+                )
+        else:
+            if (audio_res.pearson_duration_char_r is None) != (
+                audio_res.pearson_p_value is None
+            ):
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "pearson_duration_char_r and pearson_p_value must either both be present or both be null.",
+                )
+            if (
+                audio_res.spearman_duration_char_rho is None
+                and audio_res.spearman_p_value is not None
+            ):
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "spearman_p_value cannot be present when spearman_duration_char_rho is null.",
+                )
+            if n_char_pairs == 2:
+                if audio_res.spearman_p_value is not None:
+                    raise ReportExportError(
+                        "public_table_schema_violation",
+                        "spearman_p_value must be null when n_pairs == 2.",
+                    )
+            elif (
+                audio_res.spearman_duration_char_rho is not None
+                and audio_res.spearman_p_value is None
+            ):
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "spearman_p_value must be present when spearman_duration_char_rho is finite for n_pairs >= 3.",
+                )
+
+    if not has_summary:
+        return
+
+    summary_df = raw_tables_by_cf["audio_summary.csv"]
+    corr_df = raw_tables_by_cf["audio_correlations.csv"]
+
+    summary_rows = summary_df.to_dict(orient="records")
+    if len(summary_rows) != total_n:
+        raise ReportExportError(
+            "public_table_schema_violation",
+            "audio_summary.csv row count must equal phase02_total_records.",
+        )
+
+    d_min = float(safe_cfg.min_valid_duration_sec)
+    iqr_k = float(safe_cfg.outlier_iqr_factor)
+    use_mutagen = bool(safe_cfg.use_mutagen)
+    use_ffprobe = bool(safe_cfg.use_ffprobe_fallback)
+
+    seen_row_nos: list[int] = []
+    run_ffprobe_available: bool | None = None
+    e_count = 0
+    s_count = 0
+    err_count = 0
+    inelig_count = 0
+    fb_count = 0
+    inv_dur_count = 0
+
+    durations_s: list[float] = []
+    wpm_vals: list[float] = []
+    cps_vals: list[float] = []
+    char_d: list[float] = []
+    char_c: list[int] = []
+    word_d: list[float] = []
+    word_w: list[int] = []
+
+    parsed_rows: list[dict[str, Any]] = []
+    for idx, row in enumerate(summary_rows, start=1):
+        row_no = _require_non_null_int(row["row_no"], non_negative=True)
+        if row_no != idx:
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "audio_summary.csv row_no must be strictly sequential 1..N.",
+            )
+        seen_row_nos.append(row_no)
+
+        eligible = _require_non_null_bool(row["eligible"])
+        status = str(row["probe_status"])
+        err_code = (
+            None
+            if _is_null_scalar(row["probe_error_code"])
+            else str(row["probe_error_code"])
+        )
+        backend = (
+            None if _is_null_scalar(row["probe_backend"]) else str(row["probe_backend"])
+        )
+        mut_err = (
+            None
+            if _is_null_scalar(row["mutagen_error_code"])
+            else str(row["mutagen_error_code"])
+        )
+        ff_attempted = _require_non_null_bool(row["ffprobe_attempted"])
+        ff_err = (
+            None
+            if _is_null_scalar(row["ffprobe_error_code"])
+            else str(row["ffprobe_error_code"])
+        )
+        fb_used = _require_non_null_bool(row["fallback_used"])
+        ff_avail = _as_optional_bool(row["ffprobe_available"])
+        if not use_ffprobe:
+            if ff_avail is not None:
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "ffprobe_available must be null when use_ffprobe_fallback=False.",
+                )
+        else:
+            if ff_avail is None:
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "ffprobe_available must be non-null bool when use_ffprobe_fallback=True.",
+                )
+            if idx == 1:
+                run_ffprobe_available = ff_avail
+            elif ff_avail != run_ffprobe_available:
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "ffprobe_available must be identical across all rows in audio_summary.csv.",
+                )
+            if not ff_avail and (ff_attempted or backend == "ffprobe" or fb_used):
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "ffprobe_attempted/ffprobe backend/fallback_used cannot be active when ffprobe_available=False.",
+                )
+
+        if not use_mutagen and mut_err is not None:
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "mutagen_error_code must be null when use_mutagen=False.",
+            )
+        if not use_ffprobe and (ff_attempted or ff_err is not None):
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "ffprobe_attempted/ffprobe_error_code must be disabled when use_ffprobe_fallback=False.",
+            )
+
+        dur = _as_optional_float(row["duration_sec"])
+        sr_hz = _as_optional_int(row["sample_rate_hz"])
+        br_bps = _as_optional_int(row["bitrate_bps"])
+        codec_val = None if _is_null_scalar(row["codec"]) else str(row["codec"])
+        too_short = _as_optional_bool(row["too_short_for_rate"])
+        orig_usable = _require_non_null_bool(row["original_usable"])
+        char_orig = _as_optional_int(row["char_count_original"])
+        word_orig = _as_optional_int(row["word_count_original"])
+        wpm = _as_optional_float(row["words_per_minute"])
+        cps = _as_optional_float(row["chars_per_second"])
+
+        if not eligible:
+            inelig_count += 1
+            if (
+                status != "ineligible"
+                or err_code not in _CANONICAL_AUDIO_INELIGIBLE_CODES
+                or backend is not None
+                or mut_err is not None
+                or ff_attempted
+                or ff_err is not None
+                or fb_used
+                or dur is not None
+                or sr_hz is not None
+                or br_bps is not None
+                or codec_val is not None
+                or too_short is not None
+            ):
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "Ineligible row in audio_summary.csv contains disallowed probe fields.",
+                )
+        else:
+            e_count += 1
+            if status == "ineligible":
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "Eligible row in audio_summary.csv cannot have probe_status='ineligible'.",
+                )
+            if status == "error":
+                err_count += 1
+                if (
+                    err_code is None
+                    or err_code in _CANONICAL_AUDIO_INELIGIBLE_CODES
+                    or backend is not None
+                    or fb_used
+                    or dur is not None
+                    or sr_hz is not None
+                    or br_bps is not None
+                    or codec_val is not None
+                    or too_short is not None
+                ):
+                    raise ReportExportError(
+                        "public_table_schema_violation",
+                        "Error row in audio_summary.csv violates probe_error invariants.",
+                    )
+                if err_code in _CANONICAL_AUDIO_PATH_ERROR_CODES:
+                    if mut_err is not None or ff_attempted or ff_err is not None:
+                        raise ReportExportError(
+                            "public_table_schema_violation",
+                            "Path/filesystem error row must not carry backend probe history.",
+                        )
+                else:
+                    if (
+                        use_mutagen
+                        and mut_err not in _CANONICAL_AUDIO_MUTAGEN_ERROR_CODES
+                    ):
+                        raise ReportExportError(
+                            "public_table_schema_violation",
+                            "Backend error row requires canonical mutagen_error_code when use_mutagen=True.",
+                        )
+                    if use_ffprobe:
+                        if ff_err not in _CANONICAL_AUDIO_FFPROBE_ERROR_CODES:
+                            raise ReportExportError(
+                                "public_table_schema_violation",
+                                "Backend error row requires canonical ffprobe_error_code when use_ffprobe_fallback=True.",
+                            )
+                        if run_ffprobe_available is False:
+                            if ff_attempted or ff_err != "ffprobe_unavailable":
+                                raise ReportExportError(
+                                    "public_table_schema_violation",
+                                    "When ffprobe_available=False, error row must record ffprobe_unavailable without attempting subprocess.",
+                                )
+                        elif ff_err == "ffprobe_blocked_extension":
+                            if ff_attempted:
+                                raise ReportExportError(
+                                    "public_table_schema_violation",
+                                    "ffprobe_blocked_extension row must have ffprobe_attempted=False.",
+                                )
+                        elif not ff_attempted:
+                            raise ReportExportError(
+                                "public_table_schema_violation",
+                                "FFprobe error row requires ffprobe_attempted=True when binary was available and extension allowed.",
+                            )
+                    if err_code != _select_final_audio_error_code(mut_err, ff_err):
+                        raise ReportExportError(
+                            "public_table_schema_violation",
+                            "probe_error_code disagrees with deterministic backend error priority.",
+                        )
+                if err_code == "invalid_duration":
+                    inv_dur_count += 1
+            else:
+                s_count += 1
+                if (
+                    err_code is not None
+                    or backend not in _CANONICAL_AUDIO_BACKENDS
+                    or dur is None
+                    or not math.isfinite(dur)
+                    or dur <= 0.0
+                    or codec_val not in _CANONICAL_AUDIO_CODECS
+                ):
+                    raise ReportExportError(
+                        "public_table_schema_violation",
+                        "Success row in audio_summary.csv requires positive duration_sec, canonical codec, and valid probe_backend.",
+                    )
+                if sr_hz is not None and (sr_hz < 1 or sr_hz > 1_000_000):
+                    raise ReportExportError(
+                        "public_table_schema_violation",
+                        "sample_rate_hz in audio_summary.csv must lie within [1, 1_000_000] when present.",
+                    )
+                if br_bps is not None and (br_bps < 1 or br_bps > 100_000_000):
+                    raise ReportExportError(
+                        "public_table_schema_violation",
+                        "bitrate_bps in audio_summary.csv must lie within [1, 100_000_000] when present.",
+                    )
+                if backend == "mutagen":
+                    if (
+                        not use_mutagen
+                        or fb_used
+                        or ff_attempted
+                        or mut_err is not None
+                        or ff_err is not None
+                    ):
+                        raise ReportExportError(
+                            "public_table_schema_violation",
+                            "Mutagen success row disagrees with backend/fallback rules.",
+                        )
+                else:
+                    if (
+                        not use_ffprobe
+                        or run_ffprobe_available is not True
+                        or not ff_attempted
+                        or ff_err is not None
+                        or sr_hz is not None
+                        or br_bps is not None
+                        or codec_val != "unknown"
+                    ):
+                        raise ReportExportError(
+                            "public_table_schema_violation",
+                            "FFprobe success row disagrees with ffprobe config/attempt/metadata rules.",
+                        )
+                    if (
+                        use_mutagen
+                        and mut_err not in _CANONICAL_AUDIO_MUTAGEN_ERROR_CODES
+                    ):
+                        raise ReportExportError(
+                            "public_table_schema_violation",
+                            "FFprobe success row with use_mutagen=True requires valid mutagen_error_code.",
+                        )
+                    expected_fb = bool(
+                        use_mutagen
+                        and mut_err is not None
+                        and mut_err != "mutagen_unavailable"
+                    )
+                    if fb_used != expected_fb:
+                        raise ReportExportError(
+                            "public_table_schema_violation",
+                            "fallback_used flag disagrees with mutagen attempt/availability status.",
+                        )
+                    if fb_used:
+                        fb_count += 1
+                if too_short is None or too_short != (dur < d_min):
+                    raise ReportExportError(
+                        "public_table_schema_violation",
+                        "too_short_for_rate disagrees with duration_sec < min_valid_duration_sec.",
+                    )
+                durations_s.append(dur)
+
+        if not orig_usable:
+            if (
+                char_orig is not None
+                or word_orig is not None
+                or wpm is not None
+                or cps is not None
+            ):
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "Row with original_usable=False must leave char/word/rate fields null.",
+                )
+        else:
+            if char_orig is None or char_orig < 0 or word_orig is None or word_orig < 0:
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "Row with original_usable=True requires non-negative char/word counts.",
+                )
+
+        expect_wpm = (
+            status == "success"
+            and dur is not None
+            and too_short is False
+            and orig_usable
+            and word_orig is not None
+            and word_orig > 0
+        )
+        if expect_wpm:
+            assert dur is not None and word_orig is not None
+            calc_wpm = 60.0 * float(word_orig) / float(dur)
+            if wpm is None or abs(wpm - calc_wpm) > max(1e-4, 1e-4 * abs(calc_wpm)):
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "words_per_minute disagrees with 60 * word_count_original / duration_sec.",
+                )
+            wpm_vals.append(wpm)
+            word_d.append(dur)
+            word_w.append(word_orig)
+        elif wpm is not None:
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "words_per_minute must be null when pair eligibility is not met.",
+            )
+
+        expect_cps = (
+            status == "success"
+            and dur is not None
+            and too_short is False
+            and orig_usable
+            and char_orig is not None
+            and char_orig > 0
+        )
+        if expect_cps:
+            assert dur is not None and char_orig is not None
+            calc_cps = float(char_orig) / float(dur)
+            if cps is None or abs(cps - calc_cps) > max(1e-4, 1e-4 * abs(calc_cps)):
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "chars_per_second disagrees with char_count_original / duration_sec.",
+                )
+            cps_vals.append(cps)
+            char_d.append(dur)
+            char_c.append(char_orig)
+        elif cps is not None:
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "chars_per_second must be null when pair eligibility is not met.",
+            )
+
+        parsed_rows.append(
+            {
+                "dur": dur,
+                "wpm": wpm,
+                "cps": cps,
+                "dur_out": _as_optional_bool(row["duration_outlier"]),
+                "wpm_out": _as_optional_bool(row["wpm_outlier"]),
+                "cps_out": _as_optional_bool(row["cps_outlier"]),
+                "any_out": _require_non_null_bool(row["any_outlier"]),
+                "long_sparse": _require_non_null_bool(row["long_sparse_review"]),
+            }
+        )
+
+    if (
+        e_count != audio_res.eligible_audio_count
+        or s_count != audio_res.probed_success_count
+        or err_count != audio_res.probed_error_count
+        or inelig_count != audio_res.missing_or_ineligible_count
+        or fb_count != audio_res.fallback_ffprobe_count
+        or inv_dur_count != audio_res.invalid_duration_count
+    ):
+        raise ReportExportError(
+            "public_table_schema_violation",
+            "AudioStatsResult counts disagree with audio_summary.csv.",
+        )
+
+    d_dist = _assert_audio_dist_matches(
+        audio_res.duration_sec_stats, durations_s, label="duration_sec_stats"
+    )
+    w_dist = _assert_audio_dist_matches(
+        audio_res.wpm_original_stats, wpm_vals, label="wpm_original_stats"
+    )
+    c_dist = _assert_audio_dist_matches(
+        audio_res.cps_original_stats, cps_vals, label="cps_original_stats"
+    )
+
+    def _bounds(d: dict[str, Any] | None) -> tuple[float, float] | None:
+        if d is None:
+            return None
+        return float(d["p25"]) - iqr_k * float(d["iqr"]), float(
+            d["p75"]
+        ) + iqr_k * float(d["iqr"])
+
+    d_bounds = _bounds(d_dist)
+    w_bounds = _bounds(w_dist)
+    c_bounds = _bounds(c_dist)
+
+    recomputed_outliers = 0
+    for pr_row in parsed_rows:
+        exp_dur_out = (
+            (pr_row["dur"] < d_bounds[0] or pr_row["dur"] > d_bounds[1])
+            if (d_bounds is not None and pr_row["dur"] is not None)
+            else None
+        )
+        exp_wpm_out = (
+            (pr_row["wpm"] < w_bounds[0] or pr_row["wpm"] > w_bounds[1])
+            if (w_bounds is not None and pr_row["wpm"] is not None)
+            else None
+        )
+        exp_cps_out = (
+            (pr_row["cps"] < c_bounds[0] or pr_row["cps"] > c_bounds[1])
+            if (c_bounds is not None and pr_row["cps"] is not None)
+            else None
+        )
+        exp_any = bool(
+            exp_dur_out is True or exp_wpm_out is True or exp_cps_out is True
+        )
+        if exp_any:
+            recomputed_outliers += 1
+        exp_sparse = (
+            d_dist is not None
+            and pr_row["dur"] is not None
+            and pr_row["dur"] > float(d_dist["p75"]) + _STEP05_ORDER_TOL
+            and (
+                (
+                    w_bounds is not None
+                    and pr_row["wpm"] is not None
+                    and pr_row["wpm"] < w_bounds[0]
+                )
+                or (
+                    c_bounds is not None
+                    and pr_row["cps"] is not None
+                    and pr_row["cps"] < c_bounds[0]
+                )
+            )
+        )
+        if (
+            pr_row["dur_out"] != exp_dur_out
+            or pr_row["wpm_out"] != exp_wpm_out
+            or pr_row["cps_out"] != exp_cps_out
+            or pr_row["any_out"] != exp_any
+            or pr_row["long_sparse"] != exp_sparse
+        ):
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "Outlier or long_sparse_review flags in audio_summary.csv disagree with Tukey/IQR rules.",
+            )
+
+    if recomputed_outliers != audio_res.outlier_count:
+        raise ReportExportError(
+            "public_table_schema_violation",
+            "AudioStatsResult.outlier_count disagrees with unique union of outlier flags.",
+        )
+
+    # Đối chiếu bảng audio_correlations.csv
+    corr_rows = corr_df.to_dict(orient="records")
+    if len(corr_rows) != 4:
+        raise ReportExportError(
+            "public_table_schema_violation",
+            "audio_correlations.csv must contain exactly 4 rows.",
+        )
+
+    char_p_exp, char_s_exp = _compute_pure_pair_corr(char_d, char_c)
+    word_p_exp, word_s_exp = _compute_pure_pair_corr(word_d, word_w)
+    expected_corr_map = {
+        ("char_count_original", "pearson"): char_p_exp,
+        ("char_count_original", "spearman"): char_s_exp,
+        ("word_count_original", "pearson"): word_p_exp,
+        ("word_count_original", "spearman"): word_s_exp,
+    }
+    seen_corr_keys: set[tuple[str, str]] = set()
+    for row in corr_rows:
+        key = (str(row["text_metric"]), str(row["method"]))
+        if key in seen_corr_keys or key not in expected_corr_map:
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "audio_correlations.csv contains duplicate or unexpected (text_metric, method) keys.",
+            )
+        seen_corr_keys.add(key)
+        exp = expected_corr_map[key]
+        n_pairs = _require_non_null_int(row["n_pairs"], non_negative=True)
+        coeff = _as_optional_float(row["coefficient"])
+        pval = _as_optional_float(row["p_value"])
+        if coeff is not None and (
+            not math.isfinite(coeff) or coeff < -1.0 or coeff > 1.0
+        ):
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "audio_correlations.csv coefficient must lie strictly within [-1.0, 1.0].",
+            )
+        if pval is not None and (not math.isfinite(pval) or pval < 0.0 or pval > 1.0):
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "audio_correlations.csv p_value must lie strictly within [0.0, 1.0].",
+            )
+        reason = (
+            None if _is_null_scalar(row["reason_code"]) else str(row["reason_code"])
+        )
+        if n_pairs != exp["n_pairs"] or reason != exp["reason_code"]:
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "audio_correlations.csv n_pairs or reason_code disagrees with audio_summary.csv.",
+            )
+        for col_name, obs_val, exp_val in (
+            ("coefficient", coeff, exp["coefficient"]),
+            ("p_value", pval, exp["p_value"]),
+        ):
+            if exp_val is None:
+                if obs_val is not None:
+                    raise ReportExportError(
+                        "public_table_schema_violation",
+                        f"audio_correlations.csv {col_name} must be null for key {key!r}.",
+                    )
+            elif obs_val is None or abs(obs_val - float(exp_val)) > _STEP06_FLOAT_TOL:
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    f"audio_correlations.csv {col_name} disagrees with recomputed value.",
+                )
+
+    for json_val, exp_val, lbl in (
+        (
+            audio_res.pearson_duration_char_r,
+            char_p_exp["coefficient"],
+            "pearson_duration_char_r",
+        ),
+        (audio_res.pearson_p_value, char_p_exp["p_value"], "pearson_p_value"),
+        (
+            audio_res.spearman_duration_char_rho,
+            char_s_exp["coefficient"],
+            "spearman_duration_char_rho",
+        ),
+        (audio_res.spearman_p_value, char_s_exp["p_value"], "spearman_p_value"),
+    ):
+        if exp_val is None:
+            if json_val is not None:
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    f"AudioStatsResult.{lbl} must be None.",
+                )
+        elif (
+            json_val is None
+            or abs(float(json_val) - float(exp_val)) > _STEP06_FLOAT_TOL
+        ):
+            raise ReportExportError(
+                "public_table_schema_violation",
+                f"AudioStatsResult.{lbl} disagrees with audio_correlations.csv.",
+            )
+
+
 def _sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
@@ -4034,6 +5272,10 @@ def publish_partial_outputs(
         validated_summary, normalized_tables_by_cf, bound_table_schemas
     )
     _validate_step05_cross_table_semantics(raw_tables_by_cf)
+    _validate_required_step06_tables_presence(
+        validated_summary, normalized_tables_by_cf
+    )
+    _validate_step06_audio_semantics(validated_summary, raw_tables_by_cf)
 
     for raw_name in sorted(manual_review_tables, key=lambda item: str(item)):
         csv_name = validate_table_name(

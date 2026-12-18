@@ -1,7 +1,7 @@
 # VOV Exploratory Data Analysis (`vov_data_analysis`)
 
-**Trạng thái:** Đang ở **Step 05 v2 (`transcript_stats` + `token_analysis` cho 4 phương pháp, tích hợp cùng `corpus_stats` và `dedup_audit`)** trên **dữ liệu tổng hợp (synthetic), offline** — Giai đoạn 03 của [VOV-TopicLens](../README.md). **Chưa chạy trên kho dữ liệu thật `2.611` bản ghi** và chưa tự nghiệm thu Step 05 (đang chờ review kỹ thuật).
-- Các bước **Step 06–10** (`audio_stats`, `asr_analysis`, `topic_discovery`, `visualization.py`, full report + tái sử dụng 4 lớp, 4 notebook và chạy EDA cục bộ trên dữ liệu thật) **chưa triển khai**.
+**Trạng thái:** Đang ở **Step 06 (`audio_stats`, tích hợp cùng `corpus_stats`, `transcript_stats`, `token_analysis` và `dedup_audit`)** trên **dữ liệu tổng hợp (synthetic), offline** — Giai đoạn 03 của [VOV-TopicLens](../README.md). **Chưa chạy trên kho dữ liệu thật `2.611` bản ghi** và chưa tự nghiệm thu Step 06 (đang chờ review kỹ thuật).
+- Các bước **Step 07–10** (`asr_analysis`, `topic_discovery`, `visualization.py`, full report + tái sử dụng 4 lớp, 4 notebook và chạy EDA cục bộ trên dữ liệu thật) **chưa triển khai**.
 - **Trạng thái Decision Gates:**
   - **Decision Gate 1:** Đã đóng do thay đổi phạm vi (`N/A — chủ dự án loại nhãn chuyên mục cũ khỏi phạm vi, chưa khảo sát nguồn`). Không đọc/probe `manifest.jsonl`, không dùng `existing_category`.
   - **Decision Gates 2, 3, 4:** Đang ở trạng thái **`pending`** (chưa chạy trên dữ liệu thật, không tự phê duyệt).
@@ -11,7 +11,7 @@
 ## 1. Quy tắc 7 / 2 / 8 & Thành phần đã có
 
 - **7 module phân tích thuộc phạm vi (`ACTIVE_ANALYSIS_MODULES`):** `corpus_stats`, `transcript_stats`, `token_analysis`, `audio_stats`, `dedup_audit`, `asr_analysis`, `topic_discovery`.
-- **4 module nghiệp vụ đã nối ở Step 05:** `corpus_stats` (Step 04), `transcript_stats` (Step 05), `token_analysis` (Step 05, Decision Gate 3) và `dedup_audit` (Step 03, Decision Gate 2) được đăng ký trong `_build_module_registry()` của `pipeline.py` (cộng 3 module Step 06–08 chưa nối ghi `not_run` / `"module_not_registered"`).
+- **5 module nghiệp vụ đã nối ở Step 06:** `corpus_stats` (Step 04), `transcript_stats` (Step 05), `token_analysis` (Step 05, Decision Gate 3), `audio_stats` (Step 06) và `dedup_audit` (Step 03, Decision Gate 2) được đăng ký trong `_build_module_registry()` của `pipeline.py` (cộng 2 module Step 07–08 chưa nối ghi `not_run` / `"module_not_registered"`).
 - **8 bản ghi trạng thái chuẩn hóa (`CANONICAL_ANALYSIS_MODULES`):** Mọi báo cáo `EdaSummaryReport` và `RunMetadata` luôn ghi đủ 8 `ModuleExecutionRecord` theo thứ tự chuẩn:
   - `category_audit` (`EXCLUDED_SCOPE_MODULES`): luôn ghi `status="skipped"`, `duration_sec=None`, `reason="excluded_by_project_scope"`, `resource_fingerprints={}` và `EdaSummaryReport.category_audit=None`.
   - Các module hoạt động chưa chọn hoặc chưa triển khai: ghi `status="not_run"`, `duration_sec=None`, kèm mã `reason` sạch (`"module_not_registered"`, `"not_selected_for_partial_run"`, `"disabled_in_config"`), và trường kết quả tương ứng là `None`.
@@ -26,10 +26,11 @@
 | `vov_data_analysis/dedup_audit.py` | Hoàn thiện Step 03 (Rev 01) | Kiểm toán 100% cặp nội cụm (`size >= 2`), phát hiện `chaining_suspected`, quét liên cụm theo từng biến thể `(cluster_id, exact_text_hash)` với `indel_length_upper_bound`, tách dải `[lower, tau_verify)` và `>= tau_verify`, sinh 2 bảng tổng hợp và 2 phiếu `manual_review/`. |
 | `vov_data_analysis/corpus_stats.py` | Hoàn thiện Step 04 | Thống kê kho dữ liệu (ma trận hiện diện 8 mã `000`–`111`, ma trận khả dụng 4×2, trạng thái collector 3×4, đồng xuất hiện 28 `QualityFlag` ở cấp record và cluster bằng `int64`, hợp duy nhất 100% `too_short_*`/`high_non_vn_ratio_*` vào `manual_review/`, và 5 nhánh eligibility). |
 | `vov_data_analysis/transcript_stats.py` | **Mới — Step 05 v2** | Bộ chọn mẫu chung 5 lát cắt (`record/original`, `record/edited`, `cluster_rep/original`, `cluster_rep/edited`, `cluster_rep/preferred`), thống kê `char_count_*` & `word_count_*` (whitespace + tùy chọn `word_count_pyvi`), phân vị tuyến tính (`ddof=0`) và ngoại lệ Tukey. |
-| `vov_data_analysis/token_analysis.py` | **Mới — Step 05 v2** | Phân tích 4 phương pháp thực nghiệm: TF-IDF `U/G/F/D`, PhoBERT-base-v2 (`256`/`pyvi`), BamiBERT (`2048`/`none` + tùy chọn CPU cap), Qwen3-8B (`native_context=32768`, `enable_thinking=False`, prompt budget), cộng `LightweightTokenEstimator` tắt mặc định và logic kiểm định Gate 3. |
-| `vov_data_analysis/pipeline.py` | **Step 02–05** | Tách 7/4/8, đăng ký `corpus_stats`, `transcript_stats`, `token_analysis` và `dedup_audit` kèm `PublicTableSchema` chuẩn, phân giải đường dẫn tương đối `local_path` theo `repo_root`, cô lập config/DataFrame. |
-| `vov_data_analysis/report.py` | **Step 02–05 (Rev 01)** | Bộ ghi `partial` nguyên tử (`publish_partial_outputs`): bổ sung hợp đồng chuẩn `_CANONICAL_PUBLIC_TABLE_SPECS`, kiểm định đầy đủ khóa/phân bố/đối soát JSON↔5 CSV, khóa Gate 3 và chống rò rỉ dữ liệu nguồn trong metadata `qwen3_8b`/config, staging, manifest và rollback. |
-| `scripts/run_eda.py` | **Step 02–05** | CLI mỏng (`allow_abbrev=False`): `--validate-config`, `--verify-inputs`, `--dry-run`, `--modules` (đã nối 4 module), `--force-overwrite`, bắt `ConfigMigrationError`, ánh xạ mã thoát `0`/`1`/`2`/`130`. |
+| `vov_data_analysis/token_analysis.py` | Hoàn thiện Step 05 v2 | Phân tích 4 phương pháp thực nghiệm: TF-IDF `U/G/F/D`, PhoBERT-base-v2 (`256`/`pyvi`), BamiBERT (`2048`/`none` + tùy chọn CPU cap), Qwen3-8B (`native_context=32768`, `enable_thinking=False`, prompt budget), cộng `LightweightTokenEstimator` tắt mặc định và logic kiểm định Gate 3. |
+| `vov_data_analysis/audio_stats.py` | **Cập nhật Step 06 (Rev 01)** | Kiểm tra đường dẫn an toàn trước I/O (cô lập vòng symlink từng tệp), đọc `mutagen` (ưu tiên) và fallback `ffprobe` JSON một lần gọi (`codec_type=audio`, chọn audio stream đầu tiên, không đoán container hỗn hợp, giải mã `bytes` UTF-8 an toàn), tách `mutagen_unavailable` khỏi fallback, tính `S`/`WPM`/`CPS`, tương quan Pearson/Spearman, ngoại lệ Tukey, `long_sparse_review` và xuất 2 CSV + `AudioStatsResult`. |
+| `vov_data_analysis/pipeline.py` | **Step 02–06** | Tách 7/5/8, đăng ký `corpus_stats`, `transcript_stats`, `token_analysis`, `audio_stats` và `dedup_audit` kèm `PublicTableSchema` chuẩn, truyền `effective_root` cho `audio_stats`, phân giải đường dẫn tương đối `local_path` theo `repo_root`, cô lập config/DataFrame. |
+| `vov_data_analysis/report.py` | **Cập nhật Step 06 (Rev 01)** | Bộ ghi `partial` nguyên tử (`publish_partial_outputs`): bổ sung hợp đồng chuẩn `_CANONICAL_PUBLIC_TABLE_SPECS`, siết kiểm định backend/allowlist tách riêng `mutagen`/`ffprobe`, `ffprobe_available` nhất quán, domain dương/tương quan nghiêm ngặt và kiểm định bất biến JSON ngay cả khi `export_csv_tables=false`, khóa Gate 3 và chống rò rỉ dữ liệu nguồn, staging, manifest và rollback. |
+| `scripts/run_eda.py` | **Step 02–06** | CLI mỏng (`allow_abbrev=False`): `--validate-config`, `--verify-inputs`, `--dry-run`, `--modules` (đã nối 5 module gồm `audio_stats`), `--force-overwrite`, bắt `ConfigMigrationError`, ánh xạ mã thoát `0`/`1`/`2`/`130`. |
 | `configs/analysis.example.yaml` | Cập nhật Step 05 v2 | Cấu hình mẫu (`seed: 42`, `tfidf.enabled=true`, `qwen3_8b.enabled=false`, PhoBERT 256/`pyvi`, BamiBERT 2048/`none`, `lightweight_whitespace_1_5x.enabled=false`; đã loại `xlm_roberta_base`). |
 | `schemas/eda_report.schema.json` | Sinh tự động Step 05 v2 | JSON Schema Draft 2020-12 của `EdaSummaryReport` (`1.1.0`). |
 
@@ -166,30 +167,61 @@ token_analysis:
 
 ---
 
-## 7. Lệnh Kiểm chứng (Synthetic Offline) & Lệnh Chạy Cục bộ Tương lai
+## 7. Thiết kế & Quy ước `audio_stats.py` (Step 06)
 
-### Các lệnh đã kiểm chứng trên synthetic offline (Step 05)
+- **Đơn vị & Ghép cặp:** Đơn vị đo là **từng bản ghi** (`N = len(corpus.records)`, sắp xếp nội bộ theo `record_id` để gán `row_no = 1..N`). Tuyệt đối không gộp theo `duplicate_cluster_id`, không ghép chéo audio của bản ghi này với text của bản ghi khác, và không dùng `edited` thay cho `original`.
+- **Tập mẫu & Điều kiện đọc:**
+  - `E` (`eligible_audio_count`): `has_audio`, `audio_state.file_exists`, `audio_state.integrity_passed` đều `True` và `audio_rel_path` khác rỗng (audio luôn đòi `integrity_passed=True` ngay cả ở lượt `trial`; không đòi `extraction_succeeded=True`). Ngoài `E` ghi `probe_status="ineligible"` và không mở tệp.
+  - `S` (`probed_success_count`): thuộc `E` và backend trả thời lượng hữu hạn `d > 0` (`E = S + probed_error_count`).
+  - `P`: thuộc `S`, `d >= min_valid_duration_sec` (mặc định `1.0` giây — `[PRELIMINARY]`) và `original` của chính bản ghi đạt chuẩn `usable` (`is_variant_usable`). Chia riêng `Pw` (`word_count_original > 0`) cho `WPM = 60 * word_count_original / duration_sec` và `Pc` (`char_count_original > 0`) cho `CPS = char_count_original / duration_sec`.
+- **An toàn đường dẫn & Backend đọc metadata (`Revision 01`):**
+  - Phân giải `paths.raw_data_dir` theo `repo_root` hiệu lực (không phụ thuộc CWD), không tự ghép thêm `audio/` hoặc suy tên tệp từ `local_key`. Chặn tuyệt đối đường dẫn rỗng, NUL, URL, đường dẫn tuyệt đối, ổ đĩa Windows, UNC, `..`, đường dẫn ngoài vùng `audio/`, symlink/junction/reparse thoát vùng đọc, tệp không phải regular file và lệch kích thước `audio_bytes` (nếu có). Vòng lặp symlink/reparse (`RuntimeError`/`ELOOP`) tại **từng tệp audio** được cô lập thành lỗi `symlink_loop` của riêng tệp đó để batch và CLI vẫn hoàn tất các tệp hợp lệ còn lại (trong khi lỗi phân giải `paths.raw_data_dir` ở cấp cấu hình vẫn làm dừng an toàn với `AudioStatsError`).
+  - *Giới hạn kiểm chứng:* Cờ `audio_state.integrity_passed` được kế thừa từ Phase 02 — module kiểm tra lại kích thước `audio_bytes` trên đĩa nếu khác hợp đồng nhưng **không tính lại SHA-256 nội dung audio**; dấu vân tay `probe_metadata_digest` trong `resource_fingerprints` chỉ băm metadata đầu ra đã chuẩn hóa, không thay thế checksum nội dung audio.
+  - Đọc tuần tự bằng `mutagen` (ưu tiên) và fallback `ffprobe` (`shell=False`, `stdin=DEVNULL`, `timeout=ffprobe_timeout_sec`, `-protocol_whitelist file`, chặn playlist/tài liệu, đọc `stdout` dạng `bytes` rồi giải mã UTF-8 nghiêm ngặt, bỏ qua `stderr`, không rò exception thô). Với `mutagen`, hàm làm tròn `sample_rate_hz`/`bitrate_bps` sau chuyển đổi đòi hỏi giá trị nguyên dương `>= 1` (tránh làm tròn về `0` hoặc `OverflowError`) nhưng không để thiếu metadata phụ phá hỏng `duration_sec` hợp lệ; với các container (`MP4`/`ASF`), Mutagen chỉ được chấp nhận khi có bằng chứng âm thanh (`channels > 0`, `sample_rate > 0` hoặc `codec`), lưu ý thêm rằng thư viện container vẫn có giới hạn nếu nhà đóng gói ghi duration container sai lệch.
+  - **Chính sách FFprobe JSON & xác minh luồng âm thanh (`P0`):** Ở cả hai chế độ trực tiếp (`use_mutagen=false`) và dự phòng, mỗi tệp chỉ gọi `ffprobe` đúng một lần với `-show_entries stream=codec_type,duration:format=duration -of json`. Bắt buộc có ít nhất một luồng `codec_type == "audio"` (tệp chỉ có video hoặc `streams=[]` bị từ chối với mã `no_audio_stream`), chọn **luồng audio đầu tiên theo thứ tự file** một cách tất định (không cộng dồn hay lấy trung bình), ưu tiên `stream.duration` (chấp nhận cả audio im lặng) và chỉ cho phép fallback sang `format.duration` khi xác nhận đây là **tệp một luồng thuần audio** (`len(streams) == 1`); các container hỗn hợp thiếu `stream.duration` bị trả mã tĩnh `audio_duration_unavailable`.
+  - **Phân biệt `mutagen_unavailable` vs `fallback_used` (`P1`):** `fallback_ffprobe_count` và `fallback_used` chỉ bằng `True`/`+1` khi `use_mutagen=true`, Mutagen đã thực sự gọi `File()` trên tệp audio rồi thất bại (`mutagen_corrupt_header`, `mutagen_missing_info`, `mutagen_unrecognized_format`, `mutagen_read_error`, `invalid_duration`) và `ffprobe` cứu thành công. Khi gói `mutagen` không import được (`mutagen_unavailable`), hệ thống ghi cảnh báo `"mutagen_not_available"` và `mutagen_error_code="mutagen_unavailable"` theo hợp đồng nhưng giữ `fallback_used=False`.
+  - **Kiểm định publisher trước khi ghi manifest (`report.py`):** Tách riêng allowlist cho `mutagen_error_code` và `ffprobe_error_code`; khóa tính đồng nhất của `ffprobe_available` trên mọi dòng theo `use_ffprobe_fallback`; chặn metadata phụ `<= 0` hoặc rò lịch sử backend trên dòng `ineligible`/lỗi đường dẫn; kiểm định biên chặt `[-1, 1]` và `[0, 1]` không nới sai số cho tương quan; và thực thi bộ bất biến cấp JSON (`outlier_count <= S`, `wpm/cps count <= S`, `fallback_ffprobe_count == 0` khi tắt 1 trong 2 backend, `n_char < 2` hoặc `n_char == 2` Spearman và ghép cặp `r`/`p_value`) ngay cả khi `reporting.export_csv_tables: false`.
+- **Tương quan, Ngoại lệ & Hai bảng đầu ra (`tables/audio_summary.csv`, `tables/audio_correlations.csv`):**
+  - `tables/audio_summary.csv` (cục bộ, không chứa `record_id`/`local_key`/tên tệp/tag thô) gồm `N` dòng với 26 cột từ `row_no` đến `long_sparse_review`. Các hàm tổng hợp theo báo cáo có thể tính trực tiếp bằng `pandas` (trả `None`/`null` khi mẫu số bằng `0`):
+    - Độ phủ thành công toàn kho: `S / N = (df["probe_status"] == "success").sum() / len(df)`.
+    - Tỷ lệ probe thành công trên ứng viên: `S / E = (df["probe_status"] == "success").sum() / df["eligible"].sum()`.
+    - Tỷ lệ theo định dạng (`extension_group`): `df.groupby("extension_group").apply(lambda g: (g["probe_status"] == "success").sum() / g["eligible"].sum() if g["eligible"].sum() > 0 else None)`.
+    - Đếm lỗi theo nguyên nhân: `df.loc[df["probe_status"] == "error", "probe_error_code"].value_counts()`; số fallback cứu thành công: `int(df["fallback_used"].sum())`; số cặp hợp lệ `Pw`, `Pc` từ `words_per_minute.notna().sum()` và `chars_per_second.notna().sum()`.
+  - `tables/audio_correlations.csv` luôn có 4 dòng cho `(char_count_original | word_count_original) × (pearson | spearman)`. Trong `eda_summary.json → audio_stats` (14 trường cố định của `AudioStatsResult`), hệ số và p-value chỉ lưu nhánh `char_count_original`; tương quan theo `word_count_original` chỉ nằm trong `tables/audio_correlations.csv` (nên khi đặt `reporting.export_csv_tables: false`, chỉ có thống kê JSON nhánh `char_count_original` được ghi ra đĩa).
+  - *Giới hạn diễn giải:* Tốc độ `WPM` là số đơn vị tách khoảng trắng trên mỗi phút tệp audio (bao gồm cả nhạc hiệu và khoảng lặng), không phải tốc độ phát âm chuẩn; `p-value` tương quan chỉ mang tính thăm dò (cùng cụm có thể xuất hiện nhiều lần và có thể có thiên lệch chọn mẫu nếu một số định dạng đọc lỗi nhiều hơn). Ngoại lệ Tukey dùng `outlier_iqr_factor` (so sánh nghiêm ngặt `< Q1 - k*IQR` hoặc `> Q3 + k*IQR`), `outlier_count` là hợp duy nhất cấp bản ghi và `long_sparse_review` chỉ là tín hiệu ưu tiên kiểm tra thủ công.
+
+---
+
+## 8. Lệnh Kiểm chứng (Synthetic Offline) & Lệnh Chạy Cục bộ Tương lai
+
+### Các lệnh đã kiểm chứng trên synthetic offline (Step 06)
 
 ```powershell
 $env:HF_HUB_OFFLINE = "1"
 $env:TRANSFORMERS_OFFLINE = "1"
 
-# 1. Sinh schema & kiểm thử Step 05 + hồi quy toàn bộ Phase 02 & Phase 03 (từ root VOV-TopicLens):
-.\.venv\Scripts\python.exe -W error::RuntimeWarning -m vov_data_analysis.schemas --output schemas/eda_report.schema.json
-.\.venv\Scripts\python.exe -m pytest tests/analysis/test_transcript_stats.py tests/analysis/test_token_analysis.py -v -rs
-.\.venv\Scripts\python.exe -m pytest tests/analysis/ -q -rs
-.\.venv\Scripts\python.exe -m pytest tests/preprocessing/ tests/analysis/ -q -rs
-.\.venv\Scripts\python.exe -m pytest tests/preprocessing/ tests/analysis/ --import-mode=importlib -q -rs
+# 1. Kiểm thử Step 06 (audio_stats A01–A16 + ca 8 bản ghi) & sửa teardown PyVi Step 05:
+.\.venv\Scripts\python.exe -m pytest tests/analysis/test_audio_stats.py -v -rs --basetemp=.pytest_cache/tmp
+.\.venv\Scripts\python.exe -m pytest tests/analysis/test_token_analysis.py tests/analysis/test_transcript_stats.py -k "rev03" -q -rs --basetemp=.pytest_cache/tmp
 
-# 2. Kiểm tra lint, format & CLI nền:
+# 2. Hồi quy toàn bộ Phase 02 & Phase 03:
+.\.venv\Scripts\python.exe -m pytest tests/analysis/ -q -rs --basetemp=.pytest_cache/tmp
+.\.venv\Scripts\python.exe -m pytest tests/preprocessing/ tests/analysis/ -q -rs --basetemp=.pytest_cache/tmp
+.\.venv\Scripts\python.exe -m pytest tests/preprocessing/ tests/analysis/ --import-mode=importlib -q -rs --basetemp=.pytest_cache/tmp
+
+# 3. Kiểm tra lint, format & CLI nền:
 .\.venv\Scripts\python.exe -m ruff check vov_data_analysis scripts tests/analysis
+.\.venv\Scripts\python.exe -m ruff format --check vov_data_analysis/audio_stats.py tests/analysis/test_audio_stats.py vov_data_analysis/pipeline.py vov_data_analysis/report.py scripts/run_eda.py tests/analysis/test_token_analysis.py
 .\.venv\Scripts\python.exe scripts/run_eda.py --help
 .\.venv\Scripts\python.exe scripts/run_eda.py --config configs/analysis.example.yaml --validate-config
 ```
 
-### Lệnh dự kiến chạy trên dữ liệu cục bộ (CHỈ chạy khi chủ dự án yêu cầu — hiện CHƯA chạy)
+### Lệnh dự kiến chạy trên dữ liệu cục bộ (**chỉ chạy sau khi được yêu cầu** — hiện CHƯA chạy)
 
 ```powershell
+# Chạy riêng Step 06 (audio_stats) trên dữ liệu cục bộ:
+.\.venv\Scripts\python.exe scripts/run_eda.py --modules audio_stats --output-dir artifacts/reports/eda_step06_audio
+
 # Chạy Gate 3 (Step 05) khi đã cấu hình local tokenizers trong configs/analysis.local.yaml:
 .\.venv\Scripts\python.exe scripts/run_eda.py --config configs/analysis.example.yaml --local-config configs/analysis.local.yaml --modules transcript_stats token_analysis --output-dir artifacts/reports/eda_gate3_tokens
 
@@ -206,7 +238,7 @@ $env:TRANSFORMERS_OFFLINE = "1"
 ## Lưu ý Bảo mật & Các Việc Chưa Chạy
 
 - `artifacts/reports/` và `configs/analysis.local.yaml` bị `.gitignore` loại trừ; tuyệt đối không đưa dữ liệu VOV thật hoặc trích đoạn transcript lên Git.
-- Chưa triển khai Step 06–10 (`audio_stats`, `asr_analysis`, `topic_discovery`, `visualization`, `verify_eda_outputs`, full report/Markdown, `--report-only`, 4 notebooks) và chưa chạy trên dữ liệu VOV thật.
+- Chưa triển khai Step 07–10 (`asr_analysis`, `topic_discovery`, `visualization`, `verify_eda_outputs`, full report/Markdown, `--report-only`, 4 notebooks) và chưa chạy trên dữ liệu VOV thật.
 
 ---
 

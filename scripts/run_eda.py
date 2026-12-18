@@ -4,13 +4,14 @@ Luôn chạy từ thư mục gốc `VOV-TopicLens/`, ví dụ:
   .\\.venv\\Scripts\\python.exe scripts/run_eda.py --help
   .\\.venv\\Scripts\\python.exe scripts/run_eda.py --config configs/analysis.example.yaml --validate-config
 
-Ở Step 05:
+Ở Step 06:
 - Hỗ trợ kiểm định cấu hình/đầu vào (`--validate-config`, `--verify-inputs`, `--dry-run`).
 - Bổ sung `--modules` (chỉ nhận một lần mỗi lệnh) và `--force-overwrite` kết nối vào
-  `vov_data_analysis.pipeline` (đã đăng ký `corpus_stats`, `transcript_stats`, `token_analysis`, `dedup_audit`).
-- Ví dụ chạy cục bộ sau nghiệm thu:
+  `vov_data_analysis.pipeline` (đã đăng ký `corpus_stats`, `transcript_stats`, `token_analysis`, `audio_stats`, `dedup_audit`).
+- Ví dụ chạy cục bộ sau nghiệm thu (chỉ chạy khi được yêu cầu):
   .\\.venv\\Scripts\\python.exe scripts/run_eda.py --modules corpus_stats --output-dir artifacts/reports/eda_step04_corpus
   .\\.venv\\Scripts\\python.exe scripts/run_eda.py --config configs/analysis.example.yaml --local-config configs/analysis.local.yaml --modules transcript_stats token_analysis --output-dir artifacts/reports/eda_gate3_tokens
+  .\\.venv\\Scripts\\python.exe scripts/run_eda.py --modules audio_stats --output-dir artifacts/reports/eda_step06_audio
 - Từ chối sớm trước I/O với mã thoát `2` khi lặp cờ `--modules`, yêu cầu `category_audit`,
   tên module sai, module chưa nối hoặc chọn đích mặc định `eda_v1` cho `partial`.
 - Trả mã thoát `130` khi nhận `KeyboardInterrupt` và không in nguyên văn tham số/dữ liệu người dùng.
@@ -93,7 +94,7 @@ def build_parser() -> argparse.ArgumentParser:
     """Khởi tạo bộ phân tích tham số CLI cho Phase 03 (tắt viết tắt cờ bất định)."""
     parser = _SanitizedArgumentParser(
         description=(
-            "CLI phân tích khám phá dữ liệu Giai đoạn 03 (Step 05: corpus_stats, transcript_stats, token_analysis, dedup_audit) — VOV-TopicLens. "
+            "CLI phân tích khám phá dữ liệu Giai đoạn 03 (Step 06: corpus_stats, transcript_stats, token_analysis, audio_stats, dedup_audit) — VOV-TopicLens. "
             "Chọn một chế độ: --validate-config, --verify-inputs, --dry-run hoặc thực thi --modules."
         ),
         allow_abbrev=False,
