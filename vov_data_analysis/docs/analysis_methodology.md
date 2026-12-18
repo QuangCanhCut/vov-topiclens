@@ -1,7 +1,7 @@
 # Phương pháp luận Nghiên cứu & Phân tích Dữ liệu Giai đoạn 03 (`vov_data_analysis`) — VOV-TopicLens
 
-- **Phiên bản tài liệu:** `1.1.0`
-- **Trạng thái:** Revised Design Baseline (Step 01 + Rev 01 đã nghiệm thu kỹ thuật synthetic offline; Chưa chạy EDA thực tế; Gate 1 đóng do thay đổi phạm vi: `N/A — chủ dự án loại nhãn cũ khỏi phạm vi, chưa khảo sát nguồn`; Gates 2, 3, 4 `pending`)
+- **Phiên bản tài liệu:** `1.2.0` *(Cập nhật cho Step 05 v2: 4 phương pháp TF-IDF + Linear SVM, PhoBERT-base-v2, BamiBERT, Qwen3-8B; loại XLM-R)*
+- **Trạng thái:** Revised Design Baseline (Steps 01–04 đã nghiệm thu kỹ thuật synthetic offline; Chưa chạy EDA thực tế; Gate 1 đóng do thay đổi phạm vi: `N/A — chủ dự án loại nhãn cũ khỏi phạm vi, chưa khảo sát nguồn`; Gates 2, 3, 4 `pending`)
 - **Tham chiếu liên kết:** [`architecture.md`](architecture.md) · [`implementation_plan.md`](implementation_plan.md) · [`research/research_questions.md`](../../research/research_questions.md)
 
 ---
@@ -58,37 +58,36 @@
 - **Decision:** Xác định quy mô mục tiêu khả dụng cho `Gold Train / Val / Test` và `Unlabeled Pool` (Phase 05), đồng thời lập danh sách ứng viên `INSUFFICIENT_INFORMATION` (Phase 04).
 - **Downstream impact:** Ảnh hưởng trực tiếp **Phase 04** (`vov_taxonomy` đặc tả `INSUFFICIENT_INFORMATION`), **Phase 05** (`vov_dataset` kích thước phân vùng) và **Phase 08** (`vov_evaluation` số cặp đánh giá `RQ5`).
 
-### 2.3. Task 03 — Phân tích Độ dài Văn bản & Độ dài Token Đa mô hình (`transcript_stats.py`, `token_analysis.py`)
-- **What:** Đo phân bố độ dài ký tự, whitespace units, từ tiếng Việt (khi tách từ) và subword token cho nhiều kiến trúc mô hình (PhoBERT, BamiBERT, XLM-R, và Teacher/Encoder bổ sung nếu cấu hình), kèm ước lượng tràn ngữ cảnh và số chunk.
-- **Why:** Các mô hình Encoder tiếng Việt có giới hạn ngữ cảnh và yêu cầu tiền xử lý rất khác nhau:
-  - **PhoBERT** (`vinai/phobert-base-v2`, `transformers`): `checkpoint_max_length = 256` token, **bắt buộc** tách từ tiếng Việt ngoài trước khi tokenize (`word_segmentation = "pyvi"` hoặc tương đương).
-  - **BamiBERT** (`Qualcomm-AI-Research/BamiBERT`, theo model card chính thức trên Hugging Face): `checkpoint_max_length = 2048` token, **đầu vào văn bản thô** (`word_segmentation = "none"`, không cần tách từ ngoài). Có thể cấu hình thêm mức thử nghiệm trên CPU như `deployment_eval_cap = 512` `[EXPERIMENTAL]`, nhưng phải tách bạch hoàn toàn với `checkpoint_max_length = 2048` của checkpoint.
-  - **XLM-R** (`xlm-roberta-base`, đối chứng): `checkpoint_max_length = 512` token, đầu vào thô (`word_segmentation = "none"`).
-  Nếu phần lớn bản tin vượt ngưỡng ngữ cảnh của mô hình được chọn, việc cắt cụt (truncation) sẽ làm mất thông tin quan trọng ở giữa/cuối bản tin khi huấn luyện Student ở Phase 07.
+### 2.3. Task 03 — Phân tích Độ dài Văn bản & Đầu vào Bốn Phương pháp (`transcript_stats.py`, `token_analysis.py`)
+- **What:** Đo phân bố độ dài ký tự, đơn vị khoảng trắng (`word_count_*` từ Phase 02), tùy chọn `word_count_pyvi`, và phân tích đầu vào/ngân sách cho đúng **4 phương pháp thực nghiệm** đã chốt: (1) **TF-IDF + Linear SVM** (đếm unigram/bigram trước khi học từ vựng), (2) **PhoBERT-base-v2**, (3) **BamiBERT**, và (4) **Qwen3-8B** (đối chứng LLM khi tắt thinking).
+- **Why:** Bốn phương pháp sử dụng đơn vị biểu diễn, tiền xử lý và giới hạn ngữ cảnh khác biệt hoàn toàn:
+  - **TF-IDF + Linear SVM:** Cần biết số lượt unigram ($U$), bigram ($G$), tổng n-gram ($F = U + G$), số n-gram khác nhau ($D$) trong từng văn bản và tỷ lệ văn bản $F = 0$ trước khi fit từ vựng trên train.
+  - **PhoBERT-base-v2** (`vinai/phobert-base-v2`): `checkpoint_max_length = 256` token, **bắt buộc** tách từ tiếng Việt ngoài (`word_segmentation = "pyvi"` trong dự án này — lưu ý rõ khác với `RDRSegmenter` mà tác giả VinAI khuyến nghị).
+  - **BamiBERT** (`Qualcomm-AI-Research/BamiBERT`, theo model card chính thức): `checkpoint_max_length = 2048` token, **đầu vào văn bản thô** (`word_segmentation = "none"`, không cần tách từ ngoài). Có thể cấu hình thêm mức thử nghiệm trên CPU như `deployment_eval_cap = 512` hoặc `1024` `[EXPERIMENTAL]`, nhưng tách bạch hoàn toàn với `checkpoint_max_length = 2048`.
+  - **Qwen3-8B** (`Qwen/Qwen3-8B`): Đối chứng LLM (không fine-tune tại Step 05, không tự quyết định Teacher gán nhãn), `native_context = 32768`, đo độ dài transcript thô ($R$) và tổng prompt chat thực tế ($P$) dưới các profile mô phỏng `zero_shot_proxy_v1` / `few_shot_proxy_v1` khi `enable_thinking = false`.
 - **How:**
-  - `transcript_stats.py`: Tính thống kê mô tả (`mean`, `std`, `min`, `p10`, `p25`, `p50`, `p75`, `p90`, `p95`, `p99`, `max`, `IQR`) cho `char_count_*` và `word_count_*` trên cả `original` và `edited`.
-  - `token_analysis.py`: Chạy 2 chế độ tách biệt:
-    1. `LightweightTokenEstimator` (ước lượng nhanh = `round(word_count * multiplier)` cộng `S` special tokens, đánh dấu `is_exact = False` — chỉ dùng cho chạy thử kỹ thuật hoặc so sánh thô, **không** đủ để chốt Gate 3).
-    2. `HuggingFaceExactTokenCounter` nạp tokenizer cục bộ (`local_files_only = True`, **không truncation**, đọc cả `C` với `add_special_tokens=False` và `L_total = C + S` với `add_special_tokens=True` mà **không** cộng/trừ `S` hai lần, chạy `pyvi` chỉ khi `word_segmentation == "pyvi"`, đánh dấu `is_exact = True`). Nếu thiếu tokenizer cục bộ của một mô hình ưu tiên (PhoBERT hoặc BamiBERT), ghi rõ trạng thái mô hình đó là `skipped` kèm lý do và giữ **Gate 3 ở trạng thái `pending`**.
-- **Input:** `original_text`, `edited_text` từ `LoadedCorpus`, danh sách `TokenizerSpecConfig` (kèm `checkpoint_id`, `tokenizer_revision`, `word_segmentation`, `checkpoint_max_length`, `special_tokens_per_sequence`, `comparison_thresholds`, `deployment_eval_cap`, `is_priority_model`).
+  - **Quy ước lát cắt chung:** Xét `usable` riêng từng biến thể (`original`, `edited`) theo quy tắc Step 04 (cờ `too_short_*`, `high_non_vn_ratio_*` không tự loại mẫu). Xuất 5 lát cắt CSV (`record/original`, `record/edited`, `cluster_rep/original`, `cluster_rep/edited`, `cluster_rep/preferred` chọn theo `min(record_id)`, ưu tiên `edited` usable rồi mới `original` usable); các summary JSON của Step 05 dùng `cluster_rep/preferred`.
+  - `transcript_stats.py`: Dùng `char_count_*` và `word_count_*` (whitespace) của Phase 02, tính `DistributionSummary` (`ddof=0`, phân vị nội suy tuyến tính, `IQR = p75 - p25`) và đếm ngoại lệ Tukey (`< Q1 - 1.5*IQR`, `> Q3 + 1.5*IQR`). Khi có model bật yêu cầu `pyvi`, tính thêm dòng CSV `word_count_pyvi`.
+  - `token_analysis.py` (3 nhánh tách biệt):
+    1. **TF-IDF (`vi_unigram_bigram_v1`):** Chuẩn hóa `NFC` trên bản sao riêng, gọi `TfidfVectorizer(analyzer="word", lowercase=True, strip_accents=None, stop_words=None, token_pattern=r"(?u)\b\w+\b", ngram_range=(1, 2)).build_analyzer()` (không `fit`/`transform`, không lưu vocabulary).
+    2. **Encoder (`PhoBERT-base-v2`, `BamiBERT`) & `LightweightTokenEstimator` (tiện ích kiểm thử mặc định tắt):** `HuggingFaceExactTokenCounter` nạp offline (`local_files_only=True, trust_remote_code=False`, không truncation/padding), đo $C$ (`add_special_tokens=False`) và $L$ (`add_special_tokens=True`), kiểm chứng $L - C = S$ (`special_tokens`). Trong JSON `TokenizerModelSummary`, `chunk_count_stats` phản ánh đúng kịch bản hiệu lực (`deployment_cap` khi bật `deployment_eval_cap`, ngược lại `checkpoint`). Thiếu exact tokenizer của mô hình ưu tiên, dùng spy/mock, trùng thư mục/tài nguyên tokenizer lõi giữa hai encoder, hoặc chưa khóa digest `expected_core_resource_sha256`/`expected_processed_records_sha256` sẽ giữ Gate 3 `pending`. Khi không có bản ghi `usable` nào trên cả 5 lát cắt, module trả `SKIPPED` (`no_usable_transcripts`), tách bạch với văn bản có thật nhưng không sinh n-gram TF-IDF (ví dụ `"!!!"` có `n_measured=1`, `n_zero_feature_docs=1`, tỷ lệ `1.0`).
+    3. **Qwen3-8B:** Đếm $R$ (`add_special_tokens=False`, không cộng 2) một lần và đếm $P$ bằng `apply_chat_template(..., tokenize=True, add_generation_prompt=True, enable_thinking=False, truncation=False, padding=False, return_dict=False)` trên 2 profile mô phỏng cố định (`is_proxy=True`).
+- **Input:** `original_text`, `edited_text` từ `LoadedCorpus`, cấu hình `token_analysis` gồm `tfidf`, `qwen3_8b`, và `models` (`name`, `checkpoint_id`, `tokenizer_revision`, `word_segmentation`, `checkpoint_max_length`, `special_tokens`, `comparison_thresholds`, `deployment_eval_cap`, `is_priority_model`).
 - **Formula:**
-  - Ký hiệu chuẩn hóa (tránh cộng/trừ `special tokens` hai lần):
-    - $C$: số token **nội dung** (chưa cộng special tokens, $C \ge 0$).
-    - $S$: số special tokens cố định cho một chuỗi ($S \ge 0$, ví dụ $S = 2$ với `<s> ... </s>`).
-    - $M$: giới hạn tối đa của cả chuỗi (`max_total_length`, ví dụ `M = 256` hoặc `2048`), với $M > S$.
-    - $B = M - S$: ngân sách token nội dung tối đa trong một chunk ($B > 0$).
-    - $O$: số token nội dung chồng lấn giữa các chunk liên tiếp (`overlap_tokens`), thỏa $0 \le O < B$.
-  - **Overflow:** Chuỗi bị tràn khi $C + S > M$ (tương đương $C > B$). Tỷ lệ tràn đối với ngưỡng so sánh $T \in \{256, 512, 1024, 2048, 4096\}$:
-    $$\text{Overflow}(T) = \frac{|\{r : C_r + S > T\}|}{N_{\text{usable}}}$$
-  - **Số chunk** cho văn bản hợp lệ ($C > 0$):
-    $$N_{\text{chunks}}(C) = \begin{cases} 1 & \text{nếu } C \le B \\ 1 + \left\lceil \frac{C - B}{B - O} \right\rceil & \text{nếu } C > B \end{cases}$$
-    *(Kiểm chứng biên: với $M = 256, S = 2 \Rightarrow B = 254, O = 64$: khi $C = 254$ cho `1` chunk; khi $C = 255$ cho `2` chunk; văn bản $C = 0$ trả `0` chunk và không tính vào mẫu số hợp lệ).*
-- **Assumptions:** `LightweightTokenEstimator` chỉ mang tính tham khảo sơ bộ (`[PRELIMINARY]`); kết luận thiết kế kiến trúc Phase 07 bắt buộc dựa trên exact tokenizer cho PhoBERT (`256`) và BamiBERT (`2048`), kèm XLM-R (`512`) nếu có.
-- **Limitations:** Tách từ tiếng Việt tự động (`pyvi`) dùng cho PhoBERT có thể tách sai trên văn bản ASR thiếu dấu câu hoặc sai chính tả, dẫn tới sai khác số token giữa `original_text` và `edited_text`. Khi chưa chốt Teacher LLM cho Phase 06, chỉ được nêu ước lượng giả định sơ bộ theo từng tokenizer tham chiếu — **không** quy đổi trực tiếp số token encoder thành chi phí API/Teacher.
-- **Output:** `TranscriptStatsResult`, `TokenAnalysisResult`, `transcript_lengths.csv`, `token_lengths.csv`, `token_overflow.csv`.
-- **Interpretation:** Phân biệt rõ (1) khả năng bao phủ ngữ cảnh theo `checkpoint_max_length` (PhoBERT `256` vs XLM-R `512` vs BamiBERT `2048`), (2) đường cong overflow theo `comparison_thresholds` `[256, 512, 1024, 2048, 4096]`, và (3) mức thử nghiệm CPU `deployment_eval_cap` (nếu cấu hình).
+  - **TF-IDF (mỗi văn bản usable):** $U$ (số lượt unigram), $G = \max(U - 1, 0)$ (số lượt bigram theo regex), $F = U + G$, $D = |\text{set}(\text{terms})|$, và tỷ lệ văn bản $F = 0$.
+  - **Encoder Overflow & Chunking:** Với $C \ge 0$, $S \ge 0$, $M > S$, $B = M - S$, $0 \le O < B$, $L = C + S$:
+    - Tràn tại ngưỡng $T$ khi $L > T$ trên mẫu số $N_{\text{valid}}$ gồm các bản đo thành công có $C > 0$: $\text{Overflow}(T) = \frac{|\{r : C_r > 0 \land L_r > T\}|}{N_{\text{valid}}}$ (trả `None` nếu $N_{\text{valid}} = 0$).
+    - Số đoạn cho văn bản $C > 0$ (với $C = 0 \Rightarrow 0$ chunk):
+      $$N_{\text{chunks}}(C) = \begin{cases} 1 & \text{nếu } 0 < C \le B \\ 1 + \left\lceil \frac{C - B}{B - O} \right\rceil & \text{nếu } C > B \end{cases}$$
+      *(Kiểm chứng biên: với $M = 256, S = 2 \Rightarrow B = 254, O = 64$: $C = 254 \to 1$, $C = 255 \to 2$, $C = 444 \to 2$, $C = 445 \to 3$).*
+  - **Qwen3-8B Prompt Budget:** Với $N = 32768$, $D = \text{runtime\_context}$ (nếu đặt, $0 < D \le N$) hoặc $N$, $A = \text{reserved\_output\_tokens}$ ($0 < A < D$), và $H \in \{N, D\}$:
+    - $\text{required} = P + A$, $\text{remaining} = H - \text{required}$ (có dấu: $\text{headroom} = \max(0, \text{remaining})$, $\text{shortfall} = \max(0, -\text{remaining})$), chênh lệch template quan sát $P - R$, tràn khi $\text{required} > H$ (tính trên mẫu có $R > 0$ và $P$ hợp lệ; bằng $H$ vẫn vừa; **không** chia chunk cho Qwen).
+- **Assumptions:** `LightweightTokenEstimator` chỉ mang tính chạy thử kỹ thuật (`[PRELIMINARY]`, mặc định tắt); `zero_shot_proxy_v1`/`few_shot_proxy_v1` của Qwen3-8B chỉ là mô phỏng trước khi có taxonomy chính thức (`is_proxy=True`); quyết định Gate 3 dựa trên exact tokenizer cho PhoBERT (`256`) và BamiBERT (`2048`) trên cùng tập đại diện hợp lệ.
+- **Limitations:** Tách từ `pyvi` (dùng thay `RDRSegmenter` ở dự án này) có thể tách sai trên văn bản ASR thiếu dấu câu; analyzer regex `r"(?u)\b\w+\b"` coi dấu câu là ranh giới token nhưng có thể tạo bigram qua dấu câu; tỷ lệ tràn Qwen3-8B (đo trên cả prompt chat) không được so sánh trực tiếp với tỷ lệ tràn encoder (đo trên transcript) và không dùng để tự chọn Teacher cho Phase 06.
+- **Output:** `TranscriptStatsResult`, `TokenAnalysisResult`, `transcript_lengths.csv`, `token_lengths.csv`, `token_overflow.csv`, `tfidf_ngrams.csv`, `qwen_prompt_budget.csv`.
+- **Interpretation:** Phân biệt rõ mật độ đặc trưng TF-IDF ($U, G, F, D$), khả năng bao phủ và số chunk của 2 encoder (`256` vs `2048` vs `deployment_eval_cap`), và phần dư/thiếu ngân sách prompt của Qwen3-8B (`32768`).
 - **Decision (**Decision Gate 3**):** Chọn chiến lược chia đoạn (`chunking` + pooling/aggregation) cho PhoBERT (`256`), phương án long-context BamiBERT (`2048`) hay mức cắt thử CPU cho Phase 07.
-- **Downstream impact:** **Phase 06** (`vov_teacher` tham khảo độ dài văn bản khi thiết kế prompt), **Phase 07** (`vov_student/encoder/` chunking & chọn backbone), **Phase 08** (`vov_evaluation` chi phí suy luận CPU tỷ lệ thuận với số chunk và độ dài context).
+- **Downstream impact:** **Phase 06** (`vov_teacher` tham khảo độ dài văn bản khi thiết kế prompt), **Phase 07** (`vov_student/` baselines TF-IDF, chunking PhoBERT/BamiBERT & đối chứng Qwen3-8B), **Phase 08** (`vov_evaluation` chi phí suy luận CPU tỷ lệ thuận với số chunk và độ dài context).
 
 ### 2.4. Task 04 — Phân tích Thời lượng Audio & Tương quan Âm thanh–Văn bản (`audio_stats.py`)
 - **What:** Đo phân bố thời lượng (giây), tốc độ nói ước lượng và tương quan giữa thời lượng audio với độ dài transcript trên toàn bộ audio hợp lệ (`2.151` tệp theo baseline).
@@ -207,7 +206,7 @@
 | `fig_01` | `01_modality_coverage.png` | Bar chart + Stacked counts | `corpus_stats` | Tình trạng sẵn có file vs khả dụng text (`both/orig/edited/neither`) × `audio` |
 | `fig_02` | `02_quality_flags_and_cooccurrence.png` | Horizontal bar + Heatmap | `corpus_stats` | Phân bố & giao thoa 28 `QualityFlag` |
 | `fig_03` | `03_transcript_length_distribution.png` | Histogram + ECDF (`original` vs `edited`) | `transcript_stats` | Độ dài ký tự, whitespace words, outliers |
-| `fig_04` | `04_token_overflow_comparison.png` | Grouped bar + ECDF theo tokenizer (`256/512/1024/2048`) | `token_analysis` | **Decision Gate 3** (PhoBERT `256` vs XLM-R `512` vs BamiBERT `2048`) |
+| `fig_04` | `04_token_overflow_comparison.png` | Grouped bar + ECDF theo 2 encoder (`256/512/1024/2048/4096`) | `token_analysis` | **Decision Gate 3** (PhoBERT `256` vs BamiBERT `2048`; không trộn n-gram TF-IDF hoặc prompt Qwen) |
 | `fig_05` | `05_audio_duration_and_correlation.png` | Histogram + Scatter (`duration` vs `char_count`) | `audio_stats` | Thời lượng audio, tốc độ nói, tín hiệu bất thường |
 | `fig_06` | `06_dedup_cluster_and_similarity.png` | Log-scale bar + Boxplot `fuzz.ratio/100` vs `shingle_jaccard` | `dedup_audit` | **Decision Gate 2** (chaining nội cụm & dải `[0.75, tau_verify)`) |
 | `fig_07` | `07_asr_divergence_distribution.png` | KDE/Histogram `pair_cer_proxy`, `pair_wer_proxy`, `length_ratio` | `asr_analysis` | Bằng chứng `RQ5` (5 dải CER proxy & `length_ratio`) |
@@ -221,7 +220,7 @@
 | --- | --- | --- | --- | --- | --- | --- |
 | `corpus_stats` (eligibility & `too_short`) | Định nghĩa biên `INSUFFICIENT_INFORMATION` | Kích thước tối đa `Gold` & `Unlabeled Pool` | Quy mô `Unlabeled Pool` cần gắn nhãn giả | Cân đối dữ liệu huấn luyện | Tập con đánh giá cặp | `RQ1`, `RQ3` |
 | `dedup_audit` (Gate 2) | — | **Bảo chứng khóa chia nhóm theo `duplicate_cluster_id`** | Tránh trùng mẫu few-shot ↔ val | Tránh rò rỉ Train ↔ Val/Test | Tính khách quan của `Gold Test` | `RQ1`–`RQ5` |
-| `token_analysis` (Gate 3) | — | — | Tham khảo độ dài văn bản khi thiết kế prompt | Chọn chunking PhoBERT `256` (`stride`) vs BamiBERT `2048` / CPU cap | Benchmark latency CPU theo số chunk | `RQ2`, `RQ4` |
+| `token_analysis` (Gate 3) | — | — | Tham khảo độ dài transcript & ngân sách prompt mô phỏng (`Qwen3-8B` chỉ là đối chứng) | Chọn chunking PhoBERT `256` (`stride`) vs BamiBERT `2048` / CPU cap, mật độ TF-IDF | Benchmark latency CPU theo số chunk | `RQ2`, `RQ4` |
 | `asr_analysis` (divergence & templates) | Ghi nhận lỗi ASR thường gặp trong guideline | — | Cảnh báo template trong prompt Teacher | Chọn char n-gram & ASR robustness strategy | Phân tầng độ bền theo 5 mức CER proxy | `RQ5` |
 | `topic_discovery` (Gate 4) | **Ứng viên `primary_topic` & tách `content_type`** | — | — | — | — | `RQ1` |
 
@@ -230,7 +229,8 @@
 ## 6. Hạn chế & Các Mối đe dọa tới Tính hợp lệ (Threats to Validity)
 
 1. **Internal Validity:**
-   - Nếu chạy exact tokenizer của PhoBERT mà thiếu bộ tách từ tiếng Việt chuẩn (`pyvi`), độ dài subword sẽ bị đo sai. *Kiểm soát:* Bắt buộc khai báo `word_segmentation` theo từng tokenizer spec trong `analysis.example.yaml`; thiếu exact tokenizer của mô hình ưu tiên (PhoBERT, BamiBERT) thì đánh dấu `skipped` và giữ Gate 3 `pending`.
+   - Nếu chạy exact tokenizer của PhoBERT mà thiếu bộ tách từ tiếng Việt chuẩn (`pyvi`), độ dài subword sẽ bị đo sai; đồng thời dự án dùng `pyvi` thay cho `RDRSegmenter` (mà tác giả VinAI khuyến nghị), có thể tạo chênh lệch nhỏ về tách từ ghép. *Kiểm soát:* Bắt buộc khai báo `word_segmentation` theo từng tokenizer spec trong `analysis.example.yaml`; thiếu exact tokenizer của mô hình ưu tiên (PhoBERT, BamiBERT) thì đánh dấu `skipped` và giữ Gate 3 `pending`.
+   - Với `Qwen3-8B`, kết quả prompt budget ở Phase 03 dùng hai cấu hình mô phỏng cố định (`is_proxy=True`) trước khi chốt taxonomy chính thức ở Phase 04, nên không thay thế phép đo lại trên taxonomy thật hoặc suy ra lựa chọn Teacher LLM.
    - Nếu một phần tệp audio không đọc được bằng `mutagen` khi thiếu `ffprobe`, mẫu audio tính tương quan có thể bị thiên lệch chọn lọc (selection bias). *Kiểm soát:* Báo cáo tường minh tỷ lệ thành công theo từng định dạng tệp (`.mp3`, `.m4a`, `.wav`...).
 2. **Construct Validity:**
    - `pair_cer_proxy` và `pair_wer_proxy` đo độ khác biệt với bản `edited` (vốn đã qua biên tập văn phong và cắt gọn) chứ không phải bản ghi âm chuẩn nguyên văn — chỉ là **tín hiệu rà soát**, không được xem là độ chính xác tuyệt đối của ASR engine.

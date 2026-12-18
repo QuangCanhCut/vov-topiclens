@@ -36,24 +36,39 @@ token_analysis:
   overlap_tokens: 64                        # [PRELIMINARY] Số token nội dung chồng lấn O (0 <= O < M - S)
   allow_network_download: false             # Bắt buộc false để bảo vệ dữ liệu & tái lập offline
   missing_tokenizer_policy: "warn_and_skip_exact"  # warn_and_skip_exact | fail
+  expected_processed_records_sha256: null   # SHA-256 records Phase 02 đã kiểm chứng (Gate 3, đặt trong analysis.local.yaml)
+  tfidf:
+    enabled: true
+    profile: "vi_unigram_bigram_v1"
+  qwen3_8b:
+    enabled: false
+    checkpoint_id: "Qwen/Qwen3-8B"
+    tokenizer_revision: "main"
+    local_path: null
+    native_context: 32768
+    runtime_context: null
+    reserved_output_tokens: 64
+    prompt_profiles: ["zero_shot_proxy_v1", "few_shot_proxy_v1"]
+    enable_thinking: false
   models:
     - name: "lightweight_whitespace_1_5x"
       mode: "estimator"
       checkpoint_id: null
       tokenizer_revision: null
-      multiplier: 1.5                       # [PRELIMINARY] Chỉ dùng chạy thử kỹ thuật, không đủ chốt Gate 3
+      multiplier: 1.5                       # [PRELIMINARY] Tiện ích chạy thử kỹ thuật, mặc định tắt
       word_segmentation: "none"
       checkpoint_max_length: 256
       special_tokens: 2
       deployment_eval_cap: null
       is_priority_model: false
-      enabled: true
+      enabled: false
     - name: "phobert_base_v2"
       mode: "exact"
       checkpoint_id: "vinai/phobert-base-v2"
       tokenizer_revision: "main"
       local_path: null                      # Cấu hình đường dẫn cục bộ trong analysis.local.yaml
-      word_segmentation: "pyvi"             # PhoBERT bắt buộc tách từ dạng Công_nghệ
+      expected_core_resource_sha256: null   # Digest tài nguyên tokenizer lõi đã xác minh độc lập (Gate 3)
+      word_segmentation: "pyvi"             # Dự án dùng PyVi (khác RDRSegmenter của tác giả VinAI)
       checkpoint_max_length: 256
       special_tokens: 2
       deployment_eval_cap: null
@@ -64,22 +79,12 @@ token_analysis:
       checkpoint_id: "Qualcomm-AI-Research/BamiBERT"
       tokenizer_revision: "main"
       local_path: null
+      expected_core_resource_sha256: null   # Digest tài nguyên tokenizer lõi riêng cho BamiBERT (Gate 3)
       word_segmentation: "none"             # Model card BamiBERT nhận văn bản thô, không cần pyvi
       checkpoint_max_length: 2048           # Theo model card chính thức Qualcomm-AI-Research/BamiBERT
       special_tokens: 2
-      deployment_eval_cap: null             # Có thể đặt 512 nếu thử giới hạn CPU ([EXPERIMENTAL])
+      deployment_eval_cap: null             # Có thể đặt 512/1024 nếu thử giới hạn CPU ([EXPERIMENTAL])
       is_priority_model: true
-      enabled: false
-    - name: "xlm_roberta_base"
-      mode: "exact"
-      checkpoint_id: "xlm-roberta-base"
-      tokenizer_revision: "main"
-      local_path: null
-      word_segmentation: "none"
-      checkpoint_max_length: 512
-      special_tokens: 2
-      deployment_eval_cap: null
-      is_priority_model: false              # Đối chứng nếu có sẵn cục bộ
       enabled: false
 
 audio_analysis:

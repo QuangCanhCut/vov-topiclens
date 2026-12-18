@@ -17,6 +17,7 @@ import argparse
 import hashlib
 import itertools
 import json
+import math
 import os
 import re
 import sys
@@ -32,7 +33,7 @@ from vov_data_preprocessing.schemas import QualityFlag
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 EDA_PIPELINE_VERSION = "0.1.0"
-EDA_SCHEMA_VERSION = "1.0.0"
+EDA_SCHEMA_VERSION = "1.1.0"
 DEFAULT_EDA_SCHEMA_PATH = Path("schemas/eda_report.schema.json")
 PROTECTED_PREPROCESSING_SCHEMA_NAME = "preprocessed_record.schema.json"
 
@@ -64,6 +65,14 @@ _SENSITIVE_PATH_PATTERN = re.compile(
     r"(?:[A-Za-z]:[\\/]|/Users/|/home/|\\\\[^\\\s]+)", re.IGNORECASE
 )
 _FLOAT_ORDER_TOLERANCE = 1e-12
+_FLOAT_ALGEBRA_TOLERANCE = 1e-4
+QWEN3_PRODUCTION_CHECKPOINT_ID = "Qwen/Qwen3-8B"
+QWEN3_NATIVE_CONTEXT = 32768
+PRIORITY_ENCODER_CONTRACTS: dict[str, tuple[str, Literal["none", "pyvi"], int]] = {
+    "phobert_base_v2": ("vinai/phobert-base-v2", "pyvi", 256),
+    "bamibert": ("Qualcomm-AI-Research/BamiBERT", "none", 2048),
+}
+_SAFE_REVISION_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._/-]{0,63}\Z")
 
 
 class _StrictEdaModel(BaseModel):
@@ -109,6 +118,13 @@ class CategoryAuditStatus(str, Enum):
     AVAILABLE_USABLE = "available_usable"
 
 
+def _reject_bool_for_int(value: Any, field_name: str) -> Any:
+    """Chặn giá trị `bool` truyền vào trường số nguyên trong schema/cấu hình."""
+    if type(value) is bool:
+        raise ValueError(f"{field_name} must be an integer, not a boolean.")
+    return value
+
+
 def _validate_sha256_hex(value: str, field_name: str = "sha256") -> str:
     if len(value) != 64 or _HEX_SHA256_RE.fullmatch(value) is None:
         raise ValueError(f"{field_name} must be a 64-character hexadecimal string.")
@@ -124,6 +140,22 @@ def _validate_clean_non_empty_text(value: str, field_name: str) -> str:
             f"{field_name} must not contain local machine or network paths."
         )
     return value
+
+
+def validate_safe_revision(value: str, field_name: str = "tokenizer_revision") -> str:
+    """Kiểm định định dạng an toàn cho mã phiên bản tokenizer (`main`, tag, hoặc commit hash)."""
+    cleaned = _validate_clean_non_empty_text(value, field_name)
+    if (
+        cleaned != value
+        or ".." in cleaned
+        or "//" in cleaned
+        or cleaned.endswith(("/", "."))
+        or _SAFE_REVISION_RE.fullmatch(cleaned) is None
+    ):
+        raise ValueError(
+            f"{field_name} must be a clean ASCII git revision, branch, tag, or commit hash."
+        )
+    return cleaned
 
 
 def _validate_relative_artifact_path(value: str, field_name: str) -> str:
@@ -272,6 +304,45 @@ def _resolve_safe_schema_output_path(
     return resolved_target
 
 
+def _validate_distribution_summary_fields(
+    dist: DistributionSummary | SignedDistributionSummary, *, model_label: str
+) -> None:
+    """Kiểm định tính hữu hạn, đơn điệu phân vị, vị trí `mean`, `iqr == p75 - p25` và biên `std`."""
+    ordered = (
+        dist.min,
+        dist.p10,
+        dist.p25,
+        dist.p50,
+        dist.p75,
+        dist.p90,
+        dist.p95,
+        dist.p99,
+        dist.max,
+    )
+    for val in (*ordered, dist.mean, dist.std, dist.iqr):
+        if not math.isfinite(val):
+            raise ValueError(f"{model_label} contains non-finite numbers.")
+    for left, right in itertools.pairwise(ordered):
+        if left > right + _FLOAT_ORDER_TOLERANCE:
+            raise ValueError(
+                f"{model_label} quantiles must be monotonically non-decreasing."
+            )
+    if (
+        dist.mean < dist.min - _FLOAT_ALGEBRA_TOLERANCE
+        or dist.mean > dist.max + _FLOAT_ALGEBRA_TOLERANCE
+    ):
+        raise ValueError(f"{model_label}.mean must lie within [min, max].")
+    if abs(dist.iqr - (dist.p75 - dist.p25)) > _FLOAT_ALGEBRA_TOLERANCE:
+        raise ValueError(f"{model_label}.iqr must equal p75 - p25.")
+    if dist.count == 1 and abs(dist.max - dist.min) > _FLOAT_ALGEBRA_TOLERANCE:
+        raise ValueError(f"{model_label} with count=1 requires min == max.")
+    if (
+        abs(dist.max - dist.min) <= _FLOAT_ORDER_TOLERANCE
+        and dist.std > _FLOAT_ALGEBRA_TOLERANCE
+    ):
+        raise ValueError(f"{model_label} with min == max requires std == 0.")
+
+
 class DistributionSummary(_StrictEdaModel):
     """Tóm tắt thống kê mô tả và phân vị chuẩn hóa cho một biến số học."""
 
@@ -291,22 +362,32 @@ class DistributionSummary(_StrictEdaModel):
 
     @model_validator(mode="after")
     def _check_quantile_monotonicity(self) -> Self:
-        ordered = (
-            self.min,
-            self.p10,
-            self.p25,
-            self.p50,
-            self.p75,
-            self.p90,
-            self.p95,
-            self.p99,
-            self.max,
+        _validate_distribution_summary_fields(self, model_label="DistributionSummary")
+        return self
+
+
+class SignedDistributionSummary(_StrictEdaModel):
+    """Tóm tắt phân bố cho đại lượng có dấu (ví dụ số dư/chênh lệch ngân sách prompt Qwen)."""
+
+    count: int = Field(..., ge=1)
+    mean: float
+    std: float = Field(..., ge=0.0)
+    min: float
+    p10: float
+    p25: float
+    p50: float
+    p75: float
+    p90: float
+    p95: float
+    p99: float
+    max: float
+    iqr: float = Field(..., ge=0.0)
+
+    @model_validator(mode="after")
+    def _check_quantile_monotonicity(self) -> Self:
+        _validate_distribution_summary_fields(
+            self, model_label="SignedDistributionSummary"
         )
-        for left, right in itertools.pairwise(ordered):
-            if left > right + _FLOAT_ORDER_TOLERANCE:
-                raise ValueError(
-                    "DistributionSummary quantiles must be monotonically non-decreasing."
-                )
         return self
 
 
@@ -375,6 +456,555 @@ class TokenizerModelSummary(_StrictEdaModel):
             if self.chunk_count_stats is not None:
                 raise ValueError(
                     "chunk_count_stats must be None when tokenizer status is 'skipped'."
+                )
+            if self.total_content_tokens != 0:
+                raise ValueError(
+                    "total_content_tokens must be 0 when tokenizer status is 'skipped'."
+                )
+            if any(
+                rate is not None for rate in self.overflow_rates_by_threshold.values()
+            ):
+                raise ValueError(
+                    "overflow_rates_by_threshold values must be None when tokenizer status is 'skipped'."
+                )
+        else:
+            if self.skip_reason is not None:
+                raise ValueError(
+                    "skip_reason must be None when tokenizer status is 'completed'."
+                )
+            if (
+                self.chunk_count_stats is not None
+                and self.chunk_count_stats.min < 1.0 - _FLOAT_ORDER_TOLERANCE
+            ):
+                raise ValueError(
+                    "chunk_count_stats.min must be >= 1.0 for measured non-empty content."
+                )
+        return self
+
+
+class TfidfNgramSummary(_StrictEdaModel):
+    """Kết quả đếm unigram/bigram trước khi học từ vựng cho nhánh TF-IDF + Linear SVM."""
+
+    status: Literal["completed", "skipped"]
+    skip_reason: str | None = None
+    profile: Literal["vi_unigram_bigram_v1"] = "vi_unigram_bigram_v1"
+    unicode_normalization: Literal["NFC"] = "NFC"
+    analyzer_mode: Literal["sklearn_word_regex_unigram_bigram"] = (
+        "sklearn_word_regex_unigram_bigram"
+    )
+    n_input: int = Field(..., ge=0)
+    n_usable: int = Field(..., ge=0)
+    n_measured: int = Field(..., ge=0)
+    n_zero_feature_docs: int = Field(..., ge=0)
+    zero_feature_ratio: float | None = Field(default=None, ge=0.0, le=1.0)
+    unigram_count_stats: DistributionSummary | None = None
+    bigram_count_stats: DistributionSummary | None = None
+    total_ngram_count_stats: DistributionSummary | None = None
+    distinct_ngram_count_stats: DistributionSummary | None = None
+    total_unigrams: int = Field(default=0, ge=0)
+    total_bigrams: int = Field(default=0, ge=0)
+    total_ngrams: int = Field(default=0, ge=0)
+    vocab_or_idf_fitted: Literal[False] = False
+
+    @field_validator("skip_reason")
+    @classmethod
+    def _check_skip_reason(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return _validate_clean_non_empty_text(value, "skip_reason")
+
+    @model_validator(mode="after")
+    def _check_tfidf_invariants(self) -> Self:
+        if self.n_usable > self.n_input:
+            raise ValueError("n_usable cannot exceed n_input.")
+        if self.n_measured > self.n_usable:
+            raise ValueError("n_measured cannot exceed n_usable.")
+        if self.n_zero_feature_docs > self.n_measured:
+            raise ValueError("n_zero_feature_docs cannot exceed n_measured.")
+        if self.total_ngrams != self.total_unigrams + self.total_bigrams:
+            raise ValueError("total_ngrams must equal total_unigrams + total_bigrams.")
+
+        dist_fields = (
+            self.unigram_count_stats,
+            self.bigram_count_stats,
+            self.total_ngram_count_stats,
+            self.distinct_ngram_count_stats,
+        )
+        if self.status == "skipped":
+            if self.skip_reason is None:
+                raise ValueError(
+                    "skip_reason must be provided when tfidf status is 'skipped'."
+                )
+            if (
+                self.n_measured != 0
+                or self.n_zero_feature_docs != 0
+                or self.zero_feature_ratio is not None
+                or any(item is not None for item in dist_fields)
+                or self.total_ngrams != 0
+            ):
+                raise ValueError(
+                    "TF-IDF measurement statistics must be empty/zero when status is 'skipped'."
+                )
+        else:
+            if self.skip_reason is not None:
+                raise ValueError(
+                    "skip_reason must be None when tfidf status is 'completed'."
+                )
+            if self.n_measured < 1 or self.n_usable < 1:
+                raise ValueError(
+                    "Completed TF-IDF summary requires n_usable >= 1 and n_measured >= 1."
+                )
+            expected_ratio = float(self.n_zero_feature_docs) / float(self.n_measured)
+            if (
+                self.zero_feature_ratio is None
+                or abs(self.zero_feature_ratio - expected_ratio)
+                > _FLOAT_ALGEBRA_TOLERANCE
+            ):
+                raise ValueError(
+                    "TF-IDF zero_feature_ratio must equal n_zero_feature_docs / n_measured."
+                )
+            if any(item is None for item in dist_fields):
+                raise ValueError(
+                    "All TF-IDF distribution summaries must be present when n_measured > 0."
+                )
+            u_st = self.unigram_count_stats
+            g_st = self.bigram_count_stats
+            f_st = self.total_ngram_count_stats
+            d_st = self.distinct_ngram_count_stats
+            assert u_st and g_st and f_st and d_st
+            for stat_item, stat_label in (
+                (u_st, "unigram_count_stats"),
+                (g_st, "bigram_count_stats"),
+                (f_st, "total_ngram_count_stats"),
+                (d_st, "distinct_ngram_count_stats"),
+            ):
+                if stat_item.count != self.n_measured:
+                    raise ValueError(
+                        f"TF-IDF {stat_label}.count must equal n_measured."
+                    )
+                if stat_item.min < -_FLOAT_ORDER_TOLERANCE:
+                    raise ValueError(f"TF-IDF {stat_label}.min must be non-negative.")
+            tol_sum = max(1e-3, 1e-4 * float(self.n_measured))
+            if (
+                abs(u_st.mean * self.n_measured - self.total_unigrams) > tol_sum
+                or abs(g_st.mean * self.n_measured - self.total_bigrams) > tol_sum
+                or abs(f_st.mean * self.n_measured - self.total_ngrams) > tol_sum
+            ):
+                raise ValueError("TF-IDF total counts must match mean * n_measured.")
+                if (
+                    d_st.mean > f_st.mean + _FLOAT_ALGEBRA_TOLERANCE
+                    or d_st.max > f_st.max + _FLOAT_ALGEBRA_TOLERANCE
+                ):
+                    raise ValueError(
+                        "TF-IDF distinct_ngram_count cannot exceed total_ngram_count."
+                    )
+                if self.n_zero_feature_docs > 0 and f_st.min > _FLOAT_ALGEBRA_TOLERANCE:
+                    raise ValueError(
+                        "TF-IDF total_ngram_count_stats.min must be 0 when n_zero_feature_docs > 0."
+                    )
+        return self
+
+
+class QwenPromptProfileSummary(_StrictEdaModel):
+    """Tóm tắt ngân sách prompt theo từng profile mô phỏng và giới hạn ngữ cảnh của Qwen3-8B."""
+
+    profile_name: Literal["zero_shot_proxy_v1", "few_shot_proxy_v1"]
+    is_proxy: Literal[True] = True
+    status: Literal["completed", "skipped"]
+    skip_reason: str | None = None
+    limit_kind: Literal["native_context", "runtime_context"]
+    context_limit: int = Field(..., ge=2)
+    reserved_output_tokens: int = Field(..., ge=1)
+    n_input: int = Field(..., ge=0)
+    n_usable: int = Field(..., ge=0)
+    n_measured: int = Field(..., ge=0)
+    n_zero_raw: int = Field(..., ge=0)
+    n_valid: int = Field(..., ge=0)
+    n_overflow: int = Field(..., ge=0)
+    overflow_rate: float | None = Field(default=None, ge=0.0, le=1.0)
+    prompt_token_stats: DistributionSummary | None = None
+    prompt_overhead_stats: SignedDistributionSummary | None = None
+    required_token_stats: DistributionSummary | None = None
+    remaining_budget_stats: SignedDistributionSummary | None = None
+    headroom_tokens_stats: DistributionSummary | None = None
+    shortfall_tokens_stats: DistributionSummary | None = None
+
+    @field_validator("skip_reason")
+    @classmethod
+    def _check_skip_reason(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return _validate_clean_non_empty_text(value, "skip_reason")
+
+    @model_validator(mode="after")
+    def _check_qwen_profile_invariants(self) -> Self:
+        if (
+            self.limit_kind == "native_context"
+            and self.context_limit != QWEN3_NATIVE_CONTEXT
+        ):
+            raise ValueError(
+                f"Qwen native_context limit_kind requires context_limit={QWEN3_NATIVE_CONTEXT}."
+            )
+        if (
+            self.limit_kind == "runtime_context"
+            and self.context_limit > QWEN3_NATIVE_CONTEXT
+        ):
+            raise ValueError(
+                f"Qwen runtime_context limit_kind cannot exceed {QWEN3_NATIVE_CONTEXT}."
+            )
+        if self.reserved_output_tokens >= self.context_limit:
+            raise ValueError(
+                "reserved_output_tokens must be strictly less than context_limit."
+            )
+        if self.n_usable > self.n_input:
+            raise ValueError("n_usable cannot exceed n_input.")
+        if self.n_measured > self.n_usable:
+            raise ValueError("n_measured cannot exceed n_usable.")
+        if self.n_valid + self.n_zero_raw > self.n_measured:
+            raise ValueError("n_valid + n_zero_raw cannot exceed n_measured.")
+        if self.n_overflow > self.n_valid:
+            raise ValueError("n_overflow cannot exceed n_valid.")
+
+        stats_tuple = (
+            self.prompt_token_stats,
+            self.prompt_overhead_stats,
+            self.required_token_stats,
+            self.remaining_budget_stats,
+            self.headroom_tokens_stats,
+            self.shortfall_tokens_stats,
+        )
+        if self.status == "skipped":
+            if self.skip_reason is None:
+                raise ValueError(
+                    "skip_reason must be provided when Qwen prompt profile status is 'skipped'."
+                )
+            if (
+                self.n_measured != 0
+                or self.n_zero_raw != 0
+                or self.n_valid != 0
+                or self.n_overflow != 0
+                or self.overflow_rate is not None
+                or any(item is not None for item in stats_tuple)
+            ):
+                raise ValueError(
+                    "Qwen prompt profile statistics must be empty/zero when status is 'skipped'."
+                )
+        else:
+            if self.skip_reason is not None:
+                raise ValueError(
+                    "skip_reason must be None when Qwen prompt profile status is 'completed'."
+                )
+            if self.n_valid + self.n_zero_raw != self.n_measured:
+                raise ValueError(
+                    "Completed Qwen prompt profile requires n_valid + n_zero_raw == n_measured."
+                )
+            if self.n_valid == 0:
+                if (
+                    self.overflow_rate is not None
+                    or self.n_overflow != 0
+                    or any(item is not None for item in stats_tuple)
+                ):
+                    raise ValueError(
+                        "Qwen prompt profile stats and overflow_rate must be None/0 when n_valid is 0."
+                    )
+            else:
+                expected_rate = float(self.n_overflow) / float(self.n_valid)
+                if (
+                    self.overflow_rate is None
+                    or abs(self.overflow_rate - expected_rate)
+                    > _FLOAT_ALGEBRA_TOLERANCE
+                ):
+                    raise ValueError(
+                        "Qwen prompt profile overflow_rate must equal n_overflow / n_valid."
+                    )
+                if any(item is None for item in stats_tuple):
+                    raise ValueError(
+                        "All Qwen prompt profile budget statistics must be present when n_valid > 0."
+                    )
+                p_st = self.prompt_token_stats
+                o_st = self.prompt_overhead_stats
+                req_st = self.required_token_stats
+                rem_st = self.remaining_budget_stats
+                hr_st = self.headroom_tokens_stats
+                sf_st = self.shortfall_tokens_stats
+                assert p_st and o_st and req_st and rem_st and hr_st and sf_st
+                for item_st, lbl in (
+                    (p_st, "prompt_token_stats"),
+                    (o_st, "prompt_overhead_stats"),
+                    (req_st, "required_token_stats"),
+                    (rem_st, "remaining_budget_stats"),
+                    (hr_st, "headroom_tokens_stats"),
+                    (sf_st, "shortfall_tokens_stats"),
+                ):
+                    if item_st.count != self.n_valid:
+                        raise ValueError(f"Qwen {lbl}.count must equal n_valid.")
+                for nonneg_st, lbl in (
+                    (p_st, "prompt_token_stats"),
+                    (req_st, "required_token_stats"),
+                    (hr_st, "headroom_tokens_stats"),
+                    (sf_st, "shortfall_tokens_stats"),
+                ):
+                    if nonneg_st.min < -_FLOAT_ORDER_TOLERANCE:
+                        raise ValueError(f"Qwen {lbl}.min must be non-negative.")
+
+                reserved_f = float(self.reserved_output_tokens)
+                ctx_f = float(self.context_limit)
+                tol = _FLOAT_ALGEBRA_TOLERANCE
+                for attr in (
+                    "mean",
+                    "min",
+                    "p10",
+                    "p25",
+                    "p50",
+                    "p75",
+                    "p90",
+                    "p95",
+                    "p99",
+                    "max",
+                ):
+                    if (
+                        abs(getattr(req_st, attr) - (getattr(p_st, attr) + reserved_f))
+                        > tol
+                    ):
+                        raise ValueError(
+                            f"Qwen required_token_stats.{attr} must equal prompt_token_stats.{attr} + reserved_output_tokens."
+                        )
+                if abs(req_st.std - p_st.std) > tol or abs(req_st.iqr - p_st.iqr) > tol:
+                    raise ValueError(
+                        "Qwen required_token_stats dispersion must match prompt_token_stats."
+                    )
+
+                for rem_attr, req_attr in (
+                    ("mean", "mean"),
+                    ("min", "max"),
+                    ("p10", "p90"),
+                    ("p25", "p75"),
+                    ("p50", "p50"),
+                    ("p75", "p25"),
+                    ("p90", "p10"),
+                    ("max", "min"),
+                ):
+                    if (
+                        abs(
+                            getattr(rem_st, rem_attr)
+                            - (ctx_f - getattr(req_st, req_attr))
+                        )
+                        > tol
+                    ):
+                        raise ValueError(
+                            f"Qwen remaining_budget_stats.{rem_attr} disagrees with H - required_token_stats.{req_attr}."
+                        )
+                if (
+                    abs(rem_st.std - req_st.std) > tol
+                    or abs(rem_st.iqr - req_st.iqr) > tol
+                ):
+                    raise ValueError(
+                        "Qwen remaining_budget_stats dispersion must match required_token_stats."
+                    )
+
+                if (
+                    abs(hr_st.min - max(0.0, rem_st.min)) > tol
+                    or abs(hr_st.max - max(0.0, rem_st.max)) > tol
+                    or abs(sf_st.min - max(0.0, -rem_st.max)) > tol
+                    or abs(sf_st.max - max(0.0, -rem_st.min)) > tol
+                    or abs((hr_st.mean - sf_st.mean) - rem_st.mean) > tol
+                ):
+                    raise ValueError(
+                        "Qwen headroom/shortfall summaries disagree with remaining_budget_stats."
+                    )
+                if self.n_overflow == 0:
+                    if sf_st.max > tol or rem_st.min < -tol:
+                        raise ValueError(
+                            "Qwen shortfall_max must be 0 and remaining_min >= 0 when n_overflow == 0."
+                        )
+                else:
+                    if sf_st.max <= 0.0 or rem_st.min >= 0.0:
+                        raise ValueError(
+                            "Qwen shortfall_max must be > 0 and remaining_min < 0 when n_overflow > 0."
+                        )
+                if self.n_overflow == self.n_valid and (
+                    hr_st.max > tol or rem_st.max >= 0.0
+                ):
+                    raise ValueError(
+                        "Qwen headroom_max must be 0 and remaining_max < 0 when all samples overflow."
+                    )
+        return self
+
+
+class Qwen3PromptBudgetSummary(_StrictEdaModel):
+    """Kết quả tổng hợp nhánh đối chứng Qwen3-8B (tách bạch raw `R` và prompt `P`)."""
+
+    checkpoint_id: Literal["Qwen/Qwen3-8B"] = QWEN3_PRODUCTION_CHECKPOINT_ID
+    tokenizer_revision: str | None = None
+    status: Literal["completed", "partial_raw_only", "skipped"]
+    skip_reason: str | None = None
+    is_exact: bool
+    enable_thinking: Literal[False] = False
+    native_context: Literal[32768] = QWEN3_NATIVE_CONTEXT
+    runtime_context: int | None = Field(default=None, ge=2, le=QWEN3_NATIVE_CONTEXT)
+    reserved_output_tokens: int = Field(..., ge=1)
+    raw_status: Literal["completed", "skipped"]
+    raw_skip_reason: str | None = None
+    n_input: int = Field(..., ge=0)
+    n_usable: int = Field(..., ge=0)
+    n_raw_measured: int = Field(..., ge=0)
+    n_zero_raw: int = Field(..., ge=0)
+    n_valid_raw: int = Field(..., ge=0)
+    total_raw_tokens: int = Field(default=0, ge=0)
+    raw_token_stats: DistributionSummary | None = None
+    profiles: list[QwenPromptProfileSummary] = Field(default_factory=list)
+
+    @field_validator("tokenizer_revision")
+    @classmethod
+    def _check_qwen_revision(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return validate_safe_revision(value, "tokenizer_revision")
+
+    @field_validator("skip_reason", "raw_skip_reason")
+    @classmethod
+    def _check_optional_texts(cls, value: str | None, info: Any) -> str | None:
+        if value is None:
+            return None
+        return _validate_clean_non_empty_text(value, info.field_name)
+
+    @model_validator(mode="after")
+    def _check_qwen_summary_invariants(self) -> Self:
+        if (
+            self.runtime_context is not None
+            and self.runtime_context > self.native_context
+        ):
+            raise ValueError("runtime_context cannot exceed native_context.")
+        effective_context = (
+            self.runtime_context
+            if self.runtime_context is not None
+            else self.native_context
+        )
+        if self.reserved_output_tokens >= effective_context:
+            raise ValueError(
+                "reserved_output_tokens must be strictly less than effective context limit."
+            )
+        if self.n_usable > self.n_input:
+            raise ValueError("n_usable cannot exceed n_input.")
+        if self.n_raw_measured > self.n_usable:
+            raise ValueError("n_raw_measured cannot exceed n_usable.")
+        if self.n_valid_raw + self.n_zero_raw > self.n_raw_measured:
+            raise ValueError("n_valid_raw + n_zero_raw cannot exceed n_raw_measured.")
+
+        if self.raw_status == "skipped":
+            if self.raw_skip_reason is None:
+                raise ValueError(
+                    "raw_skip_reason must be provided when raw_status is 'skipped'."
+                )
+            if (
+                self.n_raw_measured != 0
+                or self.n_zero_raw != 0
+                or self.n_valid_raw != 0
+                or self.total_raw_tokens != 0
+                or self.raw_token_stats is not None
+            ):
+                raise ValueError(
+                    "Raw token statistics must be empty/zero when raw_status is 'skipped'."
+                )
+        else:
+            if self.raw_skip_reason is not None:
+                raise ValueError(
+                    "raw_skip_reason must be None when raw_status is 'completed'."
+                )
+            if self.n_valid_raw + self.n_zero_raw != self.n_raw_measured:
+                raise ValueError(
+                    "Completed Qwen raw counting requires n_valid_raw + n_zero_raw == n_raw_measured."
+                )
+            if self.n_raw_measured < 1 or self.n_usable < 1:
+                raise ValueError(
+                    "Completed Qwen raw counting requires n_usable >= 1 and n_raw_measured >= 1."
+                )
+            if (
+                self.raw_token_stats is None
+                or self.raw_token_stats.count != self.n_raw_measured
+            ):
+                raise ValueError(
+                    "Qwen raw_token_stats must be present with count == n_raw_measured."
+                )
+            if self.raw_token_stats.min < -_FLOAT_ORDER_TOLERANCE:
+                raise ValueError("Qwen raw_token_stats.min must be non-negative.")
+            tol_sum = max(1e-3, 1e-4 * float(self.n_raw_measured))
+            if (
+                abs(
+                    self.raw_token_stats.mean * self.n_raw_measured
+                    - self.total_raw_tokens
+                )
+                > tol_sum
+            ):
+                raise ValueError(
+                    "Qwen total_raw_tokens must equal raw_token_stats.mean * n_raw_measured."
+                )
+
+        if self.status == "skipped":
+            if self.skip_reason is None:
+                raise ValueError(
+                    "skip_reason must be provided when qwen3_8b status is 'skipped'."
+                )
+            if self.raw_status != "skipped":
+                raise ValueError(
+                    "raw_status must be 'skipped' when overall qwen3_8b status is 'skipped'."
+                )
+            if any(p.status != "skipped" for p in self.profiles):
+                raise ValueError(
+                    "All Qwen prompt profiles must be 'skipped' when qwen3_8b status is 'skipped'."
+                )
+        elif self.status == "partial_raw_only":
+            if self.skip_reason is None or self.raw_status != "completed":
+                raise ValueError(
+                    "partial_raw_only requires raw_status='completed' and a skip_reason."
+                )
+            if any(p.status != "skipped" for p in self.profiles):
+                raise ValueError(
+                    "partial_raw_only cannot contain completed Qwen prompt profiles."
+                )
+        else:
+            if self.skip_reason is not None or self.raw_status != "completed":
+                raise ValueError(
+                    "completed qwen3_8b summary requires raw_status='completed' and skip_reason=None."
+                )
+            if not self.profiles or any(p.status != "completed" for p in self.profiles):
+                raise ValueError(
+                    "completed qwen3_8b summary requires non-empty completed profiles."
+                )
+
+        seen_keys: set[tuple[str, str]] = set()
+        expected_limits: dict[str, int] = {"native_context": self.native_context}
+        if self.runtime_context is not None:
+            expected_limits["runtime_context"] = self.runtime_context
+        for prof in self.profiles:
+            key = (prof.profile_name, prof.limit_kind)
+            if key in seen_keys:
+                raise ValueError(
+                    f"Duplicate Qwen prompt profile/limit_kind entry: {key!r}"
+                )
+            seen_keys.add(key)
+            if (
+                prof.limit_kind not in expected_limits
+                or prof.context_limit != expected_limits[prof.limit_kind]
+            ):
+                raise ValueError(
+                    "Qwen prompt profile limit_kind/context_limit disagrees with summary limits."
+                )
+            if prof.reserved_output_tokens != self.reserved_output_tokens:
+                raise ValueError(
+                    "Qwen prompt profile reserved_output_tokens disagrees with summary."
+                )
+            if prof.n_input != self.n_input or prof.n_usable != self.n_usable:
+                raise ValueError(
+                    "Qwen prompt profile input/usable counts disagree with summary."
+                )
+            if prof.status == "completed" and (
+                prof.n_measured != self.n_raw_measured
+                or prof.n_zero_raw != self.n_zero_raw
+                or prof.n_valid != self.n_valid_raw
+            ):
+                raise ValueError(
+                    "Completed Qwen prompt profile measured/zero/valid counts disagree with raw summary."
                 )
         return self
 
@@ -486,18 +1116,108 @@ class SafeTokenizerSnapshot(_StrictEdaModel):
     is_priority_model: bool
     enabled: bool
     has_local_path_configured: bool
+    expected_core_resource_sha256: str | None = None
 
     @field_validator("name")
     @classmethod
     def _check_name(cls, value: str) -> str:
         return _validate_clean_non_empty_text(value, "name")
 
-    @field_validator("checkpoint_id", "tokenizer_revision")
+    @field_validator("checkpoint_id")
     @classmethod
-    def _check_optional_meta(cls, value: str | None, info: Any) -> str | None:
+    def _check_optional_ckpt(cls, value: str | None) -> str | None:
         if value is None:
             return None
-        return _validate_clean_non_empty_text(value, info.field_name)
+        return _validate_clean_non_empty_text(value, "checkpoint_id")
+
+    @field_validator("tokenizer_revision")
+    @classmethod
+    def _check_optional_revision(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return validate_safe_revision(value, "tokenizer_revision")
+
+    @field_validator("expected_core_resource_sha256")
+    @classmethod
+    def _check_expected_core_sha256(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return _validate_sha256_hex(value, "expected_core_resource_sha256")
+
+
+class SafeTfidfConfigSnapshot(_StrictEdaModel):
+    """Ảnh chụp cấu hình an toàn của nhánh đếm n-gram TF-IDF."""
+
+    enabled: bool
+    profile: Literal["vi_unigram_bigram_v1"] = "vi_unigram_bigram_v1"
+    unicode_normalization: Literal["NFC"] = "NFC"
+    analyzer_spec_version: str = "vi_unigram_bigram_v1"
+    config_content_sha256: str
+
+    @field_validator("analyzer_spec_version")
+    @classmethod
+    def _check_spec_version(cls, value: str) -> str:
+        return _validate_clean_non_empty_text(value, "analyzer_spec_version")
+
+    @field_validator("config_content_sha256")
+    @classmethod
+    def _check_content_sha(cls, value: str) -> str:
+        return _validate_sha256_hex(value, "config_content_sha256")
+
+
+class SafeQwen3ConfigSnapshot(_StrictEdaModel):
+    """Ảnh chụp cấu hình an toàn của nhánh Qwen3-8B (không chứa `local_path` hoặc văn bản prompt)."""
+
+    enabled: bool
+    checkpoint_id: Literal["Qwen/Qwen3-8B"] = QWEN3_PRODUCTION_CHECKPOINT_ID
+    tokenizer_revision: str | None = None
+    has_local_path_configured: bool
+    native_context: Literal[32768] = QWEN3_NATIVE_CONTEXT
+    runtime_context: int | None = Field(default=None, ge=2, le=QWEN3_NATIVE_CONTEXT)
+    reserved_output_tokens: int = Field(..., ge=1)
+    prompt_profiles: list[Literal["zero_shot_proxy_v1", "few_shot_proxy_v1"]]
+    enable_thinking: Literal[False] = False
+    prompt_spec_version: str = "qwen3_proxy_prompts_v1"
+    config_content_sha256: str
+
+    @field_validator("prompt_spec_version")
+    @classmethod
+    def _check_clean_texts(cls, value: str) -> str:
+        return _validate_clean_non_empty_text(value, "prompt_spec_version")
+
+    @field_validator("tokenizer_revision")
+    @classmethod
+    def _check_revision(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return validate_safe_revision(value, "tokenizer_revision")
+
+    @field_validator("config_content_sha256")
+    @classmethod
+    def _check_content_sha(cls, value: str) -> str:
+        return _validate_sha256_hex(value, "config_content_sha256")
+
+    @model_validator(mode="after")
+    def _check_qwen_snapshot_invariants(self) -> Self:
+        if not self.prompt_profiles:
+            raise ValueError("prompt_profiles must not be empty.")
+        if len(self.prompt_profiles) != len(set(self.prompt_profiles)):
+            raise ValueError("prompt_profiles must not contain duplicates.")
+        if (
+            self.runtime_context is not None
+            and self.runtime_context > self.native_context
+        ):
+            raise ValueError("runtime_context cannot exceed native_context.")
+        effective_context = (
+            self.runtime_context
+            if self.runtime_context is not None
+            else self.native_context
+        )
+        if self.reserved_output_tokens >= effective_context:
+            raise ValueError(
+                "reserved_output_tokens must be strictly less than effective context limit."
+            )
+        return self
 
 
 class SafeAnalysisConfigSnapshot(_StrictEdaModel):
@@ -518,6 +1238,9 @@ class SafeAnalysisConfigSnapshot(_StrictEdaModel):
     overlap_tokens: int = Field(..., ge=0)
     allow_network_download: Literal[False] = False
     missing_tokenizer_policy: Literal["warn_and_skip_exact", "fail"]
+    expected_processed_records_sha256: str | None = None
+    tfidf_token_analysis: SafeTfidfConfigSnapshot | None = None
+    qwen3_8b_token_analysis: SafeQwen3ConfigSnapshot | None = None
     tokenizers: list[SafeTokenizerSnapshot]
     use_mutagen: bool
     use_ffprobe_fallback: bool
@@ -556,6 +1279,13 @@ class SafeAnalysisConfigSnapshot(_StrictEdaModel):
     export_markdown: bool
     export_json: bool
     export_manual_review_bundles: bool
+
+    @field_validator("expected_processed_records_sha256")
+    @classmethod
+    def _check_expected_processed_records_sha(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return _validate_sha256_hex(value, "expected_processed_records_sha256")
 
     @field_validator("tfidf_ngram_range")
     @classmethod
@@ -844,25 +1574,215 @@ class TranscriptStatsResult(_StrictEdaModel):
         return _validate_clean_non_empty_text(value, "word_segmentation_mode")
 
 
+def check_priority_model_summary_eligible(item: TokenizerModelSummary) -> bool:
+    """Kiểm định 1 `TokenizerModelSummary` ưu tiên có đủ điều kiện kỹ thuật tối thiểu hay không."""
+    if item.status != "completed" or not item.is_exact:
+        return False
+    if item.total_content_tokens <= 0 or item.chunk_count_stats is None:
+        return False
+    contract = PRIORITY_ENCODER_CONTRACTS.get(item.model_name)
+    if contract is not None:
+        exp_ckpt, exp_seg, exp_max = contract
+        if (
+            item.checkpoint_id != exp_ckpt
+            or item.word_segmentation != exp_seg
+            or item.checkpoint_max_length != exp_max
+        ):
+            return False
+    return True
+
+
+def validate_gate3_report_evidence(
+    token_result: TokenAnalysisResult,
+    safe_config: SafeAnalysisConfigSnapshot,
+    token_exec_record: ModuleExecutionRecord | None,
+    *,
+    is_trial_input: bool,
+    input_fingerprints: InputFingerprints | None = None,
+) -> list[str]:
+    """Đối chiếu đơn nguồn mọi bằng chứng Gate 3 trên `EdaSummaryReport`/publisher."""
+    violations: list[str] = []
+    if is_trial_input and token_result.gate3_ready_for_decision:
+        violations.append(
+            "gate3_ready_for_decision cannot be True when is_trial_input is True."
+        )
+
+    if (
+        not token_result.priority_models_exact_ready
+        and not token_result.gate3_ready_for_decision
+    ):
+        return violations
+
+    if token_result.gate3_ready_for_decision:
+        if not token_result.priority_models_exact_ready:
+            violations.append(
+                "gate3_ready_for_decision requires priority_models_exact_ready=True."
+            )
+        if token_result.encoder_comparison_aligned is not True:
+            violations.append(
+                "gate3_ready_for_decision requires encoder_comparison_aligned=True."
+            )
+        if (
+            token_exec_record is None
+            or token_exec_record.status != ModuleRunState.COMPLETED
+        ):
+            violations.append(
+                "gate3_ready_for_decision requires token_analysis module status='completed'."
+            )
+        if safe_config.expected_processed_records_sha256 is None:
+            violations.append(
+                "gate3_ready_for_decision requires operator-verified expected_processed_records_sha256."
+            )
+        elif (
+            input_fingerprints is not None
+            and safe_config.expected_processed_records_sha256
+            != input_fingerprints.processed_records_sha256
+        ):
+            violations.append(
+                "safe_config.expected_processed_records_sha256 disagrees with processed_records_sha256."
+            )
+
+    cfg_by_name = {tok.name: tok for tok in safe_config.tokenizers}
+    summary_by_name = {item.model_name: item for item in token_result.models}
+    required_names = set(PRIORITY_ENCODER_CONTRACTS) | {
+        tok.name for tok in safe_config.tokenizers if tok.is_priority_model
+    }
+    if not required_names:
+        violations.append("No priority encoders found for Gate 3 verification.")
+        return violations
+
+    res_fps = (
+        token_exec_record.resource_fingerprints if token_exec_record is not None else {}
+    )
+    seen_expected_core_digests: dict[str, str] = {}
+    seen_observed_core_digests: dict[str, str] = {}
+    for name in sorted(required_names):
+        safe_tok = cfg_by_name.get(name)
+        if safe_tok is None:
+            violations.append(f"Missing priority encoder {name!r} in safe_config.")
+            continue
+        if (
+            not safe_tok.enabled
+            or safe_tok.mode != "exact"
+            or not safe_tok.has_local_path_configured
+        ):
+            violations.append(
+                f"Priority encoder {name!r} must be enabled in exact mode with a configured local path."
+            )
+        contract = PRIORITY_ENCODER_CONTRACTS.get(name)
+        if contract is not None:
+            exp_ckpt, exp_seg, exp_max = contract
+            if (
+                safe_tok.checkpoint_id != exp_ckpt
+                or safe_tok.word_segmentation != exp_seg
+                or safe_tok.checkpoint_max_length != exp_max
+            ):
+                violations.append(
+                    f"Priority encoder {name!r} safe_config violates canonical contract."
+                )
+
+        if safe_tok.expected_core_resource_sha256 is None:
+            violations.append(
+                f"Priority encoder {name!r} requires expected_core_resource_sha256 for Gate 3."
+            )
+        else:
+            prev_name = seen_expected_core_digests.get(
+                safe_tok.expected_core_resource_sha256
+            )
+            if prev_name is not None:
+                violations.append(
+                    f"Priority encoders {prev_name!r} and {name!r} share the same expected_core_resource_sha256."
+                )
+            seen_expected_core_digests[safe_tok.expected_core_resource_sha256] = name
+
+        summary_item = summary_by_name.get(name)
+        if summary_item is None or not check_priority_model_summary_eligible(
+            summary_item
+        ):
+            violations.append(
+                f"Priority encoder {name!r} summary is missing or ineligible for Gate 3."
+            )
+            continue
+        if (
+            summary_item.checkpoint_id != safe_tok.checkpoint_id
+            or summary_item.word_segmentation != safe_tok.word_segmentation
+            or summary_item.checkpoint_max_length != safe_tok.checkpoint_max_length
+            or summary_item.special_tokens != safe_tok.special_tokens
+            or summary_item.deployment_eval_cap != safe_tok.deployment_eval_cap
+        ):
+            violations.append(
+                f"Priority encoder {name!r} summary disagrees with safe_config."
+            )
+        if token_exec_record is not None:
+            if name not in res_fps:
+                violations.append(
+                    f"Priority encoder {name!r} is missing resource_fingerprints evidence."
+                )
+            core_key = f"{name}.core_resource_sha256"
+            core_val = res_fps.get(core_key)
+            if core_val is None:
+                violations.append(
+                    f"Priority encoder {name!r} is missing core resource digest in resource_fingerprints."
+                )
+            else:
+                if (
+                    safe_tok.expected_core_resource_sha256 is not None
+                    and core_val != safe_tok.expected_core_resource_sha256
+                ):
+                    violations.append(
+                        f"Priority encoder {name!r} observed core digest disagrees with expected_core_resource_sha256."
+                    )
+                prev_obs = seen_observed_core_digests.get(core_val)
+                if prev_obs is not None:
+                    violations.append(
+                        f"Priority encoders {prev_obs!r} and {name!r} share duplicate core tokenizer resource digest."
+                    )
+                seen_observed_core_digests[core_val] = name
+    return violations
+
+
 class TokenAnalysisResult(_StrictEdaModel):
     """Hợp đồng kết quả của `token_analysis.py`."""
 
     models: list[TokenizerModelSummary] = Field(default_factory=list)
+    tfidf: TfidfNgramSummary | None = None
+    qwen3_8b: Qwen3PromptBudgetSummary | None = None
     priority_models_exact_ready: bool
+    encoder_comparison_aligned: bool | None = None
     gate3_ready_for_decision: bool
 
     @model_validator(mode="after")
     def _check_token_result_invariants(self) -> Self:
         seen_names: set[str] = set()
+        by_name: dict[str, TokenizerModelSummary] = {}
         for item in self.models:
             if item.model_name in seen_names:
                 raise ValueError(
                     f"Duplicate model_name in TokenAnalysisResult: {item.model_name!r}"
                 )
             seen_names.add(item.model_name)
+            by_name[item.model_name] = item
+
+        if self.priority_models_exact_ready:
+            for req_name in sorted(PRIORITY_ENCODER_CONTRACTS):
+                req_item = by_name.get(req_name)
+                if req_item is None or not check_priority_model_summary_eligible(
+                    req_item
+                ):
+                    raise ValueError(
+                        f"priority_models_exact_ready=True requires valid exact summary for {req_name!r}."
+                    )
+
         if self.gate3_ready_for_decision and not self.priority_models_exact_ready:
             raise ValueError(
                 "gate3_ready_for_decision cannot be True when priority_models_exact_ready is False."
+            )
+        if (
+            self.gate3_ready_for_decision
+            and self.encoder_comparison_aligned is not True
+        ):
+            raise ValueError(
+                "gate3_ready_for_decision cannot be True unless encoder_comparison_aligned is True."
             )
         return self
 
@@ -1247,6 +2167,21 @@ class EdaSummaryReport(_StrictEdaModel):
             raise ValueError(
                 "review_status cannot be 'approved' when technical_status is 'failed' or 'interrupted'."
             )
+        if self.token_analysis is not None:
+            if self.is_trial_input and self.token_analysis.gate3_ready_for_decision:
+                raise ValueError(
+                    "gate3_ready_for_decision cannot be True when is_trial_input is True."
+                )
+            if self.eda_schema_version != "1.0.0":
+                gate_errors = validate_gate3_report_evidence(
+                    self.token_analysis,
+                    self.safe_config,
+                    by_module.get("token_analysis"),
+                    is_trial_input=self.is_trial_input,
+                    input_fingerprints=self.input_fingerprints,
+                )
+                if gate_errors:
+                    raise ValueError(gate_errors[0])
         return self
 
 

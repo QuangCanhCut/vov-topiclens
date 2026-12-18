@@ -1,7 +1,7 @@
 # VOV Exploratory Data Analysis (`vov_data_analysis`)
 
-**Trạng thái:** Đang ở **Step 04 (`corpus_stats` + tích hợp cùng `dedup_audit`)** trên **dữ liệu tổng hợp (synthetic), offline** — Giai đoạn 03 của [VOV-TopicLens](../README.md). **Chưa chạy trên kho dữ liệu thật `2.611` bản ghi** và chưa tự nghiệm thu Step 04 (đang chờ review kỹ thuật).
-- Các bước **Step 05–10** (`transcript_stats`, `token_analysis`, `audio_stats`, `asr_analysis`, `topic_discovery`, `visualization.py`, full report + tái sử dụng 4 lớp, 4 notebook và chạy EDA cục bộ trên dữ liệu thật) **chưa triển khai**.
+**Trạng thái:** Đang ở **Step 05 v2 (`transcript_stats` + `token_analysis` cho 4 phương pháp, tích hợp cùng `corpus_stats` và `dedup_audit`)** trên **dữ liệu tổng hợp (synthetic), offline** — Giai đoạn 03 của [VOV-TopicLens](../README.md). **Chưa chạy trên kho dữ liệu thật `2.611` bản ghi** và chưa tự nghiệm thu Step 05 (đang chờ review kỹ thuật).
+- Các bước **Step 06–10** (`audio_stats`, `asr_analysis`, `topic_discovery`, `visualization.py`, full report + tái sử dụng 4 lớp, 4 notebook và chạy EDA cục bộ trên dữ liệu thật) **chưa triển khai**.
 - **Trạng thái Decision Gates:**
   - **Decision Gate 1:** Đã đóng do thay đổi phạm vi (`N/A — chủ dự án loại nhãn chuyên mục cũ khỏi phạm vi, chưa khảo sát nguồn`). Không đọc/probe `manifest.jsonl`, không dùng `existing_category`.
   - **Decision Gates 2, 3, 4:** Đang ở trạng thái **`pending`** (chưa chạy trên dữ liệu thật, không tự phê duyệt).
@@ -11,7 +11,7 @@
 ## 1. Quy tắc 7 / 2 / 8 & Thành phần đã có
 
 - **7 module phân tích thuộc phạm vi (`ACTIVE_ANALYSIS_MODULES`):** `corpus_stats`, `transcript_stats`, `token_analysis`, `audio_stats`, `dedup_audit`, `asr_analysis`, `topic_discovery`.
-- **2 module nghiệp vụ đã nối ở Step 04:** `corpus_stats` (Step 04) và `dedup_audit` (Step 03, Decision Gate 2) được đăng ký trong `_build_module_registry()` của `pipeline.py` (cộng 5 module Step 05–08 chưa nối ghi `not_run` / `"module_not_registered"`).
+- **4 module nghiệp vụ đã nối ở Step 05:** `corpus_stats` (Step 04), `transcript_stats` (Step 05), `token_analysis` (Step 05, Decision Gate 3) và `dedup_audit` (Step 03, Decision Gate 2) được đăng ký trong `_build_module_registry()` của `pipeline.py` (cộng 3 module Step 06–08 chưa nối ghi `not_run` / `"module_not_registered"`).
 - **8 bản ghi trạng thái chuẩn hóa (`CANONICAL_ANALYSIS_MODULES`):** Mọi báo cáo `EdaSummaryReport` và `RunMetadata` luôn ghi đủ 8 `ModuleExecutionRecord` theo thứ tự chuẩn:
   - `category_audit` (`EXCLUDED_SCOPE_MODULES`): luôn ghi `status="skipped"`, `duration_sec=None`, `reason="excluded_by_project_scope"`, `resource_fingerprints={}` và `EdaSummaryReport.category_audit=None`.
   - Các module hoạt động chưa chọn hoặc chưa triển khai: ghi `status="not_run"`, `duration_sec=None`, kèm mã `reason` sạch (`"module_not_registered"`, `"not_selected_for_partial_run"`, `"disabled_in_config"`), và trường kết quả tương ứng là `None`.
@@ -20,23 +20,25 @@
 | Thành phần | Trạng thái | Vai trò |
 | --- | --- | --- |
 | `vov_data_analysis/__init__.py` | Hoàn thiện Step 01 | PEP 562 lazy re-export (`__version__ = "0.1.0"`); không nạp sớm `pandas`/`sklearn`/`matplotlib`. Import trực tiếp `vov_data_analysis.pipeline.run_eda_pipeline`. |
-| `vov_data_analysis/config.py` | Hoàn thiện Step 01 (Rev 01) | Nạp & kiểm định `AnalysisConfig` (`CLI > local YAML > example YAML`), SHA-256 chuẩn tắc `SafeAnalysisConfigSnapshot` (loại `paths.*`, `local_path`, `logging.level`), chặn chuyển hướng `artifacts`/`artifacts/reports`. |
-| `vov_data_analysis/schemas.py` | Hoàn thiện Step 01 (Rev 01) | Hợp đồng Pydantic v2 (`TechnicalStatus`, `ReviewStatus`, `ModuleRunState`, `EdaSummaryReport`, `RunMetadata`, `EdaOutputManifest`), chặn chuyển hướng `schemas/` và sinh JSON Schema Draft 2020-12. |
+| `vov_data_analysis/config.py` | Cập nhật Step 05 (Rev 01) | Nạp & kiểm định `AnalysisConfig` (`CLI > local YAML > example YAML`), nhánh `tfidf` & `qwen3_8b` (khóa `checkpoint_id="Qwen/Qwen3-8B"` & `native_context=32768`), lỗi di trú `ConfigMigrationError` cho `xlm_roberta_base` trên mọi nhánh, kiểm định `tokenizer_revision` an toàn, SHA-256 `SafeAnalysisConfigSnapshot`. |
+| `vov_data_analysis/schemas.py` | Cập nhật Step 05 (Rev 01, `1.1.0`) | Hợp đồng Pydantic v2 (`EDA_SCHEMA_VERSION = "1.1.0"`, tương thích đọc `1.0.0`), khóa bất biến `DistributionSummary`, `TfidfNgramSummary`, `Qwen3PromptBudgetSummary`, `SafeQwen3ConfigSnapshot`, và đối chiếu đơn nguồn bằng chứng Gate 3 (`validate_gate3_report_evidence`). |
 | `vov_data_analysis/loader.py` | Hoàn thiện Step 01 (Rev 01) | Cổng nhập duy nhất qua `verify_published_outputs()`, chặn `verify A / read B` & TOCTOU & `trial` mặc định, cô lập DataFrame qua `LoadedCorpus.dataframe_copy()`. |
 | `vov_data_analysis/dedup_audit.py` | Hoàn thiện Step 03 (Rev 01) | Kiểm toán 100% cặp nội cụm (`size >= 2`), phát hiện `chaining_suspected`, quét liên cụm theo từng biến thể `(cluster_id, exact_text_hash)` với `indel_length_upper_bound`, tách dải `[lower, tau_verify)` và `>= tau_verify`, sinh 2 bảng tổng hợp và 2 phiếu `manual_review/`. |
-| `vov_data_analysis/corpus_stats.py` | **Mới — Step 04** | Thống kê kho dữ liệu (ma trận hiện diện 8 mã `000`–`111`, ma trận khả dụng 4×2, trạng thái collector 3×4, đồng xuất hiện 28 `QualityFlag` ở cấp record và cluster bằng `int64`, hợp duy nhất 100% `too_short_*`/`high_non_vn_ratio_*` vào `manual_review/`, và 5 nhánh eligibility). |
-| `vov_data_analysis/pipeline.py` | **Step 02 + Step 03 + Step 04** | Tách 7/2/8, đăng ký `corpus_stats` và `dedup_audit` kèm `PublicTableSchema` nghiêm ngặt cho 4 bảng Step 04 & 2 bảng Step 03, giữ `CorpusStatsError`/`DedupAuditError` thành mã lỗi sạch ở biên runner, nạp `load_verified_corpus()` 1 lần, cô lập config/DataFrame. |
-| `vov_data_analysis/report.py` | **Step 02 + Step 03 + Step 04** | Bộ ghi `partial` nguyên tử (`publish_partial_outputs`): bổ sung từ vựng cố định tin cậy (`_TRUSTED_PUBLIC_TABLE_VOCABULARIES`) ràng buộc đúng 4 bảng chuẩn Step 04 để không chặn nhầm `has_audio`/`missing_audio`/`audio_multimodal_candidates` khi `title="Audio"`, giữ nguyên chặn rò rỉ động/schema giả, `column_kinds`, staging, manifest và rollback. |
-| `scripts/run_eda.py` | **Step 02 + Step 03 + Step 04** | CLI mỏng (`allow_abbrev=False`): `--validate-config`, `--verify-inputs`, `--dry-run`, `--modules` (chỉ nhận 1 lần/lệnh, đã nối `corpus_stats` và `dedup_audit`), `--force-overwrite`, ẩn dữ liệu người dùng khi lỗi argparse, ánh xạ mã thoát `0`/`1`/`2`/`130`. |
-| `configs/analysis.example.yaml` | Hoàn thiện Step 01 | Cấu hình mẫu (`seed: 42`, PhoBERT 256/`pyvi`, BamiBERT 2048/`none`, XLM-R 512/`none`). Khóa `category_audit` giữ nguyên để tương thích Step 01 nhưng bị bỏ qua khi điều phối và không đọc `manifest.jsonl`. |
-| `schemas/eda_report.schema.json` | Sinh tự động Step 01 | JSON Schema Draft 2020-12 của `EdaSummaryReport`. |
+| `vov_data_analysis/corpus_stats.py` | Hoàn thiện Step 04 | Thống kê kho dữ liệu (ma trận hiện diện 8 mã `000`–`111`, ma trận khả dụng 4×2, trạng thái collector 3×4, đồng xuất hiện 28 `QualityFlag` ở cấp record và cluster bằng `int64`, hợp duy nhất 100% `too_short_*`/`high_non_vn_ratio_*` vào `manual_review/`, và 5 nhánh eligibility). |
+| `vov_data_analysis/transcript_stats.py` | **Mới — Step 05 v2** | Bộ chọn mẫu chung 5 lát cắt (`record/original`, `record/edited`, `cluster_rep/original`, `cluster_rep/edited`, `cluster_rep/preferred`), thống kê `char_count_*` & `word_count_*` (whitespace + tùy chọn `word_count_pyvi`), phân vị tuyến tính (`ddof=0`) và ngoại lệ Tukey. |
+| `vov_data_analysis/token_analysis.py` | **Mới — Step 05 v2** | Phân tích 4 phương pháp thực nghiệm: TF-IDF `U/G/F/D`, PhoBERT-base-v2 (`256`/`pyvi`), BamiBERT (`2048`/`none` + tùy chọn CPU cap), Qwen3-8B (`native_context=32768`, `enable_thinking=False`, prompt budget), cộng `LightweightTokenEstimator` tắt mặc định và logic kiểm định Gate 3. |
+| `vov_data_analysis/pipeline.py` | **Step 02–05** | Tách 7/4/8, đăng ký `corpus_stats`, `transcript_stats`, `token_analysis` và `dedup_audit` kèm `PublicTableSchema` chuẩn, phân giải đường dẫn tương đối `local_path` theo `repo_root`, cô lập config/DataFrame. |
+| `vov_data_analysis/report.py` | **Step 02–05 (Rev 01)** | Bộ ghi `partial` nguyên tử (`publish_partial_outputs`): bổ sung hợp đồng chuẩn `_CANONICAL_PUBLIC_TABLE_SPECS`, kiểm định đầy đủ khóa/phân bố/đối soát JSON↔5 CSV, khóa Gate 3 và chống rò rỉ dữ liệu nguồn trong metadata `qwen3_8b`/config, staging, manifest và rollback. |
+| `scripts/run_eda.py` | **Step 02–05** | CLI mỏng (`allow_abbrev=False`): `--validate-config`, `--verify-inputs`, `--dry-run`, `--modules` (đã nối 4 module), `--force-overwrite`, bắt `ConfigMigrationError`, ánh xạ mã thoát `0`/`1`/`2`/`130`. |
+| `configs/analysis.example.yaml` | Cập nhật Step 05 v2 | Cấu hình mẫu (`seed: 42`, `tfidf.enabled=true`, `qwen3_8b.enabled=false`, PhoBERT 256/`pyvi`, BamiBERT 2048/`none`, `lightweight_whitespace_1_5x.enabled=false`; đã loại `xlm_roberta_base`). |
+| `schemas/eda_report.schema.json` | Sinh tự động Step 05 v2 | JSON Schema Draft 2020-12 của `EdaSummaryReport` (`1.1.0`). |
 
 ---
 
 ## 2. Phụ thuộc (`vov_data_analysis/requirements.txt`)
 
 - **Core EDA (đã cài vào `.venv/` gốc):** `pydantic>=2.7,<3`, `PyYAML>=6.0,<7`, `pandas>=2.2,<3`, `numpy>=1.26,<3`, `scipy>=1.13,<2`, `matplotlib>=3.9,<4`, `seaborn>=0.13,<1`, `scikit-learn>=1.5,<2`, `mutagen>=1.47,<2`, `jupyterlab>=4.2,<5`, `nbformat>=5.10,<6`. Không thêm dependency mới ở Step 02.
-- **Optional exact tokenizer (chưa cài — dùng cho Step 05):** `transformers`, `tokenizers`, `pyvi`, `sentencepiece`.
+- **Optional exact tokenizer (chưa cài trong `.venv` — dùng cho Step 05 nếu chạy exact offline):** `transformers>=4.51,<5`, `tokenizers>=0.21,<1`, `pyvi>=0.1.1,<1`, `sentencepiece>=0.2,<1` (không thêm runtime inference).
 
 ---
 
@@ -125,27 +127,72 @@
 
 ---
 
-## 6. Lệnh Kiểm chứng (Synthetic Offline) & Lệnh Chạy Cục bộ Tương lai
+## 6. Thiết kế & Quy ước `transcript_stats.py` & `token_analysis.py` (Step 05 v2 — Decision Gate 3)
 
-### Các lệnh đã kiểm chứng trên synthetic offline (Step 04)
+- **Chốt đúng 4 phương pháp thực nghiệm (đã loại XLM-R):**
+  1. **TF-IDF + Linear SVM** (`vi_unigram_bigram_v1`): chuẩn hóa `NFC` trên bản sao riêng, đếm bằng `TfidfVectorizer(analyzer="word", lowercase=True, strip_accents=None, stop_words=None, token_pattern=r"(?u)\b\w+\b", ngram_range=(1, 2)).build_analyzer()` ra số lượt unigram `U`, bigram `G`, tổng `F = U + G`, số khác nhau `D` và tỷ lệ `F == 0` trước khi học từ vựng (tuyệt đối không `fit`/`transform`/xuất n-gram).
+  2. **PhoBERT-base-v2** (`vinai/phobert-base-v2`, `M=256`, `special_tokens=2`, `word_segmentation="pyvi"` — lưu ý dự án dùng `pyvi`, khác `RDRSegmenter` mà tác giả VinAI khuyến nghị).
+  3. **BamiBERT** (`Qualcomm-AI-Research/BamiBERT`, `M=2048`, `special_tokens=2`, `word_segmentation="none"`, tùy chọn `deployment_eval_cap` `[EXPERIMENTAL]` cho CPU như `512` hoặc `1024`).
+  4. **Qwen3-8B** (`Qwen/Qwen3-8B`, `native_context=32768`, tùy chọn `runtime_context`, `reserved_output_tokens=64`, `enable_thinking=false`): đối chứng LLM đo raw `R` (`add_special_tokens=False`) và prompt `P` qua `apply_chat_template(..., add_generation_prompt=True, enable_thinking=False)` trên 2 profile mô phỏng cố định (`zero_shot_proxy_v1`, `few_shot_proxy_v1`, `is_proxy=True`); không fine-tune, không tự chọn Teacher gán nhãn, không so sánh trực tiếp tỷ lệ tràn với encoder.
+  *(Ghi chú: `lightweight_whitespace_1_5x` là tiện ích chạy thử `[PRELIMINARY]`, mặc định `enabled: false`, không nằm trong 4 kết quả nghiên cứu).*
+- **Quy ước chọn mẫu 5 lát cắt & JSON summary:** Xét `usable` riêng từng biến thể theo quy tắc Step 04 (`too_short_*`, `high_non_vn_ratio_*` không tự loại mẫu). Năm lát cắt CSV gồm `record/original`, `record/edited`, `cluster_rep/original`, `cluster_rep/edited` và `cluster_rep/preferred` (chọn đại diện cụm theo `min(record_id)`, `preferred` ưu tiên `edited` usable rồi mới đến `original` usable; không ghép cặp ASR giữa 2 record khác nhau). Các summary JSON của Step 05 dùng `cluster_rep/preferred`.
+- **Cách đọc 5 bảng CSV đầu ra:**
+  - `tables/transcript_lengths.csv`: mỗi dòng theo `(scope, variant, metric)` (`char_count`, `word_count_whitespace`, và `word_count_pyvi` nếu có model bật yêu cầu `pyvi`), gồm `n_input`, `n_usable`, `n_measured`, `n_excluded`, `mean..iqr` (`ddof=0`, phân vị tuyến tính), `outlier_low_count`/`outlier_high_count` (Tukey `< Q1 - 1.5*IQR`, `> Q3 + 1.5*IQR`).
+  - `tables/token_lengths.csv`: mỗi dòng theo `(model_name, scope, variant, metric)` (`content_tokens`, `total_tokens`), ghi rõ `is_exact`, `word_segmentation`, `n_zero_content`, `n_valid`, `total_tokens` và phân bố.
+  - `tables/token_overflow.csv`: tách riêng 3 `scenario_kind` (`comparison` tại `comparison_thresholds` không tính chunk; `checkpoint` tại `checkpoint_max_length`; `deployment_cap` nếu đặt `deployment_eval_cap`), tính tràn `L > T` trên mẫu `C > 0` và số chunk (`1` nếu `0 < C <= B`, else `1 + ceil((C - B) / (B - O))`); `chunk_count_stats` trong JSON khớp kịch bản hiệu lực (`deployment_cap` nếu đặt `deployment_eval_cap`, ngược lại `checkpoint`), đồng thời kiểm định nhất quán nội nhóm `(model_name, scope, variant)`, đơn điệu theo ngưỡng và khớp `n_valid`/`n_zero_content` với `tables/token_lengths.csv`.
+  - `tables/tfidf_ngrams.csv`: phân bố `unigram_count`, `bigram_count`, `total_ngram_count`, `distinct_ngram_count`, `total_count` và `n_zero_feature_docs`/`zero_feature_ratio`.
+  - `tables/qwen_prompt_budget.csv`: dòng `raw` (`is_proxy=false`, không prompt/overflow) tách khỏi từng `(profile_name, limit_kind)` (`native_context` / `runtime_context`), báo `required = P + A`, `remaining = H - required` (có dấu), `shortfall_max`, `headroom_min` và tỷ lệ tràn `required > H` trên `R > 0`.
+- **Quy ước model disabled / skipped & Gate 3:** Model `enabled: false` không load và ghi `status="skipped"`, `skip_reason="disabled_in_config"` (`chunk_count_stats=None`, `total_content_tokens=0`, tỷ lệ `None`). Thiếu tài nguyên local với `warn_and_skip_exact` ghi `skipped` kèm mã lý do; khi không có nhánh nào đo được transcript usable (ví dụ toàn khoảng trắng/lỗi extraction, phân biệt với văn bản `"!!!"` tạo 0 n-gram TF-IDF) thì từng nhánh và `token_analysis` trả `SKIPPED` (`no_usable_transcripts`), không xuất bảng giả. `gate3_ready_for_decision` chỉ `True` khi cả hai encoder ưu tiên (`phobert_base_v2`, `bamibert` và bất kỳ `is_priority_model` nào khác) đều bật, dùng thư mục cục bộ và digest tài nguyên lõi (`*.core_resource_sha256`) tách biệt, khớp `expected_core_resource_sha256`, `expected_processed_records_sha256`, hoàn tất exact qua backend cài đặt thật trên cùng tập mẫu hợp lệ (`encoder_comparison_aligned=True`) và không phải `trial`/mock/estimator; Gate 3 luôn ở `review_status="pending_human_review"`.
+- **Ngoại lệ `.gitignore`:** `.gitignore` gốc giữ quy tắc bảo vệ `*token*` cho bí mật cục bộ và bổ sung đúng hai ngoại lệ theo đường dẫn gốc (`!/vov_data_analysis/token_analysis.py` và `!/tests/analysis/test_token_analysis.py`) để bảo đảm mã nguồn Step 05 luôn có mặt khi checkout sang máy khác.
+- **Mẫu ghi đè cục bộ ẩn danh (`configs/analysis.local.yaml`):**
+
+```yaml
+token_analysis:
+  tfidf:
+    enabled: true
+  qwen3_8b:
+    enabled: true
+    local_path: "local_models/qwen3_8b"
+    runtime_context: null
+    reserved_output_tokens: 64
+  models:
+    - name: "phobert_base_v2"
+      local_path: "local_models/phobert_base_v2"
+      enabled: true
+    - name: "bamibert"
+      local_path: "local_models/bamibert"
+      enabled: true
+```
+
+---
+
+## 7. Lệnh Kiểm chứng (Synthetic Offline) & Lệnh Chạy Cục bộ Tương lai
+
+### Các lệnh đã kiểm chứng trên synthetic offline (Step 05)
 
 ```powershell
-# 1. Kiểm thử Step 04 + hồi quy toàn bộ Phase 02 & Phase 03 (từ root VOV-TopicLens):
-.\.venv\Scripts\python.exe -m pytest tests/analysis/test_corpus_stats.py -v -rs
+$env:HF_HUB_OFFLINE = "1"
+$env:TRANSFORMERS_OFFLINE = "1"
+
+# 1. Sinh schema & kiểm thử Step 05 + hồi quy toàn bộ Phase 02 & Phase 03 (từ root VOV-TopicLens):
+.\.venv\Scripts\python.exe -W error::RuntimeWarning -m vov_data_analysis.schemas --output schemas/eda_report.schema.json
+.\.venv\Scripts\python.exe -m pytest tests/analysis/test_transcript_stats.py tests/analysis/test_token_analysis.py -v -rs
 .\.venv\Scripts\python.exe -m pytest tests/analysis/ -q -rs
 .\.venv\Scripts\python.exe -m pytest tests/preprocessing/ tests/analysis/ -q -rs
 .\.venv\Scripts\python.exe -m pytest tests/preprocessing/ tests/analysis/ --import-mode=importlib -q -rs
 
 # 2. Kiểm tra lint, format & CLI nền:
 .\.venv\Scripts\python.exe -m ruff check vov_data_analysis scripts tests/analysis
-.\.venv\Scripts\python.exe -m ruff format --check vov_data_analysis/corpus_stats.py tests/analysis/test_corpus_stats.py vov_data_analysis/pipeline.py vov_data_analysis/report.py scripts/run_eda.py
 .\.venv\Scripts\python.exe scripts/run_eda.py --help
-.\.venv\Scripts\python.exe scripts/run_eda.py --validate-config --config configs/analysis.example.yaml
+.\.venv\Scripts\python.exe scripts/run_eda.py --config configs/analysis.example.yaml --validate-config
 ```
 
 ### Lệnh dự kiến chạy trên dữ liệu cục bộ (CHỈ chạy khi chủ dự án yêu cầu — hiện CHƯA chạy)
 
 ```powershell
+# Chạy Gate 3 (Step 05) khi đã cấu hình local tokenizers trong configs/analysis.local.yaml:
+.\.venv\Scripts\python.exe scripts/run_eda.py --config configs/analysis.example.yaml --local-config configs/analysis.local.yaml --modules transcript_stats token_analysis --output-dir artifacts/reports/eda_gate3_tokens
+
 # Chạy riêng Step 04 (corpus_stats):
 .\.venv\Scripts\python.exe scripts/run_eda.py --modules corpus_stats --output-dir artifacts/reports/eda_step04_corpus
 
@@ -159,7 +206,7 @@
 ## Lưu ý Bảo mật & Các Việc Chưa Chạy
 
 - `artifacts/reports/` và `configs/analysis.local.yaml` bị `.gitignore` loại trừ; tuyệt đối không đưa dữ liệu VOV thật hoặc trích đoạn transcript lên Git.
-- Chưa triển khai Step 05–10 (`transcript_stats`, `token_analysis`, `audio_stats`, `asr_analysis`, `topic_discovery`, `visualization`, `verify_eda_outputs`, full report/Markdown, `--report-only`, 4 notebooks) và chưa chạy trên dữ liệu VOV thật.
+- Chưa triển khai Step 06–10 (`audio_stats`, `asr_analysis`, `topic_discovery`, `visualization`, `verify_eda_outputs`, full report/Markdown, `--report-only`, 4 notebooks) và chưa chạy trên dữ liệu VOV thật.
 
 ---
 

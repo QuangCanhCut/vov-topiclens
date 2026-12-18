@@ -73,6 +73,8 @@ storage_state.json
 *auth*.json
 *cookies*
 *token*
+!/vov_data_analysis/token_analysis.py
+!/tests/analysis/test_token_analysis.py
 *secret*
 *credential*
 *.pem

@@ -1,0 +1,208 @@
+{
+  "version": "1.0",
+  "truncation": null,
+  "padding": null,
+  "added_tokens": [
+    {
+      "id": 0,
+      "content": "[PAD]",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 1,
+      "content": "[UNK]",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 2,
+      "content": "[CLS]",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 3,
+      "content": "[SEP]",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    }
+  ],
+  "normalizer": {
+    "type": "NFC"
+  },
+  "pre_tokenizer": {
+    "type": "WhitespaceSplit"
+  },
+  "post_processor": {
+    "type": "TemplateProcessing",
+    "single": [
+      {
+        "SpecialToken": {
+          "id": "[CLS]",
+          "type_id": 0
+        }
+      },
+      {
+        "Sequence": {
+          "id": "A",
+          "type_id": 0
+        }
+      },
+      {
+        "SpecialToken": {
+          "id": "[SEP]",
+          "type_id": 0
+        }
+      }
+    ],
+    "pair": [
+      {
+        "SpecialToken": {
+          "id": "[CLS]",
+          "type_id": 0
+        }
+      },
+      {
+        "Sequence": {
+          "id": "A",
+          "type_id": 0
+        }
+      },
+      {
+        "SpecialToken": {
+          "id": "[SEP]",
+          "type_id": 0
+        }
+      },
+      {
+        "Sequence": {
+          "id": "B",
+          "type_id": 1
+        }
+      },
+      {
+        "SpecialToken": {
+          "id": "[SEP]",
+          "type_id": 1
+        }
+      }
+    ],
+    "special_tokens": {
+      "[CLS]": {
+        "id": "[CLS]",
+        "ids": [
+          2
+        ],
+        "tokens": [
+          "[CLS]"
+        ]
+      },
+      "[SEP]": {
+        "id": "[SEP]",
+        "ids": [
+          3
+        ],
+        "tokens": [
+          "[SEP]"
+        ]
+      }
+    }
+  },
+  "decoder": null,
+  "model": {
+    "type": "WordLevel",
+    "vocab": {
+      "[PAD]": 0,
+      "[UNK]": 1,
+      "[CLS]": 2,
+      "[SEP]": 3,
+      "Chuong": 4,
+      "trinh": 5,
+      "thoi": 6,
+      "su": 7,
+      "nong": 8,
+      "nghiep": 9,
+      "gia": 10,
+      "lap": 11,
+      "phan": 12,
+      "tich": 13,
+      "mua": 14,
+      "vu": 15,
+      "lua": 16,
+      "gao": 17,
+      "tai": 18,
+      "vung": 19,
+      "dong": 20,
+      "bang.": 21,
+      "Thong": 22,
+      "tin": 23,
+      "an": 24,
+      "toan": 25,
+      "giao": 26,
+      "thong": 27,
+      "tren": 28,
+      "quoc": 29,
+      "lo": 30,
+      "bac": 31,
+      "nam": 32,
+      "duoc": 33,
+      "cap": 34,
+      "nhat.": 35,
+      "Chuyen": 36,
+      "muc": 37,
+      "y": 38,
+      "te": 39,
+      "cong": 40,
+      "huong": 41,
+      "dan": 42,
+      "phong": 43,
+      "chong": 44,
+      "dich": 45,
+      "benh": 46,
+      "theo": 47,
+      "mua.": 48,
+      "Ban": 49,
+      "van": 50,
+      "hoa": 51,
+      "nghe": 52,
+      "thuat": 53,
+      "gian": 54,
+      "gioi": 55,
+      "thieu": 56,
+      "le": 57,
+      "hoi": 58,
+      "truyen": 59,
+      "ba": 60,
+      "mien.": 61,
+      "Tin": 62,
+      "ngan": 63,
+      "VOV": 64,
+      "AI": 65,
+      "Lãi": 66,
+      "suất": 67,
+      "Ngân": 68,
+      "hàng": 69,
+      "giảm": 70,
+      "a": 71,
+      "b": 72,
+      "c": 73,
+      "1": 74,
+      "2": 75,
+      "3": 76
+    },
+    "unk_token": "[UNK]"
+  }
+}

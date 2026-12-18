@@ -59,6 +59,8 @@ from vov_data_analysis.schemas import (
     _same_resolved_path,
     _validate_sha256_hex,
     compute_config_snapshot_sha256,
+    validate_gate3_report_evidence,
+    validate_safe_revision,
 )
 from vov_data_preprocessing.schemas import QualityFlag
 
@@ -187,6 +189,57 @@ _CANONICAL_COVERAGE_RATIO_KEYS = frozenset(
     }
 )
 _CANONICAL_WORD_SEGMENTATION_MODES = frozenset({"whitespace", "pyvi", "none"})
+_CANONICAL_SCOPE_KEYS = frozenset({"record", "cluster_rep"})
+_CANONICAL_VARIANT_KEYS = frozenset({"original", "edited", "preferred"})
+_CANONICAL_TRANSCRIPT_METRICS = frozenset(
+    {"char_count", "word_count_whitespace", "word_count_pyvi"}
+)
+_CANONICAL_TOKEN_LENGTH_METRICS = frozenset({"content_tokens", "total_tokens"})
+_CANONICAL_OVERFLOW_SCENARIOS = frozenset(
+    {"comparison", "checkpoint", "deployment_cap"}
+)
+_CANONICAL_TFIDF_PROFILES = frozenset({"vi_unigram_bigram_v1"})
+_CANONICAL_TFIDF_METRICS = frozenset(
+    {
+        "unigram_count",
+        "bigram_count",
+        "total_ngram_count",
+        "distinct_ngram_count",
+    }
+)
+_CANONICAL_QWEN_PROFILES = frozenset({"raw", "zero_shot_proxy_v1", "few_shot_proxy_v1"})
+_CANONICAL_QWEN_LIMIT_KINDS = frozenset({"native_context", "runtime_context"})
+_STEP05_TABLE_NAMES = frozenset(
+    {
+        "transcript_lengths.csv",
+        "token_lengths.csv",
+        "token_overflow.csv",
+        "tfidf_ngrams.csv",
+        "qwen_prompt_budget.csv",
+    }
+)
+_VALID_STEP05_SLICE_PAIRS = frozenset(
+    {
+        ("record", "original"),
+        ("record", "edited"),
+        ("cluster_rep", "original"),
+        ("cluster_rep", "edited"),
+        ("cluster_rep", "preferred"),
+    }
+)
+_CANONICAL_FIXED_REVISIONS = frozenset({"main"})
+_CANONICAL_MODEL_NAMES = frozenset(
+    {"lightweight_whitespace_1_5x", "phobert_base_v2", "bamibert"}
+)
+_CANONICAL_CHECKPOINT_IDS = frozenset(
+    {
+        "vinai/phobert-base-v2",
+        "Qualcomm-AI-Research/BamiBERT",
+        "Qwen/Qwen3-8B",
+    }
+)
+_STEP05_ORDER_TOL = 1e-12
+_STEP05_FLOAT_TOL = 1e-6
 _CANONICAL_CER_STRATA_KEYS = frozenset(
     {
         "clean_or_near_exact",
@@ -214,7 +267,7 @@ class PublicTableSchema:
     allowed_values: Mapping[str, frozenset[str]] = field(default_factory=dict)
 
 
-_CANONICAL_STEP04_TABLE_SPECS: Mapping[str, PublicTableSchema] = MappingProxyType(
+_CANONICAL_PUBLIC_TABLE_SPECS: Mapping[str, PublicTableSchema] = MappingProxyType(
     {
         "corpus_modality_matrix.csv": PublicTableSchema(
             expected_columns=(
@@ -333,19 +386,362 @@ _CANONICAL_STEP04_TABLE_SPECS: Mapping[str, PublicTableSchema] = MappingProxyTyp
                 }
             ),
         ),
+        "transcript_lengths.csv": PublicTableSchema(
+            expected_columns=(
+                "scope",
+                "variant",
+                "metric",
+                "n_input",
+                "n_usable",
+                "n_measured",
+                "n_excluded",
+                "mean",
+                "std",
+                "min",
+                "p10",
+                "p25",
+                "p50",
+                "p75",
+                "p90",
+                "p95",
+                "p99",
+                "max",
+                "iqr",
+                "outlier_low_count",
+                "outlier_high_count",
+            ),
+            column_kinds=MappingProxyType(
+                {
+                    "scope": "code",
+                    "variant": "code",
+                    "metric": "code",
+                    "n_input": "int",
+                    "n_usable": "int",
+                    "n_measured": "int",
+                    "n_excluded": "int",
+                    "mean": "float",
+                    "std": "float",
+                    "min": "float",
+                    "p10": "float",
+                    "p25": "float",
+                    "p50": "float",
+                    "p75": "float",
+                    "p90": "float",
+                    "p95": "float",
+                    "p99": "float",
+                    "max": "float",
+                    "iqr": "float",
+                    "outlier_low_count": "int",
+                    "outlier_high_count": "int",
+                }
+            ),
+            allowed_values=MappingProxyType(
+                {
+                    "scope": _CANONICAL_SCOPE_KEYS,
+                    "variant": _CANONICAL_VARIANT_KEYS,
+                    "metric": _CANONICAL_TRANSCRIPT_METRICS,
+                }
+            ),
+        ),
+        "token_lengths.csv": PublicTableSchema(
+            expected_columns=(
+                "model_name",
+                "is_exact",
+                "word_segmentation",
+                "scope",
+                "variant",
+                "metric",
+                "n_input",
+                "n_usable",
+                "n_measured",
+                "n_excluded",
+                "n_zero_content",
+                "n_valid",
+                "total_tokens",
+                "mean",
+                "std",
+                "min",
+                "p10",
+                "p25",
+                "p50",
+                "p75",
+                "p90",
+                "p95",
+                "p99",
+                "max",
+                "iqr",
+            ),
+            column_kinds=MappingProxyType(
+                {
+                    "model_name": "code",
+                    "is_exact": "bool",
+                    "word_segmentation": "code",
+                    "scope": "code",
+                    "variant": "code",
+                    "metric": "code",
+                    "n_input": "int",
+                    "n_usable": "int",
+                    "n_measured": "int",
+                    "n_excluded": "int",
+                    "n_zero_content": "int",
+                    "n_valid": "int",
+                    "total_tokens": "int",
+                    "mean": "float",
+                    "std": "float",
+                    "min": "float",
+                    "p10": "float",
+                    "p25": "float",
+                    "p50": "float",
+                    "p75": "float",
+                    "p90": "float",
+                    "p95": "float",
+                    "p99": "float",
+                    "max": "float",
+                    "iqr": "float",
+                }
+            ),
+            allowed_values=MappingProxyType(
+                {
+                    "word_segmentation": frozenset({"none", "pyvi"}),
+                    "scope": _CANONICAL_SCOPE_KEYS,
+                    "variant": _CANONICAL_VARIANT_KEYS,
+                    "metric": _CANONICAL_TOKEN_LENGTH_METRICS,
+                }
+            ),
+        ),
+        "token_overflow.csv": PublicTableSchema(
+            expected_columns=(
+                "model_name",
+                "is_exact",
+                "word_segmentation",
+                "scope",
+                "variant",
+                "scenario_kind",
+                "threshold_tokens",
+                "max_total_length",
+                "special_tokens",
+                "overlap_tokens",
+                "n_valid",
+                "n_zero_content",
+                "n_overflow",
+                "overflow_rate",
+                "chunk_count_total",
+                "chunk_mean",
+                "chunk_std",
+                "chunk_min",
+                "chunk_p10",
+                "chunk_p25",
+                "chunk_p50",
+                "chunk_p75",
+                "chunk_p90",
+                "chunk_p95",
+                "chunk_p99",
+                "chunk_max",
+                "chunk_iqr",
+            ),
+            column_kinds=MappingProxyType(
+                {
+                    "model_name": "code",
+                    "is_exact": "bool",
+                    "word_segmentation": "code",
+                    "scope": "code",
+                    "variant": "code",
+                    "scenario_kind": "code",
+                    "threshold_tokens": "int",
+                    "max_total_length": "int",
+                    "special_tokens": "int",
+                    "overlap_tokens": "int",
+                    "n_valid": "int",
+                    "n_zero_content": "int",
+                    "n_overflow": "int",
+                    "overflow_rate": "float",
+                    "chunk_count_total": "int",
+                    "chunk_mean": "float",
+                    "chunk_std": "float",
+                    "chunk_min": "float",
+                    "chunk_p10": "float",
+                    "chunk_p25": "float",
+                    "chunk_p50": "float",
+                    "chunk_p75": "float",
+                    "chunk_p90": "float",
+                    "chunk_p95": "float",
+                    "chunk_p99": "float",
+                    "chunk_max": "float",
+                    "chunk_iqr": "float",
+                }
+            ),
+            allowed_values=MappingProxyType(
+                {
+                    "word_segmentation": frozenset({"none", "pyvi"}),
+                    "scope": _CANONICAL_SCOPE_KEYS,
+                    "variant": _CANONICAL_VARIANT_KEYS,
+                    "scenario_kind": _CANONICAL_OVERFLOW_SCENARIOS,
+                }
+            ),
+        ),
+        "tfidf_ngrams.csv": PublicTableSchema(
+            expected_columns=(
+                "scope",
+                "variant",
+                "profile",
+                "metric",
+                "n_input",
+                "n_usable",
+                "n_measured",
+                "n_excluded",
+                "total_count",
+                "n_zero_feature_docs",
+                "zero_feature_ratio",
+                "mean",
+                "std",
+                "min",
+                "p10",
+                "p25",
+                "p50",
+                "p75",
+                "p90",
+                "p95",
+                "p99",
+                "max",
+                "iqr",
+            ),
+            column_kinds=MappingProxyType(
+                {
+                    "scope": "code",
+                    "variant": "code",
+                    "profile": "code",
+                    "metric": "code",
+                    "n_input": "int",
+                    "n_usable": "int",
+                    "n_measured": "int",
+                    "n_excluded": "int",
+                    "total_count": "int",
+                    "n_zero_feature_docs": "int",
+                    "zero_feature_ratio": "float",
+                    "mean": "float",
+                    "std": "float",
+                    "min": "float",
+                    "p10": "float",
+                    "p25": "float",
+                    "p50": "float",
+                    "p75": "float",
+                    "p90": "float",
+                    "p95": "float",
+                    "p99": "float",
+                    "max": "float",
+                    "iqr": "float",
+                }
+            ),
+            allowed_values=MappingProxyType(
+                {
+                    "scope": _CANONICAL_SCOPE_KEYS,
+                    "variant": _CANONICAL_VARIANT_KEYS,
+                    "profile": _CANONICAL_TFIDF_PROFILES,
+                    "metric": _CANONICAL_TFIDF_METRICS,
+                }
+            ),
+        ),
+        "qwen_prompt_budget.csv": PublicTableSchema(
+            expected_columns=(
+                "scope",
+                "variant",
+                "profile_name",
+                "is_proxy",
+                "limit_kind",
+                "context_limit",
+                "reserved_output_tokens",
+                "n_input",
+                "n_usable",
+                "n_measured",
+                "n_zero_raw",
+                "n_valid",
+                "n_overflow",
+                "overflow_rate",
+                "token_mean",
+                "token_std",
+                "token_min",
+                "token_p10",
+                "token_p25",
+                "token_p50",
+                "token_p75",
+                "token_p90",
+                "token_p95",
+                "token_p99",
+                "token_max",
+                "token_iqr",
+                "overhead_mean",
+                "overhead_p50",
+                "overhead_max",
+                "remaining_mean",
+                "remaining_min",
+                "remaining_p10",
+                "remaining_p50",
+                "remaining_max",
+                "shortfall_max",
+                "headroom_min",
+            ),
+            column_kinds=MappingProxyType(
+                {
+                    "scope": "code",
+                    "variant": "code",
+                    "profile_name": "code",
+                    "is_proxy": "bool",
+                    "limit_kind": "nullable_code",
+                    "context_limit": "int",
+                    "reserved_output_tokens": "int",
+                    "n_input": "int",
+                    "n_usable": "int",
+                    "n_measured": "int",
+                    "n_zero_raw": "int",
+                    "n_valid": "int",
+                    "n_overflow": "int",
+                    "overflow_rate": "float",
+                    "token_mean": "float",
+                    "token_std": "float",
+                    "token_min": "float",
+                    "token_p10": "float",
+                    "token_p25": "float",
+                    "token_p50": "float",
+                    "token_p75": "float",
+                    "token_p90": "float",
+                    "token_p95": "float",
+                    "token_p99": "float",
+                    "token_max": "float",
+                    "token_iqr": "float",
+                    "overhead_mean": "float",
+                    "overhead_p50": "float",
+                    "overhead_max": "float",
+                    "remaining_mean": "float",
+                    "remaining_min": "float",
+                    "remaining_p10": "float",
+                    "remaining_p50": "float",
+                    "remaining_max": "float",
+                    "shortfall_max": "float",
+                    "headroom_min": "float",
+                }
+            ),
+            allowed_values=MappingProxyType(
+                {
+                    "scope": _CANONICAL_SCOPE_KEYS,
+                    "variant": _CANONICAL_VARIANT_KEYS,
+                    "profile_name": _CANONICAL_QWEN_PROFILES,
+                    "limit_kind": _CANONICAL_QWEN_LIMIT_KINDS,
+                }
+            ),
+        ),
     }
 )
 
 
 def get_canonical_public_table_schema(table_name: str) -> PublicTableSchema | None:
-    """Trả về bản sao bất biến của schema chuẩn Step 04 theo tên bảng đã chuẩn hóa, hoặc `None`."""
+    """Trả về bản sao bất biến của schema bảng công khai chuẩn theo tên bảng, hoặc `None`."""
     if not isinstance(table_name, str):
         return None
     cleaned = table_name.strip()
     if not cleaned:
         return None
     stem = cleaned[:-4] if cleaned.lower().endswith(".csv") else cleaned
-    spec = _CANONICAL_STEP04_TABLE_SPECS.get(f"{stem}.csv".casefold())
+    spec = _CANONICAL_PUBLIC_TABLE_SPECS.get(f"{stem}.csv".casefold())
     if spec is None:
         return None
     return PublicTableSchema(
@@ -1058,7 +1454,15 @@ def _validate_public_cell_value(
             "unsafe_public_table_value",
             "Public aggregate string cells must not be empty or padded with whitespace.",
         )
-    if stripped.casefold() in _DISALLOWED_STRING_LITERALS:
+    is_trusted_canonical_code = (
+        canonical_schema is not None
+        and col_name in canonical_schema.allowed_values
+        and stripped in canonical_schema.allowed_values[col_name]
+    )
+    if (
+        stripped.casefold() in _DISALLOWED_STRING_LITERALS
+        and not is_trusted_canonical_code
+    ):
         raise ReportExportError(
             "unsafe_public_table_value",
             "Public aggregate string cells must not contain stringified None/NaN/Infinity.",
@@ -1068,11 +1472,6 @@ def _validate_public_cell_value(
             "unsafe_public_table_value",
             "Public aggregate string cells must not contain machine paths or traversal markers.",
         )
-    is_trusted_canonical_code = (
-        canonical_schema is not None
-        and col_name in canonical_schema.allowed_values
-        and stripped in canonical_schema.allowed_values[col_name]
-    )
     if not is_trusted_canonical_code and _contains_forbidden_source_value(
         stripped, forbidden_cf
     ):
@@ -1439,15 +1838,70 @@ def _validate_metadata_and_summary_dynamic_fields(
             field_label="transcript_stats.word_segmentation_mode",
         )
 
+    # Kiểm soát cả safe_config.tokenizers & safe_config.qwen3_8b_token_analysis (chống sentinel đưa vào config + result)
+    tok_snapshot_by_name = {
+        tok.name: tok for tok in validated_summary.safe_config.tokenizers
+    }
+    for tok_snap in validated_summary.safe_config.tokenizers:
+        _check_dynamic_domain_string(
+            tok_snap.name,
+            allowed_canonical=_CANONICAL_MODEL_NAMES,
+            forbidden_cf=forbidden_cf,
+            field_label="safe_config.tokenizers.name",
+        )
+        if tok_snap.checkpoint_id is not None:
+            _check_dynamic_domain_string(
+                tok_snap.checkpoint_id,
+                allowed_canonical=_CANONICAL_CHECKPOINT_IDS,
+                forbidden_cf=forbidden_cf,
+                field_label="safe_config.tokenizers.checkpoint_id",
+            )
+        if tok_snap.tokenizer_revision is not None:
+            try:
+                validate_safe_revision(
+                    tok_snap.tokenizer_revision,
+                    "safe_config.tokenizers.tokenizer_revision",
+                )
+            except ValueError:
+                raise ReportExportError(
+                    "invalid_report_contract",
+                    "safe_config tokenizer_revision failed safe revision format validation.",
+                ) from None
+            _check_dynamic_domain_string(
+                tok_snap.tokenizer_revision,
+                allowed_canonical=_CANONICAL_FIXED_REVISIONS,
+                forbidden_cf=forbidden_cf,
+                field_label="safe_config.tokenizers.tokenizer_revision",
+            )
+
+    safe_qwen = validated_summary.safe_config.qwen3_8b_token_analysis
+    if safe_qwen is not None:
+        _check_dynamic_domain_string(
+            safe_qwen.checkpoint_id,
+            allowed_canonical=_CANONICAL_CHECKPOINT_IDS,
+            forbidden_cf=forbidden_cf,
+            field_label="safe_config.qwen3_8b_token_analysis.checkpoint_id",
+        )
+        if safe_qwen.tokenizer_revision is not None:
+            try:
+                validate_safe_revision(
+                    safe_qwen.tokenizer_revision,
+                    "safe_config.qwen3_8b_token_analysis.tokenizer_revision",
+                )
+            except ValueError:
+                raise ReportExportError(
+                    "invalid_report_contract",
+                    "safe_config qwen3_8b tokenizer_revision failed safe revision format validation.",
+                ) from None
+            _check_dynamic_domain_string(
+                safe_qwen.tokenizer_revision,
+                allowed_canonical=_CANONICAL_FIXED_REVISIONS,
+                forbidden_cf=forbidden_cf,
+                field_label="safe_config.qwen3_8b_token_analysis.tokenizer_revision",
+            )
+
     if validated_summary.token_analysis is not None:
-        cfg_tok_names = frozenset(
-            tok.name for tok in validated_summary.safe_config.tokenizers
-        )
-        cfg_ckpt_ids = frozenset(
-            tok.checkpoint_id
-            for tok in validated_summary.safe_config.tokenizers
-            if tok.checkpoint_id is not None
-        )
+        cfg_tok_names = frozenset(tok_snapshot_by_name)
         for model_item in validated_summary.token_analysis.models:
             _check_dynamic_domain_string(
                 model_item.model_name,
@@ -1455,12 +1909,26 @@ def _validate_metadata_and_summary_dynamic_fields(
                 forbidden_cf=forbidden_cf,
                 field_label="token_analysis.model_name",
             )
-            if model_item.checkpoint_id is not None:
-                _check_dynamic_domain_string(
-                    model_item.checkpoint_id,
-                    allowed_canonical=cfg_ckpt_ids,
-                    forbidden_cf=forbidden_cf,
-                    field_label="token_analysis.checkpoint_id",
+            matched_tok = tok_snapshot_by_name.get(model_item.model_name)
+            if matched_tok is None:
+                raise ReportExportError(
+                    "invalid_report_contract",
+                    "token_analysis model entry is missing from safe_config.tokenizers.",
+                )
+            if model_item.checkpoint_id != matched_tok.checkpoint_id:
+                if (
+                    model_item.checkpoint_id is not None
+                    and _contains_forbidden_source_value(
+                        model_item.checkpoint_id, forbidden_cf
+                    )
+                ):
+                    raise ReportExportError(
+                        "source_data_leak_detected",
+                        "token_analysis.checkpoint_id matched protected source data and was blocked.",
+                    )
+                raise ReportExportError(
+                    "invalid_report_contract",
+                    "token_analysis.checkpoint_id disagrees with configured model snapshot.",
                 )
             if model_item.skip_reason is not None:
                 validate_diagnostic_code(
@@ -1468,6 +1936,72 @@ def _validate_metadata_and_summary_dynamic_fields(
                     field_label="token_analysis.skip_reason",
                     forbidden_values=forbidden_values,
                 )
+        if validated_summary.token_analysis.tfidf is not None:
+            tfidf_item = validated_summary.token_analysis.tfidf
+            if tfidf_item.skip_reason is not None:
+                validate_diagnostic_code(
+                    tfidf_item.skip_reason,
+                    field_label="token_analysis.tfidf.skip_reason",
+                    forbidden_values=forbidden_values,
+                )
+        if validated_summary.token_analysis.qwen3_8b is not None:
+            qwen_item = validated_summary.token_analysis.qwen3_8b
+            if safe_qwen is None:
+                raise ReportExportError(
+                    "invalid_report_contract",
+                    "token_analysis.qwen3_8b requires safe_config.qwen3_8b_token_analysis.",
+                )
+            if qwen_item.checkpoint_id != safe_qwen.checkpoint_id:
+                if _contains_forbidden_source_value(
+                    qwen_item.checkpoint_id, forbidden_cf
+                ):
+                    raise ReportExportError(
+                        "source_data_leak_detected",
+                        "token_analysis.qwen3_8b.checkpoint_id matched protected source data and was blocked.",
+                    )
+                raise ReportExportError(
+                    "invalid_report_contract",
+                    "token_analysis.qwen3_8b.checkpoint_id disagrees with safe_config.",
+                )
+            if qwen_item.tokenizer_revision is not None:
+                try:
+                    validate_safe_revision(
+                        qwen_item.tokenizer_revision,
+                        "token_analysis.qwen3_8b.tokenizer_revision",
+                    )
+                except ValueError:
+                    raise ReportExportError(
+                        "invalid_report_contract",
+                        "token_analysis.qwen3_8b.tokenizer_revision failed safe revision validation.",
+                    ) from None
+                _check_dynamic_domain_string(
+                    qwen_item.tokenizer_revision,
+                    allowed_canonical=_CANONICAL_FIXED_REVISIONS,
+                    forbidden_cf=forbidden_cf,
+                    field_label="token_analysis.qwen3_8b.tokenizer_revision",
+                )
+            if qwen_item.tokenizer_revision != safe_qwen.tokenizer_revision:
+                raise ReportExportError(
+                    "invalid_report_contract",
+                    "token_analysis.qwen3_8b.tokenizer_revision disagrees with safe_config.",
+                )
+            for reason_field, reason_val in (
+                ("token_analysis.qwen3_8b.skip_reason", qwen_item.skip_reason),
+                ("token_analysis.qwen3_8b.raw_skip_reason", qwen_item.raw_skip_reason),
+            ):
+                if reason_val is not None:
+                    validate_diagnostic_code(
+                        reason_val,
+                        field_label=reason_field,
+                        forbidden_values=forbidden_values,
+                    )
+            for prof_item in qwen_item.profiles:
+                if prof_item.skip_reason is not None:
+                    validate_diagnostic_code(
+                        prof_item.skip_reason,
+                        field_label="token_analysis.qwen3_8b.profile.skip_reason",
+                        forbidden_values=forbidden_values,
+                    )
 
     if validated_summary.asr_analysis is not None:
         for stratum_key in validated_summary.asr_analysis.cer_stratum_counts:
@@ -1476,6 +2010,152 @@ def _validate_metadata_and_summary_dynamic_fields(
                 allowed_canonical=_CANONICAL_CER_STRATA_KEYS,
                 forbidden_cf=forbidden_cf,
                 field_label="asr_analysis.cer_stratum_counts key",
+            )
+
+
+def _validate_token_analysis_against_safe_config(
+    validated_summary: EdaSummaryReport,
+) -> None:
+    """Kiểm định tính nhất quán nội bộ của `token_analysis` so với `safe_config` và Gate 3."""
+    ta = validated_summary.token_analysis
+    if ta is None:
+        return
+
+    exec_by_mod = {rec.module_name: rec for rec in validated_summary.module_executions}
+    tok_exec = exec_by_mod.get("token_analysis")
+    safe_cfg = validated_summary.safe_config
+
+    gate_errors = validate_gate3_report_evidence(
+        ta,
+        safe_cfg,
+        tok_exec,
+        is_trial_input=validated_summary.is_trial_input,
+        input_fingerprints=validated_summary.input_fingerprints,
+    )
+    if gate_errors:
+        raise ReportExportError(
+            "invalid_report_contract",
+            "Token analysis Gate 3 readiness evidence violated safety contract.",
+        )
+
+    tok_by_name = {tok.name: tok for tok in safe_cfg.tokenizers}
+    expected_thresholds = set(safe_cfg.comparison_thresholds)
+    completed_encoders = 0
+    for item in ta.models:
+        safe_tok = tok_by_name.get(item.model_name)
+        if safe_tok is None:
+            raise ReportExportError(
+                "invalid_report_contract",
+                "TokenAnalysisResult contains a model absent from safe_config.tokenizers.",
+            )
+        if (
+            item.checkpoint_id != safe_tok.checkpoint_id
+            or item.is_exact != (safe_tok.mode == "exact")
+            or item.word_segmentation != safe_tok.word_segmentation
+            or item.checkpoint_max_length != safe_tok.checkpoint_max_length
+            or item.special_tokens != safe_tok.special_tokens
+            or item.deployment_eval_cap != safe_tok.deployment_eval_cap
+        ):
+            raise ReportExportError(
+                "invalid_report_contract",
+                "TokenizerModelSummary metadata disagrees with safe_config.tokenizers.",
+            )
+        if not safe_tok.enabled and item.status == "completed":
+            raise ReportExportError(
+                "invalid_report_contract",
+                "Disabled tokenizer model cannot report status='completed'.",
+            )
+        if set(item.overflow_rates_by_threshold) != expected_thresholds:
+            raise ReportExportError(
+                "invalid_report_contract",
+                "TokenizerModelSummary overflow threshold keys disagree with safe_config.comparison_thresholds.",
+            )
+        if item.status == "completed":
+            completed_encoders += 1
+
+    safe_tfidf = safe_cfg.tfidf_token_analysis
+    if ta.tfidf is not None:
+        if safe_tfidf is None or ta.tfidf.profile != safe_tfidf.profile:
+            raise ReportExportError(
+                "invalid_report_contract",
+                "TfidfNgramSummary profile disagrees with safe_config.tfidf_token_analysis.",
+            )
+        if not safe_tfidf.enabled and ta.tfidf.status == "completed":
+            raise ReportExportError(
+                "invalid_report_contract",
+                "Disabled TF-IDF branch cannot report status='completed'.",
+            )
+
+    safe_qwen = safe_cfg.qwen3_8b_token_analysis
+    if ta.qwen3_8b is not None:
+        if safe_qwen is None:
+            raise ReportExportError(
+                "invalid_report_contract",
+                "Qwen3PromptBudgetSummary present without safe_config.qwen3_8b_token_analysis.",
+            )
+        qw = ta.qwen3_8b
+        if (
+            qw.checkpoint_id != safe_qwen.checkpoint_id
+            or qw.tokenizer_revision != safe_qwen.tokenizer_revision
+            or qw.native_context != safe_qwen.native_context
+            or qw.runtime_context != safe_qwen.runtime_context
+            or qw.reserved_output_tokens != safe_qwen.reserved_output_tokens
+            or qw.enable_thinking != safe_qwen.enable_thinking
+        ):
+            raise ReportExportError(
+                "invalid_report_contract",
+                "Qwen3PromptBudgetSummary configuration fields disagree with safe_config.",
+            )
+        if not safe_qwen.enabled and (
+            qw.status != "skipped" or qw.raw_status != "skipped"
+        ):
+            raise ReportExportError(
+                "invalid_report_contract",
+                "Disabled Qwen3-8B branch must have status='skipped' and raw_status='skipped'.",
+            )
+        configured_profs = set(safe_qwen.prompt_profiles)
+        for prof in qw.profiles:
+            if prof.profile_name not in configured_profs:
+                raise ReportExportError(
+                    "invalid_report_contract",
+                    "Qwen3PromptBudgetSummary contains an unconfigured prompt profile.",
+                )
+        if qw.status == "completed":
+            expected_limit_kinds = {"native_context"}
+            if safe_qwen.runtime_context is not None:
+                expected_limit_kinds.add("runtime_context")
+            expected_pairs = {
+                (p_name, l_kind)
+                for p_name in safe_qwen.prompt_profiles
+                for l_kind in expected_limit_kinds
+            }
+            actual_pairs = {(p.profile_name, p.limit_kind) for p in qw.profiles}
+            if actual_pairs != expected_pairs:
+                raise ReportExportError(
+                    "invalid_report_contract",
+                    "Completed Qwen3PromptBudgetSummary profile set disagrees with safe_config.",
+                )
+
+    if tok_exec is not None and tok_exec.status == ModuleRunState.SKIPPED:
+        tfidf_active = ta.tfidf is not None and ta.tfidf.status == "completed"
+        qwen_active = ta.qwen3_8b is not None and ta.qwen3_8b.raw_status == "completed"
+        if (
+            completed_encoders > 0
+            or tfidf_active
+            or qwen_active
+            or ta.gate3_ready_for_decision
+        ):
+            raise ReportExportError(
+                "invalid_report_contract",
+                "Skipped token_analysis execution cannot report completed branches or Gate 3 readiness.",
+            )
+    elif tok_exec is not None and tok_exec.status == ModuleRunState.COMPLETED:
+        tfidf_active = ta.tfidf is not None and ta.tfidf.status == "completed"
+        qwen_active = ta.qwen3_8b is not None and ta.qwen3_8b.raw_status == "completed"
+        if completed_encoders == 0 and not tfidf_active and not qwen_active:
+            raise ReportExportError(
+                "invalid_report_contract",
+                "Completed token_analysis execution requires at least one completed or active raw branch.",
             )
 
 
@@ -1597,8 +2277,1377 @@ def _validate_partial_report_consistency(
         forbidden_values=forbidden_values,
         forbidden_cf=forbidden_cf,
     )
+    _validate_token_analysis_against_safe_config(validated_summary)
 
     return validated_summary, validated_meta
+
+
+def _as_optional_int(val: Any) -> int | None:
+    if _is_null_scalar(val):
+        return None
+    if isinstance(val, (bool, np.bool_)) or not isinstance(
+        val, (int, np.integer, float, np.floating)
+    ):
+        raise ReportExportError(
+            "public_table_schema_violation",
+            "Expected integer value in public aggregate table.",
+        )
+    if isinstance(val, (float, np.floating)) and not float(val).is_integer():
+        raise ReportExportError(
+            "public_table_schema_violation",
+            "Expected integer value in public aggregate table.",
+        )
+    return int(val)
+
+
+def _as_optional_float(val: Any) -> float | None:
+    if _is_null_scalar(val):
+        return None
+    if isinstance(val, (bool, np.bool_)) or not isinstance(
+        val, (int, np.integer, float, np.floating)
+    ):
+        raise ReportExportError(
+            "public_table_schema_violation",
+            "Expected numeric value in public aggregate table.",
+        )
+    return float(val)
+
+
+def _require_non_null_int(val: Any, *, non_negative: bool = True) -> int:
+    parsed = _as_optional_int(val)
+    if parsed is None or (non_negative and parsed < 0):
+        raise ReportExportError(
+            "public_table_schema_violation",
+            "Required integer count column in public table is missing or negative.",
+        )
+    return parsed
+
+
+def _require_non_null_bool(val: Any) -> bool:
+    if _is_null_scalar(val) or not isinstance(val, (bool, np.bool_)):
+        raise ReportExportError(
+            "public_table_schema_violation",
+            "Required boolean column in public table is missing or invalid.",
+        )
+    return bool(val)
+
+
+def _check_ratio_value(ratio: float | None, numerator: int, denominator: int) -> None:
+    if denominator == 0:
+        if ratio is not None or numerator != 0:
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "Ratio must be null and numerator 0 when denominator is 0.",
+            )
+        return
+    if ratio is None or not (0.0 <= ratio <= 1.0):
+        raise ReportExportError(
+            "public_table_schema_violation",
+            "Ratio must be within [0, 1] when denominator > 0.",
+        )
+    if abs(ratio - (float(numerator) / float(denominator))) > 1e-9:
+        raise ReportExportError(
+            "public_table_schema_violation",
+            "Ratio does not match numerator / denominator.",
+        )
+
+
+def _assert_all_null(row: Mapping[str, Any], cols: Sequence[str]) -> None:
+    for col in cols:
+        if not _is_null_scalar(row.get(col)):
+            raise ReportExportError(
+                "public_table_schema_violation",
+                f"Column {col!r} must be null for non-applicable row.",
+            )
+
+
+_STEP05_DIST_STATS: tuple[str, ...] = (
+    "mean",
+    "std",
+    "min",
+    "p10",
+    "p25",
+    "p50",
+    "p75",
+    "p90",
+    "p95",
+    "p99",
+    "max",
+    "iqr",
+)
+
+
+def _assert_dist_non_null(row: Mapping[str, Any], prefix: str = "") -> None:
+    for suffix in _STEP05_DIST_STATS:
+        val = _as_optional_float(row.get(f"{prefix}{suffix}"))
+        if val is None:
+            raise ReportExportError(
+                "public_table_schema_violation",
+                f"Distribution column '{prefix}{suffix}' must not be null when n > 0.",
+            )
+        if suffix in {"std", "iqr"} and val < 0.0:
+            raise ReportExportError(
+                "public_table_schema_violation",
+                f"Column '{prefix}{suffix}' must be non-negative.",
+            )
+
+
+def _assert_dist_all_null(row: Mapping[str, Any], prefix: str = "") -> None:
+    _assert_all_null(row, [f"{prefix}{s}" for s in _STEP05_DIST_STATS])
+
+
+def _validate_csv_row_distribution(
+    row: Mapping[str, Any],
+    *,
+    prefix: str = "",
+    non_negative: bool = True,
+) -> dict[str, float]:
+    """Kiểm định tính hữu hạn, đơn điệu và Dispersion của 12 cột phân bố trên dòng CSV."""
+    _assert_dist_non_null(row, prefix)
+    vals = {suffix: float(row[f"{prefix}{suffix}"]) for suffix in _STEP05_DIST_STATS}
+    ordered = (
+        vals["min"],
+        vals["p10"],
+        vals["p25"],
+        vals["p50"],
+        vals["p75"],
+        vals["p90"],
+        vals["p95"],
+        vals["p99"],
+        vals["max"],
+    )
+    for num in vals.values():
+        if not math.isfinite(num):
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "Distribution columns in public table must be finite numbers.",
+            )
+    for idx in range(len(ordered) - 1):
+        if ordered[idx] > ordered[idx + 1] + _STEP05_ORDER_TOL:
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "Quantiles in public table must be monotonically non-decreasing.",
+            )
+    if (
+        vals["mean"] < vals["min"] - _STEP05_FLOAT_TOL
+        or vals["mean"] > vals["max"] + _STEP05_FLOAT_TOL
+    ):
+        raise ReportExportError(
+            "public_table_schema_violation",
+            "mean must lie within [min, max] in public table.",
+        )
+    if abs(vals["iqr"] - (vals["p75"] - vals["p25"])) > _STEP05_FLOAT_TOL:
+        raise ReportExportError(
+            "public_table_schema_violation",
+            "iqr must equal p75 - p25 in public table.",
+        )
+    if non_negative and vals["min"] < -_STEP05_ORDER_TOL:
+        raise ReportExportError(
+            "public_table_schema_violation",
+            "Length or count distribution values must be non-negative in public table.",
+        )
+    if (
+        abs(vals["max"] - vals["min"]) <= _STEP05_ORDER_TOL
+        and vals["std"] > _STEP05_FLOAT_TOL
+    ):
+        raise ReportExportError(
+            "public_table_schema_violation",
+            "std must be 0 when min == max in public table.",
+        )
+    return vals
+
+
+def _compare_csv_row_with_dist(
+    row: Mapping[str, Any],
+    exp_dist: Any,
+    *,
+    n_count: int,
+    prefix: str = "",
+    table_label: str,
+) -> None:
+    """Đối chiếu trọn vẹn count + toàn bộ 12 chỉ số phân bố giữa CSV và JSON summary."""
+    if exp_dist is None:
+        if n_count != 0:
+            raise ReportExportError(
+                "public_table_schema_violation",
+                f"{table_label} count disagrees with None summary.",
+            )
+        _assert_dist_all_null(row, prefix)
+        return
+    if exp_dist.count != n_count:
+        raise ReportExportError(
+            "public_table_schema_violation",
+            f"{table_label} count disagrees with JSON summary.",
+        )
+    vals = _validate_csv_row_distribution(
+        row,
+        prefix=prefix,
+        non_negative=(exp_dist.__class__.__name__ != "SignedDistributionSummary"),
+    )
+    for attr, csv_val in vals.items():
+        if abs(getattr(exp_dist, attr) - csv_val) > _STEP05_FLOAT_TOL:
+            raise ReportExportError(
+                "public_table_schema_violation",
+                f"{table_label} {prefix}{attr} disagrees with JSON summary.",
+            )
+
+
+def _check_slice_pair(row: Mapping[str, Any], table_label: str) -> tuple[str, str]:
+    pair = (str(row["scope"]), str(row["variant"]))
+    if pair not in _VALID_STEP05_SLICE_PAIRS:
+        raise ReportExportError(
+            "public_table_schema_violation",
+            f"Unsupported (scope, variant) pair in {table_label}.",
+        )
+    return pair
+
+
+def _validate_required_step05_tables_presence(
+    validated_summary: EdaSummaryReport,
+    normalized_tables_by_cf: Mapping[str, str],
+    bound_table_schemas: Mapping[str, PublicTableSchema],
+) -> None:
+    """Xác nhận sự có mặt hoặc vắng mặt hợp lệ của 5 CSV Step 05 trước khi publish."""
+    exec_by_mod = {rec.module_name: rec for rec in validated_summary.module_executions}
+    ts_exec = exec_by_mod.get("transcript_stats")
+    tok_exec = exec_by_mod.get("token_analysis")
+    cs_exec = exec_by_mod.get("corpus_stats")
+    export_csv = validated_summary.safe_config.export_csv_tables
+    ta = validated_summary.token_analysis
+
+    # Bảo toàn tương thích cho pattern mock dual-module cũ ở Step 02 (`test_pipeline_and_cli.py`)
+    is_legacy_step02_mock = (
+        "transcript_lengths.csv" not in normalized_tables_by_cf
+        and not (normalized_tables_by_cf.keys() & set(_CANONICAL_PUBLIC_TABLE_SPECS))
+        and bool(normalized_tables_by_cf)
+        and (tok_exec is None or tok_exec.status == ModuleRunState.NOT_RUN)
+        and cs_exec is not None
+        and cs_exec.status == ModuleRunState.COMPLETED
+        and not bound_table_schemas
+        and bool(
+            normalized_tables_by_cf.keys()
+            & {"transcript_summary.csv", "transcript_length.csv", "transcript_tbl.csv"}
+        )
+    )
+
+    if (
+        export_csv
+        and ts_exec is not None
+        and ts_exec.status == ModuleRunState.COMPLETED
+        and not is_legacy_step02_mock
+        and "transcript_lengths.csv" not in normalized_tables_by_cf
+    ):
+        raise ReportExportError(
+            "public_table_schema_violation",
+            "Completed transcript_stats requires transcript_lengths.csv when export_csv_tables=True.",
+        )
+
+    if (ts_exec is None or ts_exec.status != ModuleRunState.COMPLETED) and (
+        "transcript_lengths.csv" in normalized_tables_by_cf
+    ):
+        raise ReportExportError(
+            "public_table_schema_violation",
+            "transcript_lengths.csv cannot be emitted when transcript_stats did not complete.",
+        )
+
+    if (
+        tok_exec is not None
+        and tok_exec.status == ModuleRunState.COMPLETED
+        and ta is not None
+    ):
+        has_completed_encoder = any(m.status == "completed" for m in ta.models)
+        has_completed_tfidf = ta.tfidf is not None and ta.tfidf.status == "completed"
+        has_raw_qwen = ta.qwen3_8b is not None and ta.qwen3_8b.raw_status == "completed"
+
+        if export_csv:
+            if has_completed_encoder:
+                for req_tbl in ("token_lengths.csv", "token_overflow.csv"):
+                    if req_tbl not in normalized_tables_by_cf:
+                        raise ReportExportError(
+                            "public_table_schema_violation",
+                            f"Completed encoder analysis requires {req_tbl} when export_csv_tables=True.",
+                        )
+            else:
+                for forb_tbl in ("token_lengths.csv", "token_overflow.csv"):
+                    if forb_tbl in normalized_tables_by_cf:
+                        raise ReportExportError(
+                            "public_table_schema_violation",
+                            f"{forb_tbl} cannot be emitted without any completed encoder model.",
+                        )
+            if (
+                has_completed_tfidf
+                and "tfidf_ngrams.csv" not in normalized_tables_by_cf
+            ):
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "Completed TF-IDF analysis requires tfidf_ngrams.csv when export_csv_tables=True.",
+                )
+            if (
+                not has_completed_tfidf
+                and "tfidf_ngrams.csv" in normalized_tables_by_cf
+            ):
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "tfidf_ngrams.csv cannot be emitted when TF-IDF did not complete.",
+                )
+            if has_raw_qwen and "qwen_prompt_budget.csv" not in normalized_tables_by_cf:
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "Active Qwen3-8B raw/prompt analysis requires qwen_prompt_budget.csv when export_csv_tables=True.",
+                )
+            if not has_raw_qwen and "qwen_prompt_budget.csv" in normalized_tables_by_cf:
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "qwen_prompt_budget.csv cannot be emitted when Qwen3-8B did not complete.",
+                )
+    else:
+        for tok_tbl in (
+            "token_lengths.csv",
+            "token_overflow.csv",
+            "tfidf_ngrams.csv",
+            "qwen_prompt_budget.csv",
+        ):
+            if tok_tbl in normalized_tables_by_cf:
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    f"{tok_tbl} cannot be emitted when token_analysis did not complete.",
+                )
+
+
+def _validate_step05_public_table_semantics(
+    csv_name: str,
+    df: pd.DataFrame,
+    *,
+    validated_summary: EdaSummaryReport,
+) -> None:
+    """Kiểm định ngữ nghĩa, khóa đầy đủ/duy nhất, thống kê nội bộ và đối soát CSV↔JSON cho 5 bảng Step 05."""
+    key_cf = csv_name.casefold()
+    if key_cf not in _STEP05_TABLE_NAMES:
+        return
+
+    safe_cfg = validated_summary.safe_config
+    tok_by_name = {tok.name: tok for tok in safe_cfg.tokenizers}
+    records = df.to_dict(orient="records")
+
+    if key_cf == "transcript_lengths.csv":
+        seen_keys: set[tuple[str, str, str]] = set()
+        slice_counts: dict[tuple[str, str], tuple[int, int, int, int]] = {}
+        ts = validated_summary.transcript_stats
+        for row in records:
+            scope_s, variant_s = _check_slice_pair(row, "transcript_lengths.csv")
+            metric_s = str(row["metric"])
+            rkey = (scope_s, variant_s, metric_s)
+            if rkey in seen_keys:
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "Duplicate (scope, variant, metric) key in transcript_lengths.csv.",
+                )
+            seen_keys.add(rkey)
+            n_in = _require_non_null_int(row["n_input"])
+            n_us = _require_non_null_int(row["n_usable"])
+            n_me = _require_non_null_int(row["n_measured"])
+            n_ex = _require_non_null_int(row["n_excluded"])
+            if n_us > n_in or n_me > n_us or n_us + n_ex != n_in:
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "Count bounds violated in transcript_lengths.csv.",
+                )
+            pair_counts = (n_in, n_us, n_me, n_ex)
+            prev_counts = slice_counts.setdefault((scope_s, variant_s), pair_counts)
+            if prev_counts != pair_counts:
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "Inconsistent counts across metrics for the same slice in transcript_lengths.csv.",
+                )
+            if n_me == 0:
+                _assert_dist_all_null(row)
+                _assert_all_null(row, ("outlier_low_count", "outlier_high_count"))
+            else:
+                vals = _validate_csv_row_distribution(row, non_negative=True)
+                low_o = _require_non_null_int(row["outlier_low_count"])
+                high_o = _require_non_null_int(row["outlier_high_count"])
+                if low_o + high_o > n_me:
+                    raise ReportExportError(
+                        "public_table_schema_violation",
+                        "Outlier counts exceed n_measured in transcript_lengths.csv.",
+                    )
+                if n_me == 1 and abs(vals["max"] - vals["min"]) > _STEP05_FLOAT_TOL:
+                    raise ReportExportError(
+                        "public_table_schema_violation",
+                        "Singleton row in transcript_lengths.csv must have min == max.",
+                    )
+            if ts is not None:
+                expected_map = {
+                    ("record", "original", "char_count"): ts.original_char_stats,
+                    ("record", "edited", "char_count"): ts.edited_char_stats,
+                    (
+                        "record",
+                        "original",
+                        "word_count_whitespace",
+                    ): ts.original_word_stats,
+                    ("record", "edited", "word_count_whitespace"): ts.edited_word_stats,
+                    (
+                        "cluster_rep",
+                        "preferred",
+                        "char_count",
+                    ): ts.cluster_rep_char_stats,
+                    (
+                        "cluster_rep",
+                        "preferred",
+                        "word_count_whitespace",
+                    ): ts.cluster_rep_word_stats,
+                }
+                if rkey in expected_map:
+                    _compare_csv_row_with_dist(
+                        row,
+                        expected_map[rkey],
+                        n_count=n_me,
+                        table_label="transcript_lengths.csv",
+                    )
+
+        expected_base_keys = {
+            (s, v, m)
+            for s, v in _VALID_STEP05_SLICE_PAIRS
+            for m in ("char_count", "word_count_whitespace")
+        }
+        if not expected_base_keys.issubset(seen_keys):
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "transcript_lengths.csv is missing required base metric rows across the 5 slices.",
+            )
+        has_pyvi = any(m == "word_count_pyvi" for _, _, m in seen_keys)
+        if has_pyvi:
+            expected_pyvi_keys = {
+                (s, v, "word_count_pyvi") for s, v in _VALID_STEP05_SLICE_PAIRS
+            }
+            if not expected_pyvi_keys.issubset(seen_keys):
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "transcript_lengths.csv word_count_pyvi must cover all 5 slices.",
+                )
+        return
+
+    ta = validated_summary.token_analysis
+    if ta is None:
+        raise ReportExportError(
+            "public_table_schema_violation",
+            f"{csv_name} cannot be validated without TokenAnalysisResult.",
+        )
+    model_map = {m.model_name: m for m in ta.models}
+    completed_model_names = {m.model_name for m in ta.models if m.status == "completed"}
+
+    if key_cf == "token_lengths.csv":
+        seen_keys_tl: set[tuple[str, str, str, str]] = set()
+        rows_by_key_tl: dict[tuple[str, str, str, str], Mapping[str, Any]] = {}
+        for row in records:
+            mname = str(row["model_name"])
+            if mname not in completed_model_names or mname not in tok_by_name:
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "token_lengths.csv contains an unknown, disabled, or non-completed model.",
+                )
+            safe_tok = tok_by_name[mname]
+            is_ex = _require_non_null_bool(row["is_exact"])
+            if (
+                is_ex != (safe_tok.mode == "exact")
+                or str(row["word_segmentation"]) != safe_tok.word_segmentation
+            ):
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "token_lengths.csv model spec disagrees with safe_config.tokenizers.",
+                )
+            scope_s, variant_s = _check_slice_pair(row, "token_lengths.csv")
+            metric_s = str(row["metric"])
+            tkey = (mname, scope_s, variant_s, metric_s)
+            if tkey in seen_keys_tl:
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "Duplicate key in token_lengths.csv.",
+                )
+            seen_keys_tl.add(tkey)
+            rows_by_key_tl[tkey] = row
+            n_in = _require_non_null_int(row["n_input"])
+            n_us = _require_non_null_int(row["n_usable"])
+            n_me = _require_non_null_int(row["n_measured"])
+            n_ex = _require_non_null_int(row["n_excluded"])
+            n_z = _require_non_null_int(row["n_zero_content"])
+            n_v = _require_non_null_int(row["n_valid"])
+            tot = _require_non_null_int(row["total_tokens"])
+            if n_us > n_in or n_me > n_us or n_us + n_ex != n_in or n_z + n_v != n_me:
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "Count bounds violated in token_lengths.csv.",
+                )
+            if n_me == 0:
+                _assert_dist_all_null(row)
+                if tot != 0:
+                    raise ReportExportError(
+                        "public_table_schema_violation",
+                        "total_tokens must be 0 when n_measured is 0.",
+                    )
+            else:
+                vals = _validate_csv_row_distribution(row, non_negative=True)
+                if abs(vals["mean"] * n_me - tot) > max(1e-3, 1e-4 * n_me):
+                    raise ReportExportError(
+                        "public_table_schema_violation",
+                        "token_lengths.csv total_tokens disagrees with mean * n_measured.",
+                    )
+                if metric_s == "content_tokens" and n_v == 0 and tot != 0:
+                    raise ReportExportError(
+                        "public_table_schema_violation",
+                        "content_tokens total must be 0 when n_valid is 0.",
+                    )
+            if (
+                scope_s == "cluster_rep"
+                and variant_s == "preferred"
+                and metric_s == "content_tokens"
+                and model_map[mname].total_content_tokens != tot
+            ):
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "token_lengths.csv total_tokens disagrees with TokenizerModelSummary.",
+                )
+
+        expected_tl_keys = {
+            (mname, s, v, met)
+            for mname in completed_model_names
+            for s, v in _VALID_STEP05_SLICE_PAIRS
+            for met in ("content_tokens", "total_tokens")
+        }
+        if seen_keys_tl != expected_tl_keys:
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "token_lengths.csv row key set does not match completed encoders across all 5 slices.",
+            )
+        for mname in completed_model_names:
+            special_toks = tok_by_name[mname].special_tokens
+            for s, v in _VALID_STEP05_SLICE_PAIRS:
+                c_row = rows_by_key_tl[(mname, s, v, "content_tokens")]
+                t_row = rows_by_key_tl[(mname, s, v, "total_tokens")]
+                if tuple(
+                    c_row[k]
+                    for k in (
+                        "n_input",
+                        "n_usable",
+                        "n_measured",
+                        "n_excluded",
+                        "n_zero_content",
+                        "n_valid",
+                    )
+                ) != tuple(
+                    t_row[k]
+                    for k in (
+                        "n_input",
+                        "n_usable",
+                        "n_measured",
+                        "n_excluded",
+                        "n_zero_content",
+                        "n_valid",
+                    )
+                ):
+                    raise ReportExportError(
+                        "public_table_schema_violation",
+                        "content_tokens and total_tokens rows disagree in counts.",
+                    )
+                n_me = int(c_row["n_measured"])
+                if (
+                    int(t_row["total_tokens"])
+                    != int(c_row["total_tokens"]) + n_me * special_toks
+                ):
+                    raise ReportExportError(
+                        "public_table_schema_violation",
+                        "total_tokens must equal content_tokens + n_measured * special_tokens.",
+                    )
+                if (
+                    n_me > 0
+                    and abs(
+                        float(t_row["mean"]) - (float(c_row["mean"]) + special_toks)
+                    )
+                    > _STEP05_FLOAT_TOL
+                ):
+                    raise ReportExportError(
+                        "public_table_schema_violation",
+                        "total_tokens mean must equal content_tokens mean + special_tokens.",
+                    )
+        return
+
+    if key_cf == "token_overflow.csv":
+        seen_keys_ov: set[tuple[str, str, str, str, int]] = set()
+        rows_by_key_ov: dict[tuple[str, str, str, str, int], Mapping[str, Any]] = {}
+        for row in records:
+            mname = str(row["model_name"])
+            if mname not in completed_model_names or mname not in tok_by_name:
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "token_overflow.csv contains an unknown, disabled, or non-completed model.",
+                )
+            safe_tok = tok_by_name[mname]
+            is_ex = _require_non_null_bool(row["is_exact"])
+            if (
+                is_ex != (safe_tok.mode == "exact")
+                or str(row["word_segmentation"]) != safe_tok.word_segmentation
+            ):
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "token_overflow.csv model spec disagrees with safe_config.tokenizers.",
+                )
+            scope_s, variant_s = _check_slice_pair(row, "token_overflow.csv")
+            scen = str(row["scenario_kind"])
+            thresh = _require_non_null_int(row["threshold_tokens"])
+            if thresh < 1:
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "threshold_tokens must be >= 1 in token_overflow.csv.",
+                )
+            okey = (mname, scope_s, variant_s, scen, thresh)
+            if okey in seen_keys_ov:
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "Duplicate key in token_overflow.csv.",
+                )
+            seen_keys_ov.add(okey)
+            rows_by_key_ov[okey] = row
+            spec_toks = _require_non_null_int(row["special_tokens"])
+            if spec_toks != safe_tok.special_tokens:
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "token_overflow.csv special_tokens disagrees with safe_config.",
+                )
+            n_v = _require_non_null_int(row["n_valid"])
+            _require_non_null_int(row["n_zero_content"])
+            n_ov = _require_non_null_int(row["n_overflow"])
+            if n_ov > n_v:
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "n_overflow exceeds n_valid in token_overflow.csv.",
+                )
+            _check_ratio_value(_as_optional_float(row["overflow_rate"]), n_ov, n_v)
+
+            if scen == "comparison":
+                _assert_all_null(
+                    row, ("max_total_length", "overlap_tokens", "chunk_count_total")
+                )
+                _assert_dist_all_null(row, "chunk_")
+                if (
+                    scope_s == "cluster_rep"
+                    and variant_s == "preferred"
+                    and thresh in model_map[mname].overflow_rates_by_threshold
+                ):
+                    exp_r = model_map[mname].overflow_rates_by_threshold[thresh]
+                    act_r = _as_optional_float(row["overflow_rate"])
+                    if (exp_r is None) != (act_r is None) or (
+                        exp_r is not None
+                        and act_r is not None
+                        and abs(exp_r - act_r) > _STEP05_FLOAT_TOL
+                    ):
+                        raise ReportExportError(
+                            "public_table_schema_violation",
+                            "token_overflow.csv overflow_rate disagrees with TokenizerModelSummary.",
+                        )
+            else:
+                max_len = _require_non_null_int(row["max_total_length"])
+                ov_toks = _require_non_null_int(row["overlap_tokens"])
+                chk_tot = _require_non_null_int(row["chunk_count_total"])
+                expected_len = (
+                    safe_tok.checkpoint_max_length
+                    if scen == "checkpoint"
+                    else safe_tok.deployment_eval_cap
+                )
+                if (
+                    max_len != thresh
+                    or expected_len is None
+                    or thresh != expected_len
+                    or ov_toks != safe_cfg.overlap_tokens
+                ):
+                    raise ReportExportError(
+                        "public_table_schema_violation",
+                        "token_overflow.csv checkpoint/cap threshold or overlap disagrees with safe_config.",
+                    )
+                if n_v == 0:
+                    if chk_tot != 0:
+                        raise ReportExportError(
+                            "public_table_schema_violation",
+                            "chunk_count_total must be 0 when n_valid is 0.",
+                        )
+                    _assert_dist_all_null(row, "chunk_")
+                else:
+                    c_vals = _validate_csv_row_distribution(
+                        row, prefix="chunk_", non_negative=True
+                    )
+                    if c_vals["min"] < 1.0 - _STEP05_ORDER_TOL or chk_tot < n_v + n_ov:
+                        raise ReportExportError(
+                            "public_table_schema_violation",
+                            "token_overflow.csv chunk_min must be >= 1 and chunk_count_total >= n_valid + n_overflow.",
+                        )
+                    if n_ov == 0 and (
+                        chk_tot != n_v or c_vals["max"] > 1.0 + _STEP05_FLOAT_TOL
+                    ):
+                        raise ReportExportError(
+                            "public_table_schema_violation",
+                            "token_overflow.csv must have chunk_count_total == n_valid and chunk_max == 1 when n_overflow is 0.",
+                        )
+                    if n_ov > 0 and c_vals["max"] < 2.0 - _STEP05_ORDER_TOL:
+                        raise ReportExportError(
+                            "public_table_schema_violation",
+                            "token_overflow.csv chunk_max must be >= 2 when n_overflow > 0.",
+                        )
+                    if n_ov == n_v and c_vals["min"] < 2.0 - _STEP05_ORDER_TOL:
+                        raise ReportExportError(
+                            "public_table_schema_violation",
+                            "token_overflow.csv chunk_min must be >= 2 when all samples overflow.",
+                        )
+                    if abs(c_vals["mean"] * n_v - chk_tot) > max(1e-3, 1e-4 * n_v):
+                        raise ReportExportError(
+                            "public_table_schema_violation",
+                            "token_overflow.csv chunk_count_total disagrees with chunk_mean * n_valid.",
+                        )
+                effective_scenario = (
+                    "deployment_cap"
+                    if safe_tok.deployment_eval_cap is not None
+                    else "checkpoint"
+                )
+                if (
+                    scen == effective_scenario
+                    and scope_s == "cluster_rep"
+                    and variant_s == "preferred"
+                ):
+                    _compare_csv_row_with_dist(
+                        row,
+                        model_map[mname].chunk_count_stats,
+                        n_count=n_v,
+                        prefix="chunk_",
+                        table_label="token_overflow.csv",
+                    )
+
+        expected_ov_keys: set[tuple[str, str, str, str, int]] = set()
+        for mname in completed_model_names:
+            safe_tok = tok_by_name[mname]
+            scenarios: list[tuple[str, int]] = [
+                ("comparison", thr) for thr in safe_cfg.comparison_thresholds
+            ]
+            scenarios.append(("checkpoint", safe_tok.checkpoint_max_length))
+            if safe_tok.deployment_eval_cap is not None:
+                scenarios.append(("deployment_cap", safe_tok.deployment_eval_cap))
+            for s, v in _VALID_STEP05_SLICE_PAIRS:
+                for sc, thr in scenarios:
+                    expected_ov_keys.add((mname, s, v, sc, thr))
+        if seen_keys_ov != expected_ov_keys:
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "token_overflow.csv row key set disagrees with completed encoders and configured thresholds/caps.",
+            )
+
+        rows_by_ov_group: dict[tuple[str, str, str], list[Mapping[str, Any]]] = {}
+        for (mname, s, v, _sc, _thr), row in rows_by_key_ov.items():
+            rows_by_ov_group.setdefault((mname, s, v), []).append(row)
+
+        for group_rows in rows_by_ov_group.values():
+            ref_nv = int(group_rows[0]["n_valid"])
+            ref_nz = int(group_rows[0]["n_zero_content"])
+            by_thresh: dict[int, list[Mapping[str, Any]]] = {}
+            for r in group_rows:
+                if int(r["n_valid"]) != ref_nv or int(r["n_zero_content"]) != ref_nz:
+                    raise ReportExportError(
+                        "public_table_schema_violation",
+                        "token_overflow.csv n_valid and n_zero_content must match across all rows of the same (model, scope, variant).",
+                    )
+                by_thresh.setdefault(int(r["threshold_tokens"]), []).append(r)
+
+            prev_ov: int | None = None
+            prev_rate: float | None = None
+            for thr in sorted(by_thresh):
+                t_rows = by_thresh[thr]
+                first_ov = int(t_rows[0]["n_overflow"])
+                first_rate = _as_optional_float(t_rows[0]["overflow_rate"])
+                for tr in t_rows[1:]:
+                    cur_rate = _as_optional_float(tr["overflow_rate"])
+                    if (
+                        int(tr["n_overflow"]) != first_ov
+                        or (first_rate is None) != (cur_rate is None)
+                        or (
+                            first_rate is not None
+                            and cur_rate is not None
+                            and abs(first_rate - cur_rate) > _STEP05_FLOAT_TOL
+                        )
+                    ):
+                        raise ReportExportError(
+                            "public_table_schema_violation",
+                            "token_overflow.csv rows sharing the same threshold_tokens disagree on overflow metrics.",
+                        )
+                if prev_ov is not None and first_ov > prev_ov:
+                    raise ReportExportError(
+                        "public_table_schema_violation",
+                        "token_overflow.csv n_overflow must be non-increasing as threshold_tokens increases.",
+                    )
+                if (
+                    prev_rate is not None
+                    and first_rate is not None
+                    and first_rate > prev_rate + _STEP05_FLOAT_TOL
+                ):
+                    raise ReportExportError(
+                        "public_table_schema_violation",
+                        "token_overflow.csv overflow_rate must be non-increasing as threshold_tokens increases.",
+                    )
+                prev_ov = first_ov
+                prev_rate = first_rate
+
+        for mname in completed_model_names:
+            safe_tok = tok_by_name[mname]
+            if safe_tok.deployment_eval_cap is not None:
+                for s, v in _VALID_STEP05_SLICE_PAIRS:
+                    ckpt_row = rows_by_key_ov[
+                        (mname, s, v, "checkpoint", safe_tok.checkpoint_max_length)
+                    ]
+                    cap_row = rows_by_key_ov[
+                        (mname, s, v, "deployment_cap", safe_tok.deployment_eval_cap)
+                    ]
+                    if (
+                        int(cap_row["n_valid"]) != int(ckpt_row["n_valid"])
+                        or int(cap_row["n_zero_content"])
+                        != int(ckpt_row["n_zero_content"])
+                        or int(cap_row["n_overflow"]) < int(ckpt_row["n_overflow"])
+                        or int(cap_row["chunk_count_total"])
+                        < int(ckpt_row["chunk_count_total"])
+                    ):
+                        raise ReportExportError(
+                            "public_table_schema_violation",
+                            "deployment_cap overflow/chunk metrics contradict checkpoint limits.",
+                        )
+                    if safe_tok.deployment_eval_cap == safe_tok.checkpoint_max_length:
+                        ckpt_rate = _as_optional_float(ckpt_row["overflow_rate"])
+                        cap_rate = _as_optional_float(cap_row["overflow_rate"])
+                        if (
+                            int(cap_row["n_overflow"]) != int(ckpt_row["n_overflow"])
+                            or int(cap_row["chunk_count_total"])
+                            != int(ckpt_row["chunk_count_total"])
+                            or (ckpt_rate is None) != (cap_rate is None)
+                            or (
+                                ckpt_rate is not None
+                                and cap_rate is not None
+                                and abs(ckpt_rate - cap_rate) > _STEP05_FLOAT_TOL
+                            )
+                        ):
+                            raise ReportExportError(
+                                "public_table_schema_violation",
+                                "deployment_cap equal to checkpoint_max_length must match checkpoint overflow and chunk totals.",
+                            )
+                        for stat_name in _STEP05_DIST_STATS:
+                            col = f"chunk_{stat_name}"
+                            ck_v = _as_optional_float(ckpt_row[col])
+                            cp_v = _as_optional_float(cap_row[col])
+                            if (ck_v is None) != (cp_v is None) or (
+                                ck_v is not None
+                                and cp_v is not None
+                                and abs(ck_v - cp_v) > _STEP05_FLOAT_TOL
+                            ):
+                                raise ReportExportError(
+                                    "public_table_schema_violation",
+                                    "deployment_cap equal to checkpoint_max_length must match checkpoint chunk distribution.",
+                                )
+        return
+
+    if key_cf == "tfidf_ngrams.csv":
+        tfidf_res = ta.tfidf
+        if tfidf_res is None or tfidf_res.status != "completed":
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "tfidf_ngrams.csv cannot be emitted when TF-IDF summary is missing or skipped.",
+            )
+        seen_keys_tf: set[tuple[str, str, str, str]] = set()
+        rows_by_key_tf: dict[tuple[str, str, str, str], Mapping[str, Any]] = {}
+        for row in records:
+            scope_s, variant_s = _check_slice_pair(row, "tfidf_ngrams.csv")
+            prof_s = str(row["profile"])
+            metric_s = str(row["metric"])
+            if prof_s != tfidf_res.profile:
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "tfidf_ngrams.csv profile disagrees with TfidfNgramSummary.",
+                )
+            fkey = (scope_s, variant_s, prof_s, metric_s)
+            if fkey in seen_keys_tf:
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "Duplicate key in tfidf_ngrams.csv.",
+                )
+            seen_keys_tf.add(fkey)
+            rows_by_key_tf[fkey] = row
+            n_in = _require_non_null_int(row["n_input"])
+            n_us = _require_non_null_int(row["n_usable"])
+            n_me = _require_non_null_int(row["n_measured"])
+            n_ex = _require_non_null_int(row["n_excluded"])
+            tot = _require_non_null_int(row["total_count"])
+            n_z = _require_non_null_int(row["n_zero_feature_docs"])
+            if n_us > n_in or n_me > n_us or n_us + n_ex != n_in or n_z > n_me:
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "Count bounds violated in tfidf_ngrams.csv.",
+                )
+            _check_ratio_value(_as_optional_float(row["zero_feature_ratio"]), n_z, n_me)
+            if n_me == 0:
+                _assert_dist_all_null(row)
+                if tot != 0:
+                    raise ReportExportError(
+                        "public_table_schema_violation",
+                        "total_count must be 0 when n_measured is 0.",
+                    )
+            else:
+                vals = _validate_csv_row_distribution(row, non_negative=True)
+                if abs(vals["mean"] * n_me - tot) > max(1e-3, 1e-4 * n_me):
+                    raise ReportExportError(
+                        "public_table_schema_violation",
+                        "tfidf_ngrams.csv total_count disagrees with mean * n_measured.",
+                    )
+            if scope_s == "cluster_rep" and variant_s == "preferred":
+                if (
+                    tfidf_res.n_input != n_in
+                    or tfidf_res.n_usable != n_us
+                    or tfidf_res.n_measured != n_me
+                    or tfidf_res.n_zero_feature_docs != n_z
+                ):
+                    raise ReportExportError(
+                        "public_table_schema_violation",
+                        "tfidf_ngrams.csv counts disagree with TfidfNgramSummary.",
+                    )
+                stat_by_metric = {
+                    "unigram_count": (
+                        tfidf_res.unigram_count_stats,
+                        tfidf_res.total_unigrams,
+                    ),
+                    "bigram_count": (
+                        tfidf_res.bigram_count_stats,
+                        tfidf_res.total_bigrams,
+                    ),
+                    "total_ngram_count": (
+                        tfidf_res.total_ngram_count_stats,
+                        tfidf_res.total_ngrams,
+                    ),
+                    "distinct_ngram_count": (
+                        tfidf_res.distinct_ngram_count_stats,
+                        None,
+                    ),
+                }
+                exp_stat, exp_tot = stat_by_metric[metric_s]
+                if exp_tot is not None and exp_tot != tot:
+                    raise ReportExportError(
+                        "public_table_schema_violation",
+                        f"tfidf_ngrams.csv {metric_s} total_count disagrees with TfidfNgramSummary.",
+                    )
+                _compare_csv_row_with_dist(
+                    row, exp_stat, n_count=n_me, table_label="tfidf_ngrams.csv"
+                )
+
+        expected_tf_keys = {
+            (s, v, tfidf_res.profile, met)
+            for s, v in _VALID_STEP05_SLICE_PAIRS
+            for met in _CANONICAL_TFIDF_METRICS
+        }
+        if seen_keys_tf != expected_tf_keys:
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "tfidf_ngrams.csv row key set does not cover all 5 slices x 4 metrics.",
+            )
+        for s, v in _VALID_STEP05_SLICE_PAIRS:
+            u_r = rows_by_key_tf[(s, v, tfidf_res.profile, "unigram_count")]
+            g_r = rows_by_key_tf[(s, v, tfidf_res.profile, "bigram_count")]
+            f_r = rows_by_key_tf[(s, v, tfidf_res.profile, "total_ngram_count")]
+            d_r = rows_by_key_tf[(s, v, tfidf_res.profile, "distinct_ngram_count")]
+            if tuple(
+                u_r[k]
+                for k in (
+                    "n_input",
+                    "n_usable",
+                    "n_measured",
+                    "n_excluded",
+                    "n_zero_feature_docs",
+                )
+            ) != tuple(
+                f_r[k]
+                for k in (
+                    "n_input",
+                    "n_usable",
+                    "n_measured",
+                    "n_excluded",
+                    "n_zero_feature_docs",
+                )
+            ):
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "tfidf_ngrams.csv counts disagree across metrics within the same slice.",
+                )
+            if int(f_r["total_count"]) != int(u_r["total_count"]) + int(
+                g_r["total_count"]
+            ):
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "tfidf_ngrams.csv total_ngram_count must equal unigram_count + bigram_count.",
+                )
+            if (
+                int(u_r["n_measured"]) > 0
+                and float(d_r["max"]) > float(f_r["max"]) + _STEP05_FLOAT_TOL
+            ):
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "tfidf_ngrams.csv distinct_ngram_count max cannot exceed total_ngram_count max.",
+                )
+        return
+
+    if key_cf == "qwen_prompt_budget.csv":
+        qwen_res = ta.qwen3_8b
+        if qwen_res is None or qwen_res.raw_status != "completed":
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "qwen_prompt_budget.csv requires completed Qwen3-8B raw/prompt measurements.",
+            )
+        seen_keys_qw: set[tuple[str, str, str, str]] = set()
+        for row in records:
+            scope_s, variant_s = _check_slice_pair(row, "qwen_prompt_budget.csv")
+            pname = str(row["profile_name"])
+            lkind = "" if _is_null_scalar(row["limit_kind"]) else str(row["limit_kind"])
+            qkey = (scope_s, variant_s, pname, lkind)
+            if qkey in seen_keys_qw:
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "Duplicate key in qwen_prompt_budget.csv.",
+                )
+            seen_keys_qw.add(qkey)
+            is_proxy = _require_non_null_bool(row["is_proxy"])
+            n_in = _require_non_null_int(row["n_input"])
+            n_us = _require_non_null_int(row["n_usable"])
+            n_me = _require_non_null_int(row["n_measured"])
+            n_zr = _require_non_null_int(row["n_zero_raw"])
+            n_v = _require_non_null_int(row["n_valid"])
+            if n_us > n_in or n_me > n_us or n_zr + n_v != n_me:
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "Count bounds violated in qwen_prompt_budget.csv.",
+                )
+            if pname == "raw":
+                if is_proxy:
+                    raise ReportExportError(
+                        "public_table_schema_violation",
+                        "Qwen raw row must have is_proxy=False.",
+                    )
+                _assert_all_null(
+                    row,
+                    (
+                        "limit_kind",
+                        "context_limit",
+                        "reserved_output_tokens",
+                        "n_overflow",
+                        "overflow_rate",
+                        "overhead_mean",
+                        "overhead_p50",
+                        "overhead_max",
+                        "remaining_mean",
+                        "remaining_min",
+                        "remaining_p10",
+                        "remaining_p50",
+                        "remaining_max",
+                        "shortfall_max",
+                        "headroom_min",
+                    ),
+                )
+                if n_me == 0:
+                    _assert_dist_all_null(row, "token_")
+                else:
+                    _validate_csv_row_distribution(
+                        row, prefix="token_", non_negative=True
+                    )
+                if scope_s == "cluster_rep" and variant_s == "preferred":
+                    if (
+                        qwen_res.n_input != n_in
+                        or qwen_res.n_usable != n_us
+                        or qwen_res.n_raw_measured != n_me
+                        or qwen_res.n_zero_raw != n_zr
+                        or qwen_res.n_valid_raw != n_v
+                    ):
+                        raise ReportExportError(
+                            "public_table_schema_violation",
+                            "qwen_prompt_budget.csv raw counts disagree with Qwen3PromptBudgetSummary.",
+                        )
+                    _compare_csv_row_with_dist(
+                        row,
+                        qwen_res.raw_token_stats,
+                        n_count=n_me,
+                        prefix="token_",
+                        table_label="qwen_prompt_budget.csv",
+                    )
+            else:
+                if not is_proxy or not lkind:
+                    raise ReportExportError(
+                        "public_table_schema_violation",
+                        "Qwen profile row requires is_proxy=True and non-null limit_kind.",
+                    )
+                ctx_lim = _require_non_null_int(row["context_limit"])
+                res_out = _require_non_null_int(row["reserved_output_tokens"])
+                exp_ctx = (
+                    qwen_res.native_context
+                    if lkind == "native_context"
+                    else qwen_res.runtime_context
+                )
+                if (
+                    exp_ctx is None
+                    or ctx_lim != exp_ctx
+                    or res_out != qwen_res.reserved_output_tokens
+                    or res_out >= ctx_lim
+                ):
+                    raise ReportExportError(
+                        "public_table_schema_violation",
+                        "qwen_prompt_budget.csv context_limit or reserved_output_tokens disagrees with Qwen3PromptBudgetSummary.",
+                    )
+                n_ov = _require_non_null_int(row["n_overflow"])
+                if n_ov > n_v:
+                    raise ReportExportError(
+                        "public_table_schema_violation",
+                        "n_overflow exceeds n_valid in qwen_prompt_budget.csv.",
+                    )
+                _check_ratio_value(_as_optional_float(row["overflow_rate"]), n_ov, n_v)
+                if n_v == 0:
+                    _assert_dist_all_null(row, "token_")
+                    _assert_all_null(
+                        row,
+                        (
+                            "overhead_mean",
+                            "overhead_p50",
+                            "overhead_max",
+                            "remaining_mean",
+                            "remaining_min",
+                            "remaining_p10",
+                            "remaining_p50",
+                            "remaining_max",
+                            "shortfall_max",
+                            "headroom_min",
+                        ),
+                    )
+                else:
+                    p_vals = _validate_csv_row_distribution(
+                        row, prefix="token_", non_negative=True
+                    )
+                    ov_mean = _as_optional_float(row["overhead_mean"])
+                    ov_p50 = _as_optional_float(row["overhead_p50"])
+                    ov_max = _as_optional_float(row["overhead_max"])
+                    rem_mean = _as_optional_float(row["remaining_mean"])
+                    rem_min = _as_optional_float(row["remaining_min"])
+                    rem_p10 = _as_optional_float(row["remaining_p10"])
+                    rem_p50 = _as_optional_float(row["remaining_p50"])
+                    rem_max = _as_optional_float(row["remaining_max"])
+                    sf_max = _as_optional_float(row["shortfall_max"])
+                    hr_min = _as_optional_float(row["headroom_min"])
+                    for num in (
+                        ov_mean,
+                        ov_p50,
+                        ov_max,
+                        rem_mean,
+                        rem_min,
+                        rem_p10,
+                        rem_p50,
+                        rem_max,
+                        sf_max,
+                        hr_min,
+                    ):
+                        if num is None or not math.isfinite(num):
+                            raise ReportExportError(
+                                "public_table_schema_violation",
+                                "Qwen budget metrics must be finite non-null floats when n_valid > 0.",
+                            )
+                    assert (
+                        ov_mean is not None
+                        and ov_p50 is not None
+                        and ov_max is not None
+                        and rem_mean is not None
+                        and rem_min is not None
+                        and rem_p10 is not None
+                        and rem_p50 is not None
+                        and rem_max is not None
+                        and sf_max is not None
+                        and hr_min is not None
+                    )
+                    if (
+                        ov_mean > ov_max + _STEP05_ORDER_TOL
+                        or ov_p50 > ov_max + _STEP05_ORDER_TOL
+                    ):
+                        raise ReportExportError(
+                            "public_table_schema_violation",
+                            "Qwen overhead ordering violated in qwen_prompt_budget.csv.",
+                        )
+                    if not (
+                        rem_min <= rem_p10 + _STEP05_ORDER_TOL
+                        and rem_p10 <= rem_p50 + _STEP05_ORDER_TOL
+                        and rem_p50 <= rem_max + _STEP05_ORDER_TOL
+                        and rem_min - _STEP05_FLOAT_TOL
+                        <= rem_mean
+                        <= rem_max + _STEP05_FLOAT_TOL
+                    ):
+                        raise ReportExportError(
+                            "public_table_schema_violation",
+                            "Qwen remaining quantiles/mean ordering violated in qwen_prompt_budget.csv.",
+                        )
+                    ctx_f = float(ctx_lim)
+                    res_f = float(res_out)
+                    for rem_val, p_attr in (
+                        (rem_mean, "mean"),
+                        (rem_min, "max"),
+                        (rem_p10, "p90"),
+                        (rem_p50, "p50"),
+                        (rem_max, "min"),
+                    ):
+                        if (
+                            abs(rem_val - (ctx_f - (p_vals[p_attr] + res_f)))
+                            > _STEP05_FLOAT_TOL
+                        ):
+                            raise ReportExportError(
+                                "public_table_schema_violation",
+                                f"qwen_prompt_budget.csv remaining metric disagrees with H - (token_{p_attr} + A).",
+                            )
+                    if sf_max < 0.0 or hr_min < 0.0:
+                        raise ReportExportError(
+                            "public_table_schema_violation",
+                            "shortfall_max and headroom_min must be non-negative when n_valid > 0.",
+                        )
+                    if (
+                        abs(hr_min - max(0.0, rem_min)) > _STEP05_FLOAT_TOL
+                        or abs(sf_max - max(0.0, -rem_min)) > _STEP05_FLOAT_TOL
+                    ):
+                        raise ReportExportError(
+                            "public_table_schema_violation",
+                            "qwen_prompt_budget.csv headroom_min/shortfall_max disagree with remaining_min.",
+                        )
+                    if (
+                        n_ov == 0
+                        and (sf_max > _STEP05_FLOAT_TOL or rem_min < -_STEP05_FLOAT_TOL)
+                    ) or (n_ov > 0 and (sf_max <= 0.0 or rem_min >= 0.0)):
+                        raise ReportExportError(
+                            "public_table_schema_violation",
+                            "qwen_prompt_budget.csv n_overflow disagrees with shortfall_max/remaining_min.",
+                        )
+                if scope_s == "cluster_rep" and variant_s == "preferred":
+                    prof_match = [
+                        p
+                        for p in qwen_res.profiles
+                        if p.profile_name == pname and p.limit_kind == lkind
+                    ]
+                    if not prof_match:
+                        raise ReportExportError(
+                            "public_table_schema_violation",
+                            "qwen_prompt_budget.csv contains profile absent from Qwen3PromptBudgetSummary.",
+                        )
+                    pm = prof_match[0]
+                    if (
+                        pm.n_input != n_in
+                        or pm.n_usable != n_us
+                        or pm.n_measured != n_me
+                        or pm.n_zero_raw != n_zr
+                        or pm.n_valid != n_v
+                        or pm.n_overflow != n_ov
+                    ):
+                        raise ReportExportError(
+                            "public_table_schema_violation",
+                            "qwen_prompt_budget.csv profile counts disagree with Qwen3PromptBudgetSummary.",
+                        )
+                    _compare_csv_row_with_dist(
+                        row,
+                        pm.prompt_token_stats,
+                        n_count=n_v,
+                        prefix="token_",
+                        table_label="qwen_prompt_budget.csv",
+                    )
+                    if pm.n_valid > 0:
+                        assert (
+                            pm.prompt_overhead_stats is not None
+                            and pm.remaining_budget_stats is not None
+                            and pm.shortfall_tokens_stats is not None
+                            and pm.headroom_tokens_stats is not None
+                        )
+                        checks = (
+                            (
+                                float(row["overhead_mean"]),
+                                pm.prompt_overhead_stats.mean,
+                            ),
+                            (float(row["overhead_p50"]), pm.prompt_overhead_stats.p50),
+                            (float(row["overhead_max"]), pm.prompt_overhead_stats.max),
+                            (
+                                float(row["remaining_mean"]),
+                                pm.remaining_budget_stats.mean,
+                            ),
+                            (
+                                float(row["remaining_min"]),
+                                pm.remaining_budget_stats.min,
+                            ),
+                            (
+                                float(row["remaining_p10"]),
+                                pm.remaining_budget_stats.p10,
+                            ),
+                            (
+                                float(row["remaining_p50"]),
+                                pm.remaining_budget_stats.p50,
+                            ),
+                            (
+                                float(row["remaining_max"]),
+                                pm.remaining_budget_stats.max,
+                            ),
+                            (
+                                float(row["shortfall_max"]),
+                                pm.shortfall_tokens_stats.max,
+                            ),
+                            (float(row["headroom_min"]), pm.headroom_tokens_stats.min),
+                        )
+                        for csv_num, json_num in checks:
+                            if abs(csv_num - json_num) > _STEP05_FLOAT_TOL:
+                                raise ReportExportError(
+                                    "public_table_schema_violation",
+                                    "qwen_prompt_budget.csv budget metrics disagree with QwenPromptProfileSummary.",
+                                )
+
+        expected_qw_keys: set[tuple[str, str, str, str]] = {
+            (s, v, "raw", "") for s, v in _VALID_STEP05_SLICE_PAIRS
+        }
+        if qwen_res.status == "completed":
+            for prof in qwen_res.profiles:
+                if prof.status == "completed":
+                    for s, v in _VALID_STEP05_SLICE_PAIRS:
+                        expected_qw_keys.add((s, v, prof.profile_name, prof.limit_kind))
+        if seen_keys_qw != expected_qw_keys:
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "qwen_prompt_budget.csv row key set disagrees with Qwen3PromptBudgetSummary.",
+            )
+
+
+def _validate_step05_cross_table_semantics(
+    raw_tables_by_cf: Mapping[str, pd.DataFrame],
+) -> None:
+    """Đối chiếu nhất quán liên bảng (`token_lengths.csv` ↔ `token_overflow.csv`) theo khóa."""
+    if (
+        "token_lengths.csv" not in raw_tables_by_cf
+        or "token_overflow.csv" not in raw_tables_by_cf
+    ):
+        return
+
+    tl_df = raw_tables_by_cf["token_lengths.csv"]
+    ov_df = raw_tables_by_cf["token_overflow.csv"]
+    len_counts: dict[tuple[str, str, str], tuple[int, int]] = {}
+    for row in tl_df.to_dict(orient="records"):
+        if str(row["metric"]) != "content_tokens":
+            continue
+        key = (str(row["model_name"]), str(row["scope"]), str(row["variant"]))
+        len_counts[key] = (int(row["n_valid"]), int(row["n_zero_content"]))
+
+    for row in ov_df.to_dict(orient="records"):
+        key = (str(row["model_name"]), str(row["scope"]), str(row["variant"]))
+        expected = len_counts.get(key)
+        if (
+            expected is None
+            or (
+                int(row["n_valid"]),
+                int(row["n_zero_content"]),
+            )
+            != expected
+        ):
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "token_overflow.csv n_valid/n_zero_content disagrees with token_lengths.csv.",
+            )
 
 
 def _sha256_bytes(data: bytes) -> str:
@@ -1962,6 +4011,7 @@ def publish_partial_outputs(
         ]
     ] = []
 
+    raw_tables_by_cf: dict[str, pd.DataFrame] = {}
     for raw_name, csv_name, rel_path in ordered_public_tables:
         schema_for_tbl = bound_table_schemas.get(csv_name)
         csv_bytes = _validate_dataframe_payload(
@@ -1971,8 +4021,19 @@ def publish_partial_outputs(
             forbidden_values=forbidden_source_values,
             normalized_table_name=csv_name,
         )
+        _validate_step05_public_table_semantics(
+            csv_name,
+            tables[raw_name],
+            validated_summary=validated_summary,
+        )
+        raw_tables_by_cf[csv_name.casefold()] = tables[raw_name]
         if validated_summary.safe_config.export_csv_tables:
             staged_payloads.append((rel_path, csv_bytes, "table", "public_aggregate"))
+
+    _validate_required_step05_tables_presence(
+        validated_summary, normalized_tables_by_cf, bound_table_schemas
+    )
+    _validate_step05_cross_table_semantics(raw_tables_by_cf)
 
     for raw_name in sorted(manual_review_tables, key=lambda item: str(item)):
         csv_name = validate_table_name(

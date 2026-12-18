@@ -26,7 +26,7 @@ import uuid
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Literal, Protocol
 
 import pandas as pd
@@ -79,9 +79,22 @@ from vov_data_analysis.schemas import (
     TokenAnalysisResult,
     TopicDiscoveryResult,
     TranscriptStatsResult,
+    _is_within_directory,
     _validate_clean_non_empty_text,
     _validate_sha256_hex,
     compute_config_snapshot_sha256,
+)
+from vov_data_analysis.token_analysis import (
+    ALLOWED_TOKEN_ANALYSIS_ERROR_CODES,
+    TokenAnalysisContractError,
+    TokenizerUnavailableError,
+    _ensure_no_escaping_relative_ancestors,
+    analyze_token_lengths,
+)
+from vov_data_analysis.transcript_stats import (
+    ALLOWED_TRANSCRIPT_STATS_ERROR_CODES,
+    TranscriptStatsError,
+    analyze_transcript_lengths,
 )
 
 ACTIVE_ANALYSIS_MODULES: tuple[AnalysisModuleName, ...] = (
@@ -288,14 +301,47 @@ _ALLOWED_DEDUP_AUDIT_ERROR_CODES: frozenset[str] = frozenset(
 )
 
 
-def _require_canonical_step04_schema(table_name: str) -> PublicTableSchema:
+def _require_canonical_public_schema(table_name: str) -> PublicTableSchema:
     schema = get_canonical_public_table_schema(table_name)
     if schema is None:
         raise PipelineExecutionError(
             "invalid_table_schema",
-            f"Canonical Step 04 schema is missing for {table_name!r}.",
+            f"Canonical public table schema is missing for {table_name!r}.",
         )
     return schema
+
+
+def _resolve_runner_relative_tokenizer_paths(
+    runner_config: AnalysisConfig, effective_root: Path
+) -> None:
+    """Phân giải đường dẫn tương đối `local_path` theo `effective_root` trên bản sao config runner."""
+
+    def _resolve_rel(raw: str | None) -> str | None:
+        if raw is None:
+            return None
+        cleaned = raw.strip()
+        if not cleaned or "\x00" in cleaned:
+            return raw
+        p = Path(cleaned)
+        if p.is_absolute():
+            return cleaned
+        norm = cleaned.replace("\\", "/")
+        if ".." in PurePosixPath(norm).parts or ".." in PureWindowsPath(cleaned).parts:
+            return raw
+        candidate = effective_root / p
+        _ensure_no_escaping_relative_ancestors(candidate, effective_root)
+        resolved = candidate.resolve(strict=False)
+        if not _is_within_directory(resolved, effective_root):
+            return raw
+        return str(candidate)
+
+    for spec in runner_config.token_analysis.models:
+        if spec.local_path is not None:
+            spec.local_path = _resolve_rel(spec.local_path)
+    if runner_config.token_analysis.qwen3_8b.local_path is not None:
+        runner_config.token_analysis.qwen3_8b.local_path = _resolve_rel(
+            runner_config.token_analysis.qwen3_8b.local_path
+        )
 
 
 def _run_corpus_stats_module(
@@ -317,15 +363,76 @@ def _run_corpus_stats_module(
         },
         manual_review_tables=stats_output.manual_review_tables,
         public_table_schemas={
-            "corpus_modality_matrix": _require_canonical_step04_schema(
+            "corpus_modality_matrix": _require_canonical_public_schema(
                 "corpus_modality_matrix"
             ),
-            "corpus_usability_matrix": _require_canonical_step04_schema(
+            "corpus_usability_matrix": _require_canonical_public_schema(
                 "corpus_usability_matrix"
             ),
-            "quality_flags": _require_canonical_step04_schema("quality_flags"),
-            "eligibility": _require_canonical_step04_schema("eligibility"),
+            "quality_flags": _require_canonical_public_schema("quality_flags"),
+            "eligibility": _require_canonical_public_schema("eligibility"),
         },
+    )
+
+
+def _run_transcript_stats_module(
+    corpus: LoadedCorpus,
+    config: AnalysisConfig,
+    df: pd.DataFrame,
+) -> ModuleRunOutput:
+    """Adapter nối `transcript_stats.analyze_transcript_lengths()` vào `pipeline.py`."""
+    _ = df
+    ts_output = analyze_transcript_lengths(corpus, config)
+    return ModuleRunOutput(
+        result=ts_output.result,
+        status=ModuleRunState.COMPLETED,
+        tables={"transcript_lengths": ts_output.transcript_lengths_df},
+        warnings=ts_output.warnings,
+        public_table_schemas={
+            "transcript_lengths": _require_canonical_public_schema("transcript_lengths")
+        },
+    )
+
+
+def _run_token_analysis_module(
+    corpus: LoadedCorpus,
+    config: AnalysisConfig,
+    df: pd.DataFrame,
+) -> ModuleRunOutput:
+    """Adapter nối `token_analysis.analyze_token_lengths()` vào `pipeline.py`."""
+    _ = df
+    tok_output = analyze_token_lengths(corpus, config)
+    tables: dict[str, pd.DataFrame] = {}
+    schemas_map: dict[str, PublicTableSchema] = {}
+    for table_name, table_df in (
+        ("token_lengths", tok_output.token_lengths_df),
+        ("token_overflow", tok_output.token_overflow_df),
+        ("tfidf_ngrams", tok_output.tfidf_ngrams_df),
+        ("qwen_prompt_budget", tok_output.qwen_prompt_budget_df),
+    ):
+        if len(table_df) > 0:
+            tables[table_name] = table_df
+            schemas_map[table_name] = _require_canonical_public_schema(table_name)
+
+    if not tok_output.has_any_valid_measurement:
+        return ModuleRunOutput(
+            result=tok_output.result,
+            status=ModuleRunState.SKIPPED,
+            reason=tok_output.module_skip_reason
+            or "no_token_analysis_branch_completed",
+            tables={},
+            resource_fingerprints={},
+            warnings=tok_output.warnings,
+            public_table_schemas={},
+        )
+
+    return ModuleRunOutput(
+        result=tok_output.result,
+        status=ModuleRunState.COMPLETED,
+        tables=tables,
+        resource_fingerprints=tok_output.resource_fingerprints,
+        warnings=tok_output.warnings,
+        public_table_schemas=schemas_map,
     )
 
 
@@ -361,9 +468,11 @@ def _run_dedup_audit_module(
 
 
 def _build_module_registry() -> dict[str, ModuleRunner]:
-    """Trả về ánh xạ module phân tích đã triển khai (Step 04: `corpus_stats`, `dedup_audit`)."""
+    """Trả về ánh xạ module phân tích đã triển khai (`corpus_stats`, `transcript_stats`, `token_analysis`, `dedup_audit`)."""
     return {
         "corpus_stats": _run_corpus_stats_module,
+        "transcript_stats": _run_transcript_stats_module,
+        "token_analysis": _run_token_analysis_module,
         "dedup_audit": _run_dedup_audit_module,
     }
 
@@ -848,6 +957,8 @@ def run_eda_pipeline(
         runner_config = effective_config.model_copy(deep=True)
         t_start = time.monotonic()
         try:
+            if module_name == "token_analysis":
+                _resolve_runner_relative_tokenizer_paths(runner_config, effective_root)
             raw_output = runner(corpus, runner_config, isolated_df)
         except CorpusStatsError as exc:
             if (
@@ -858,6 +969,38 @@ def run_eda_pipeline(
                 raise PipelineExecutionError(
                     exc.error_code,
                     "Corpus statistics failed input contract or summary validation.",
+                    exit_code=1,
+                ) from None
+            raise PipelineExecutionError(
+                "module_execution_failed",
+                f"Analysis module {module_name!r} raised an unexpected error during execution.",
+                exit_code=1,
+            ) from None
+        except TranscriptStatsError as exc:
+            if (
+                module_name == "transcript_stats"
+                and isinstance(exc.error_code, str)
+                and exc.error_code in ALLOWED_TRANSCRIPT_STATS_ERROR_CODES
+            ):
+                raise PipelineExecutionError(
+                    exc.error_code,
+                    "Transcript statistics failed input contract or distribution validation.",
+                    exit_code=1,
+                ) from None
+            raise PipelineExecutionError(
+                "module_execution_failed",
+                f"Analysis module {module_name!r} raised an unexpected error during execution.",
+                exit_code=1,
+            ) from None
+        except (TokenizerUnavailableError, TokenAnalysisContractError) as exc:
+            if (
+                module_name == "token_analysis"
+                and isinstance(exc.error_code, str)
+                and exc.error_code in ALLOWED_TOKEN_ANALYSIS_ERROR_CODES
+            ):
+                raise PipelineExecutionError(
+                    exc.error_code,
+                    "Token analysis failed offline tokenizer resource or contract validation.",
                     exit_code=1,
                 ) from None
             raise PipelineExecutionError(

@@ -4,13 +4,13 @@ Luôn chạy từ thư mục gốc `VOV-TopicLens/`, ví dụ:
   .\\.venv\\Scripts\\python.exe scripts/run_eda.py --help
   .\\.venv\\Scripts\\python.exe scripts/run_eda.py --config configs/analysis.example.yaml --validate-config
 
-Ở Step 04:
+Ở Step 05:
 - Hỗ trợ kiểm định cấu hình/đầu vào (`--validate-config`, `--verify-inputs`, `--dry-run`).
 - Bổ sung `--modules` (chỉ nhận một lần mỗi lệnh) và `--force-overwrite` kết nối vào
-  `vov_data_analysis.pipeline` (hiện đã đăng ký `corpus_stats` và `dedup_audit`).
+  `vov_data_analysis.pipeline` (đã đăng ký `corpus_stats`, `transcript_stats`, `token_analysis`, `dedup_audit`).
 - Ví dụ chạy cục bộ sau nghiệm thu:
   .\\.venv\\Scripts\\python.exe scripts/run_eda.py --modules corpus_stats --output-dir artifacts/reports/eda_step04_corpus
-  .\\.venv\\Scripts\\python.exe scripts/run_eda.py --modules corpus_stats dedup_audit --output-dir artifacts/reports/eda_step04_combined
+  .\\.venv\\Scripts\\python.exe scripts/run_eda.py --config configs/analysis.example.yaml --local-config configs/analysis.local.yaml --modules transcript_stats token_analysis --output-dir artifacts/reports/eda_gate3_tokens
 - Từ chối sớm trước I/O với mã thoát `2` khi lặp cờ `--modules`, yêu cầu `category_audit`,
   tên module sai, module chưa nối hoặc chọn đích mặc định `eda_v1` cho `partial`.
 - Trả mã thoát `130` khi nhận `KeyboardInterrupt` và không in nguyên văn tham số/dữ liệu người dùng.
@@ -33,6 +33,7 @@ if str(_REPO_ROOT) not in sys.path:
 
 from vov_data_analysis.config import (
     DEFAULT_ANALYSIS_CONFIG_PATH,
+    ConfigMigrationError,
     load_analysis_config,
 )
 from vov_data_analysis.loader import InputIntegrityError, load_verified_corpus
@@ -92,7 +93,7 @@ def build_parser() -> argparse.ArgumentParser:
     """Khởi tạo bộ phân tích tham số CLI cho Phase 03 (tắt viết tắt cờ bất định)."""
     parser = _SanitizedArgumentParser(
         description=(
-            "CLI phân tích khám phá dữ liệu Giai đoạn 03 (Step 04: corpus_stats, dedup_audit) — VOV-TopicLens. "
+            "CLI phân tích khám phá dữ liệu Giai đoạn 03 (Step 05: corpus_stats, transcript_stats, token_analysis, dedup_audit) — VOV-TopicLens. "
             "Chọn một chế độ: --validate-config, --verify-inputs, --dry-run hoặc thực thi --modules."
         ),
         allow_abbrev=False,
@@ -236,6 +237,12 @@ def main(argv: list[str] | None = None, *, repo_root: Path | None = None) -> int
     except yaml.YAMLError:
         print(
             "Lỗi cấu hình: tệp YAML cấu hình không đúng cú pháp.",
+            file=sys.stderr,
+        )
+        return 2
+    except ConfigMigrationError as exc:
+        print(
+            f"Lỗi di trú cấu hình [{exc.error_code}]: cấu hình chứa mô hình đã loại khỏi phạm vi hiện tại.",
             file=sys.stderr,
         )
         return 2

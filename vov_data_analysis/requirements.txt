@@ -19,11 +19,11 @@ mutagen>=1.47,<2               # Đọc metadata & thời lượng tệp âm tha
 jupyterlab>=4.2,<5             # Môi trường chạy 4 notebooks tương tác cục bộ (Step 10)
 nbformat>=5.10,<6              # Kiểm tra vệ sinh notebook & xóa cell output (Step 10)
 
-# Optional exact tokenizer dependencies (CHƯA cài ở Step 01 — dùng từ Step 05 nếu đánh giá exact offline)
-# transformers>=4.44,<5        # AutoTokenizer offline (`local_files_only=True`) cho PhoBERT / BamiBERT / XLM-R
-# tokenizers>=0.19,<1          # Engine tokenizer nhanh đi kèm `transformers`
-# pyvi>=0.1.1,<1               # Tách từ tiếng Việt bắt buộc trước khi tokenize PhoBERT
-# sentencepiece>=0.2,<1        # Tokenizer phụ trợ cho họ mô hình dùng SentencePiece (ví dụ XLM-R)
+# Optional exact tokenizer dependencies (CHƯA cài ở `.venv` — dùng từ Step 05 nếu đánh giá exact offline; không thêm runtime inference)
+# transformers>=4.51,<5        # AutoTokenizer offline (`local_files_only=True`, hỗ trợ Qwen3 & `enable_thinking`) cho PhoBERT / BamiBERT / Qwen3-8B
+# tokenizers>=0.21,<1          # Engine tokenizer nhanh tương thích `transformers>=4.51`
+# pyvi>=0.1.1,<1               # Tách từ tiếng Việt bắt buộc trước khi tokenize PhoBERT (khác RDRSegmenter của tác giả VinAI)
+# sentencepiece>=0.2,<1        # Tokenizer phụ trợ cho họ mô hình dùng SentencePiece khi cần
 
 # Optional external system binary (chỉ cần nếu mutagen không đọc được một số định dạng audio đặc biệt):
 # - FFmpeg / ffprobe (system binary, không cài qua pip)

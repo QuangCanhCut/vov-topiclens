@@ -31,9 +31,13 @@ from vov_data_analysis.schemas import (
     ManifestArtifactItem,
     ModuleExecutionRecord,
     ModuleRunState,
+    Qwen3PromptBudgetSummary,
+    QwenPromptProfileSummary,
     ReviewStatus,
     RunMetadata,
+    SignedDistributionSummary,
     TechnicalStatus,
+    TfidfNgramSummary,
     TokenAnalysisResult,
     TokenizerModelSummary,
     TopicDiscoveryResult,
@@ -49,9 +53,11 @@ HEX_C = "c" * 64
 HEX_D = "d" * 64
 
 
-def _sample_dist(*, base: float = 10.0, scale: float = 1.0) -> DistributionSummary:
+def _sample_dist(
+    *, base: float = 10.0, scale: float = 1.0, count: int = 8
+) -> DistributionSummary:
     return DistributionSummary(
-        count=8,
+        count=count,
         mean=base + 5.0 * scale,
         std=2.0 * scale,
         min=base,
@@ -84,13 +90,25 @@ def _sample_safe_config(tmp_repo: Path):
         tmp_repo / "configs" / "analysis.example.yaml",
         cli_overrides={
             "token_analysis": {
+                "expected_processed_records_sha256": HEX_B,
+                "qwen3_8b": {
+                    "enabled": True,
+                    "local_path": "C:/private_machine_secret/qwen_sentinel",
+                },
                 "models": [
                     {
                         "name": "phobert_base_v2",
                         "local_path": "C:/private_machine_secret/phobert_sentinel",
+                        "expected_core_resource_sha256": HEX_A,
                         "enabled": True,
-                    }
-                ]
+                    },
+                    {
+                        "name": "bamibert",
+                        "local_path": "C:/private_machine_secret/bamibert_sentinel",
+                        "expected_core_resource_sha256": HEX_C,
+                        "enabled": True,
+                    },
+                ],
             }
         },
         repo_root=tmp_repo,
@@ -105,12 +123,70 @@ def _build_complete_report(tmp_repo: Path) -> tuple[EdaSummaryReport, str]:
             module_name=name,  # type: ignore[arg-type]
             status=ModuleRunState.COMPLETED,
             duration_sec=0.12,
-            resource_fingerprints={"mock_res": HEX_D}
+            resource_fingerprints={
+                "phobert_base_v2": HEX_A,
+                "phobert_base_v2.core_resource_sha256": HEX_A,
+                "bamibert": HEX_B,
+                "bamibert.core_resource_sha256": HEX_C,
+                "tfidf": HEX_C,
+                "qwen3_8b": HEX_D,
+            }
             if name == "token_analysis"
             else {},
         )
         for name in CANONICAL_ANALYSIS_MODULES
     ]
+    tf_u = _sample_dist(base=10.0, count=7)
+    tf_g = _sample_dist(base=9.0, count=7)
+    tf_f = _sample_dist(base=24.0, count=7)
+    tf_d = _sample_dist(base=15.0, count=7)
+    qw_prompt = _sample_dist(base=40.0, count=7)
+    qw_req = _sample_dist(base=104.0, count=7)
+    qw_rem = SignedDistributionSummary(
+        count=7,
+        mean=32768.0 - qw_req.mean,
+        std=qw_req.std,
+        min=32768.0 - qw_req.max,
+        p10=32768.0 - qw_req.p90,
+        p25=32768.0 - qw_req.p75,
+        p50=32768.0 - qw_req.p50,
+        p75=32768.0 - qw_req.p25,
+        p90=32768.0 - qw_req.p10,
+        p95=32768.0 - qw_req.min - 0.5,
+        p99=32768.0 - qw_req.min - 0.1,
+        max=32768.0 - qw_req.min,
+        iqr=qw_req.iqr,
+    )
+    qw_headroom = DistributionSummary(
+        count=7,
+        mean=qw_rem.mean,
+        std=qw_rem.std,
+        min=qw_rem.min,
+        p10=qw_rem.p10,
+        p25=qw_rem.p25,
+        p50=qw_rem.p50,
+        p75=qw_rem.p75,
+        p90=qw_rem.p90,
+        p95=qw_rem.p95,
+        p99=qw_rem.p99,
+        max=qw_rem.max,
+        iqr=qw_rem.iqr,
+    )
+    qw_shortfall = DistributionSummary(
+        count=7,
+        mean=0.0,
+        std=0.0,
+        min=0.0,
+        p10=0.0,
+        p25=0.0,
+        p50=0.0,
+        p75=0.0,
+        p90=0.0,
+        p95=0.0,
+        p99=0.0,
+        max=0.0,
+        iqr=0.0,
+    )
     report = EdaSummaryReport(
         run_id="run_synthetic_complete",
         technical_status=TechnicalStatus.COMPLETE,
@@ -154,13 +230,105 @@ def _build_complete_report(tmp_repo: Path) -> tuple[EdaSummaryReport, str]:
                     checkpoint_max_length=256,
                     special_tokens=2,
                     deployment_eval_cap=None,
-                    overflow_rates_by_threshold={256: 0.25, 512: 0.0},
-                    chunk_count_stats=_sample_dist(base=1.0, scale=0.1),
+                    overflow_rates_by_threshold={
+                        256: 0.25,
+                        512: 0.0,
+                        1024: 0.0,
+                        2048: 0.0,
+                    },
+                    chunk_count_stats=_sample_dist(base=1.0, scale=0.1, count=7),
                     total_content_tokens=1200,
-                )
+                ),
+                TokenizerModelSummary(
+                    model_name="bamibert",
+                    checkpoint_id="Qualcomm-AI-Research/BamiBERT",
+                    status="completed",
+                    is_exact=True,
+                    word_segmentation="none",
+                    checkpoint_max_length=2048,
+                    special_tokens=2,
+                    deployment_eval_cap=None,
+                    overflow_rates_by_threshold={
+                        256: 0.25,
+                        512: 0.0,
+                        1024: 0.0,
+                        2048: 0.0,
+                    },
+                    chunk_count_stats=_sample_dist(base=1.0, scale=0.0, count=7),
+                    total_content_tokens=1200,
+                ),
             ],
             priority_models_exact_ready=True,
+            encoder_comparison_aligned=True,
             gate3_ready_for_decision=True,
+            tfidf=TfidfNgramSummary(
+                status="completed",
+                n_input=8,
+                n_usable=7,
+                n_measured=7,
+                n_zero_feature_docs=0,
+                zero_feature_ratio=0.0,
+                unigram_count_stats=tf_u,
+                bigram_count_stats=tf_g,
+                total_ngram_count_stats=tf_f,
+                distinct_ngram_count_stats=tf_d,
+                total_unigrams=round(tf_u.mean * 7),
+                total_bigrams=round(tf_g.mean * 7),
+                total_ngrams=round(tf_u.mean * 7) + round(tf_g.mean * 7),
+            ),
+            qwen3_8b=Qwen3PromptBudgetSummary(
+                checkpoint_id="Qwen/Qwen3-8B",
+                tokenizer_revision="main",
+                status="completed",
+                is_exact=True,
+                native_context=32768,
+                runtime_context=8192,
+                reserved_output_tokens=64,
+                raw_status="completed",
+                n_input=8,
+                n_usable=7,
+                n_raw_measured=7,
+                n_zero_raw=0,
+                n_valid_raw=7,
+                total_raw_tokens=175,
+                raw_token_stats=_sample_dist(base=20.0, count=7),
+                profiles=[
+                    QwenPromptProfileSummary(
+                        profile_name="zero_shot_proxy_v1",
+                        status="completed",
+                        limit_kind="native_context",
+                        context_limit=32768,
+                        reserved_output_tokens=64,
+                        n_input=8,
+                        n_usable=7,
+                        n_measured=7,
+                        n_zero_raw=0,
+                        n_valid=7,
+                        n_overflow=0,
+                        overflow_rate=0.0,
+                        prompt_token_stats=qw_prompt,
+                        prompt_overhead_stats=SignedDistributionSummary(
+                            count=7,
+                            mean=20.0,
+                            std=0.0,
+                            min=20.0,
+                            p10=20.0,
+                            p25=20.0,
+                            p50=20.0,
+                            p75=20.0,
+                            p90=20.0,
+                            p95=20.0,
+                            p99=20.0,
+                            max=20.0,
+                            iqr=0.0,
+                        ),
+                        required_token_stats=qw_req,
+                        remaining_budget_stats=qw_rem,
+                        headroom_tokens_stats=qw_headroom,
+                        shortfall_tokens_stats=qw_shortfall,
+                    )
+                ],
+            ),
         ),
         audio_stats=AudioStatsResult(
             eligible_audio_count=4,
@@ -739,7 +907,7 @@ def test_report_trial_input_consistency_and_not_run_reason_required(
             }
         )
 
-    # Cả hai True -> hợp lệ
+    # Cả hai True -> hợp lệ (nhưng trial input không thể mang gate3_ready_for_decision=True)
     both_true = EdaSummaryReport.model_validate(
         base_payload
         | {
@@ -747,6 +915,8 @@ def test_report_trial_input_consistency_and_not_run_reason_required(
             "input_fingerprints": _sample_fingerprints(is_trial_input=True).model_dump(
                 mode="python"
             ),
+            "token_analysis": base_payload["token_analysis"]
+            | {"gate3_ready_for_decision": False},
         }
     )
     assert both_true.is_trial_input is True
@@ -873,3 +1043,336 @@ def test_schema_export_atomic_write_preserves_prior_on_error(
     assert target.read_bytes() == sentinel_bytes
     leftover_tmps = list((tmp_repo / "schemas").glob("*.tmp"))
     assert leftover_tmps == []
+
+
+def test_schema_v1_1_reads_legacy_v1_0_json_and_validates_step05_extensions(
+    tmp_repo: Path,
+) -> None:
+    """Đảm bảo tương thích ngược khi đọc JSON `1.0.0` và kiểm định các model mới của Step 05 v2."""
+    complete_report, _ = _build_complete_report(tmp_repo)
+    legacy_payload = json.loads(complete_report.model_dump_json())
+    legacy_payload["eda_schema_version"] = "1.0.0"
+    legacy_payload["safe_config"].pop("tfidf_token_analysis", None)
+    legacy_payload["safe_config"].pop("qwen3_8b_token_analysis", None)
+    legacy_payload["token_analysis"].pop("tfidf", None)
+    legacy_payload["token_analysis"].pop("qwen3_8b", None)
+    legacy_payload["token_analysis"].pop("encoder_comparison_aligned", None)
+    legacy_payload["token_analysis"]["priority_models_exact_ready"] = False
+    legacy_payload["token_analysis"]["gate3_ready_for_decision"] = False
+
+    restored_legacy = EdaSummaryReport.model_validate_json(json.dumps(legacy_payload))
+    assert restored_legacy.eda_schema_version == "1.0.0"
+    assert restored_legacy.safe_config.tfidf_token_analysis is None
+    assert restored_legacy.safe_config.qwen3_8b_token_analysis is None
+    assert restored_legacy.token_analysis is not None
+    assert restored_legacy.token_analysis.tfidf is None
+    assert restored_legacy.token_analysis.qwen3_8b is None
+
+    # Kiểm định SignedDistributionSummary cho phép số âm nhưng DistributionSummary không nhận bất biến sai
+    signed = SignedDistributionSummary(
+        count=3,
+        mean=-1.0,
+        std=1.0,
+        min=-2.0,
+        p10=-1.8,
+        p25=-1.5,
+        p50=-1.0,
+        p75=-0.5,
+        p90=-0.2,
+        p95=-0.1,
+        p99=-0.02,
+        max=0.0,
+        iqr=1.0,
+    )
+    assert signed.min == -2.0
+
+    # TokenizerModelSummary skipped cấm total_content_tokens != 0 hoặc rate != None
+    with pytest.raises(ValidationError):
+        TokenizerModelSummary(
+            model_name="phobert_base_v2",
+            checkpoint_id="vinai/phobert-base-v2",
+            status="skipped",
+            skip_reason="missing_local_path",
+            is_exact=True,
+            word_segmentation="pyvi",
+            checkpoint_max_length=256,
+            special_tokens=2,
+            overflow_rates_by_threshold={256: 0.0},
+            chunk_count_stats=None,
+            total_content_tokens=0,
+        )
+
+    # gate3_ready_for_decision=True bị từ chối khi encoder_comparison_aligned=False (ngay cả khi đủ 2 encoder)
+    with pytest.raises(ValidationError, match="encoder_comparison_aligned"):
+        TokenAnalysisResult(
+            models=[
+                complete_report.token_analysis.models[0],  # type: ignore[union-attr]
+                complete_report.token_analysis.models[1],  # type: ignore[union-attr]
+            ],
+            priority_models_exact_ready=True,
+            encoder_comparison_aligned=False,
+            gate3_ready_for_decision=True,
+        )
+
+
+def test_rev01_gate3_and_tfidf_qwen_distribution_invariants(tmp_repo: Path) -> None:
+    """Rev 01 P1-3/P1-4/P1-5: khóa bất biến Gate 3, TF-IDF ratio/count, Qwen budget và phân bố."""
+    # 1. TokenAnalysisResult rỗng / thiếu BamiBERT / aligned=None bị từ chối nếu priority_models_exact_ready hoặc gate3 True
+    for bad_token_res in (
+        {
+            "models": [],
+            "priority_models_exact_ready": True,
+            "encoder_comparison_aligned": True,
+            "gate3_ready_for_decision": True,
+        },
+        {
+            "models": [],
+            "priority_models_exact_ready": True,
+            "encoder_comparison_aligned": None,
+            "gate3_ready_for_decision": True,
+        },
+        {
+            "models": [
+                TokenizerModelSummary(
+                    model_name="phobert_base_v2",
+                    checkpoint_id="vinai/phobert-base-v2",
+                    status="completed",
+                    is_exact=True,
+                    word_segmentation="pyvi",
+                    checkpoint_max_length=256,
+                    special_tokens=2,
+                    overflow_rates_by_threshold={256: 0.0},
+                    chunk_count_stats=_sample_dist(base=1.0, scale=0.1),
+                    total_content_tokens=100,
+                )
+            ],
+            "priority_models_exact_ready": True,
+            "encoder_comparison_aligned": True,
+            "gate3_ready_for_decision": True,
+        },
+    ):
+        with pytest.raises(ValidationError):
+            TokenAnalysisResult(**bad_token_res)
+
+    # 2. EdaSummaryReport với is_trial_input=True mà gate3_ready_for_decision=True bị từ chối
+    complete_report, _ = _build_complete_report(tmp_repo)
+    trial_payload = json.loads(complete_report.model_dump_json())
+    trial_payload["is_trial_input"] = True
+    trial_payload["input_fingerprints"]["is_trial_input"] = True
+    with pytest.raises(ValidationError):
+        EdaSummaryReport.model_validate(trial_payload)
+
+    # 3. DistributionSummary mean > max hoặc IQR != p75 - p25 bị từ chối
+    bad_dist_data = _sample_dist(base=10.0).model_dump()
+    with pytest.raises(ValidationError):
+        DistributionSummary(**(bad_dist_data | {"mean": 999.0}))
+    with pytest.raises(ValidationError):
+        DistributionSummary(**(bad_dist_data | {"iqr": 999.0}))
+
+    # 4. TfidfNgramSummary tỷ lệ 1.0 với 0/7 hoặc stats count=8 != n_measured=7 bị từ chối
+    dist7 = _sample_dist(base=10.0, count=7)
+    dist7_total = _sample_dist(base=20.0, count=7)
+    assert dist7.count == 7
+    with pytest.raises(ValidationError):
+        TfidfNgramSummary(
+            status="completed",
+            n_input=8,
+            n_usable=7,
+            n_measured=7,
+            n_zero_feature_docs=0,
+            zero_feature_ratio=1.0,
+            unigram_count_stats=dist7,
+            bigram_count_stats=dist7,
+            total_ngram_count_stats=dist7_total,
+            distinct_ngram_count_stats=dist7,
+            total_unigrams=round(dist7.mean * 7),
+            total_bigrams=round(dist7.mean * 7),
+            total_ngrams=round(dist7.mean * 7) * 2,
+        )
+    dist8 = DistributionSummary(
+        **(_sample_dist(base=10.0, count=7).model_dump() | {"count": 8})
+    )
+    with pytest.raises(ValidationError):
+        TfidfNgramSummary(
+            status="completed",
+            n_input=8,
+            n_usable=7,
+            n_measured=7,
+            n_zero_feature_docs=0,
+            zero_feature_ratio=0.0,
+            unigram_count_stats=dist8,
+            bigram_count_stats=dist7,
+            total_ngram_count_stats=dist7_total,
+            distinct_ngram_count_stats=dist7,
+            total_unigrams=round(dist7.mean * 7),
+            total_bigrams=round(dist7.mean * 7),
+            total_ngrams=round(dist7.mean * 7) * 2,
+        )
+
+    # 5. QwenPromptProfileSummary overflow_rate=1.0 với 0/7 hoặc lệch đại số budget bị từ chối
+    prompt_dist = _sample_dist(base=40.0, count=7)
+    req_dist = _sample_dist(base=104.0, count=7)
+    rem_mean = 32768.0 - req_dist.mean
+    rem_dist = SignedDistributionSummary(
+        count=7,
+        mean=rem_mean,
+        std=req_dist.std,
+        min=32768.0 - req_dist.max,
+        p10=32768.0 - req_dist.p90,
+        p25=32768.0 - req_dist.p75,
+        p50=32768.0 - req_dist.p50,
+        p75=32768.0 - req_dist.p25,
+        p90=32768.0 - req_dist.p10,
+        p95=32768.0 - req_dist.min - 0.5,
+        p99=32768.0 - req_dist.min - 0.1,
+        max=32768.0 - req_dist.min,
+        iqr=req_dist.iqr,
+    )
+    zero_dist = DistributionSummary(
+        count=7,
+        mean=0.0,
+        std=0.0,
+        min=0.0,
+        p10=0.0,
+        p25=0.0,
+        p50=0.0,
+        p75=0.0,
+        p90=0.0,
+        p95=0.0,
+        p99=0.0,
+        max=0.0,
+        iqr=0.0,
+    )
+    overhead_ok = SignedDistributionSummary(
+        count=7,
+        mean=20.0,
+        std=0.0,
+        min=20.0,
+        p10=20.0,
+        p25=20.0,
+        p50=20.0,
+        p75=20.0,
+        p90=20.0,
+        p95=20.0,
+        p99=20.0,
+        max=20.0,
+        iqr=0.0,
+    )
+    with pytest.raises(ValidationError):
+        QwenPromptProfileSummary(
+            profile_name="zero_shot_proxy_v1",
+            status="completed",
+            limit_kind="native_context",
+            context_limit=32768,
+            reserved_output_tokens=64,
+            n_input=8,
+            n_usable=7,
+            n_measured=7,
+            n_zero_raw=0,
+            n_valid=7,
+            n_overflow=0,
+            overflow_rate=1.0,
+            prompt_token_stats=prompt_dist,
+            prompt_overhead_stats=overhead_ok,
+            required_token_stats=req_dist,
+            remaining_budget_stats=rem_dist,
+            headroom_tokens_stats=_sample_dist(base=32650.0),
+            shortfall_tokens_stats=zero_dist,
+        )
+
+    # 6. Qwen3PromptBudgetSummary khóa danh tính & native_context=32768
+    with pytest.raises(ValidationError):
+        Qwen3PromptBudgetSummary(
+            checkpoint_id="xlm-roberta-base",
+            tokenizer_revision="main",
+            status="skipped",
+            skip_reason="disabled_in_config",
+            is_exact=True,
+            native_context=32768,
+            reserved_output_tokens=64,
+            raw_status="skipped",
+            raw_skip_reason="disabled_in_config",
+            n_input=8,
+            n_usable=7,
+            n_raw_measured=0,
+            n_zero_raw=0,
+            n_valid_raw=0,
+        )
+    with pytest.raises(ValidationError):
+        Qwen3PromptBudgetSummary(
+            checkpoint_id="Qwen/Qwen3-8B",
+            tokenizer_revision="main",
+            status="skipped",
+            skip_reason="disabled_in_config",
+            is_exact=True,
+            native_context=65536,  # type: ignore[arg-type]
+            reserved_output_tokens=64,
+            raw_status="skipped",
+            raw_skip_reason="disabled_in_config",
+            n_input=8,
+            n_usable=7,
+            n_raw_measured=0,
+            n_zero_raw=0,
+            n_valid_raw=0,
+        )
+
+
+def test_rev02_schema_zero_measured_and_gate3_core_digest_locks(
+    tmp_repo: Path,
+) -> None:
+    """Rev 02 P1-4/P1-5: chặn completed khi n_measured=0 và siết bằng chứng digest lõi Gate 3."""
+    with pytest.raises(ValidationError):
+        TfidfNgramSummary(
+            status="completed",
+            n_input=3,
+            n_usable=0,
+            n_measured=0,
+            n_zero_feature_docs=0,
+            zero_feature_ratio=None,
+        )
+    with pytest.raises(ValidationError):
+        Qwen3PromptBudgetSummary(
+            checkpoint_id="Qwen/Qwen3-8B",
+            tokenizer_revision="main",
+            status="completed",
+            is_exact=True,
+            native_context=32768,
+            reserved_output_tokens=64,
+            raw_status="completed",
+            n_input=3,
+            n_usable=0,
+            n_raw_measured=0,
+            n_zero_raw=0,
+            n_valid_raw=0,
+        )
+
+    # EdaSummaryReport với gate3_ready_for_decision=True phải bị từ chối nếu thiếu *.core_resource_sha256 hoặc thiếu expected_processed_records_sha256
+    report, _ = _build_complete_report(tmp_repo)
+    raw_report = report.model_dump(mode="python")
+    # Kiểm tra thiếu expected_processed_records_sha256 trong safe_config bị chặn
+    bad_no_proc = dict(raw_report)
+    bad_no_proc["safe_config"] = dict(raw_report["safe_config"]) | {
+        "expected_processed_records_sha256": None
+    }
+    with pytest.raises(ValidationError):
+        EdaSummaryReport.model_validate(bad_no_proc)
+
+    # Trùng *.core_resource_sha256 giữa PhoBERT và BamiBERT bị chặn
+    bad_dup_core = dict(raw_report)
+    bad_dup_core["module_executions"] = [
+        (
+            dict(rec)
+            | {
+                "resource_fingerprints": dict(rec["resource_fingerprints"])
+                | {
+                    "phobert_base_v2.core_resource_sha256": HEX_A,
+                    "bamibert.core_resource_sha256": HEX_A,
+                }
+            }
+            if rec["module_name"] == "token_analysis"
+            else rec
+        )
+        for rec in raw_report["module_executions"]
+    ]
+    with pytest.raises(ValidationError):
+        EdaSummaryReport.model_validate(bad_dup_core)

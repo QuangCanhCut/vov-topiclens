@@ -1,7 +1,7 @@
 # Kế hoạch Triển khai Chi tiết Giai đoạn 03 (`vov_data_analysis` & `notebooks`) — VOV-TopicLens
 
-- **Phiên bản tài liệu:** `1.1.0`
-- **Trạng thái:** Revised Design Baseline (Step 01 + Revision 01 đã nghiệm thu kỹ thuật trên synthetic offline; Steps 02–10 chưa triển khai; Gate 1 đã đóng do thay đổi phạm vi: `N/A — chủ dự án loại nhãn cũ khỏi phạm vi, chưa khảo sát nguồn`; Gates 2, 3, 4 ở trạng thái `pending`)
+- **Phiên bản tài liệu:** `1.2.0` *(Cập nhật cho Step 05 v2: chốt 4 phương pháp thực nghiệm TF-IDF + Linear SVM, PhoBERT-base-v2, BamiBERT, Qwen3-8B; loại XLM-R khỏi kế hoạch hiện tại)*
+- **Trạng thái:** Revised Design Baseline (Steps 01–04 đã nghiệm thu kỹ thuật trên synthetic offline; Steps 05–10 chưa triển khai; Gate 1 đã đóng do thay đổi phạm vi: `N/A — chủ dự án loại nhãn cũ khỏi phạm vi, chưa khảo sát nguồn`; Gates 2, 3, 4 ở trạng thái `pending`)
 - **Nguyên tắc vận hành:** Triển khai tuần tự từng Step; sau mỗi Step phải chạy đủ lệnh kiểm tra, báo cáo thực tế và dừng chờ phê duyệt mới chuyển sang Step tiếp theo. Tuyệt đối không tự ý chạy trên dữ liệu thật hay commit khi chưa được yêu cầu.
 
 ---
@@ -16,7 +16,7 @@ Thiết kế lộ trình giữ nguyên **10 Steps**, **7 module phân tích ho�
 | **Step 02** | Pipeline & Partial Report Foundation | `pipeline.py` (nền điều phối), `report.py` (xuất partial an toàn), nối `--modules`/`--force-overwrite` ở `run_eda.py` *(chưa có module nghiệp vụ mới)* | Step 01 | *(Gate 1 đóng — `N/A`)* | P0 (Hạ tầng điều phối & partial) |
 | **Step 03** | Deduplication Audit & Inter-Cluster Scan | `dedup_audit.py` + nối `pipeline.py` | Step 01, Step 02 | **Gate 2** | P0 (Module thực đầu tiên; quyết định giữ/sửa `dedup.*`) |
 | **Step 04** | Corpus Statistics, Missingness & Eligibility | `corpus_stats.py` + nối `pipeline.py` | Step 01, Step 02 | — | P1 |
-| **Step 05** | Transcript Length & Multi-Tokenizer Analysis | `transcript_stats.py`, `token_analysis.py` + nối `pipeline.py` | Step 01, Step 02 | **Gate 3** | P1 (PhoBERT 256 / BamiBERT 2048) |
+| **Step 05** | Transcript Length & Four-Method Input Analysis | `transcript_stats.py`, `token_analysis.py` (TF-IDF n-gram, PhoBERT 256, BamiBERT 2048, Qwen3-8B prompt budget) + nối `pipeline.py` | Step 01, Step 02 | **Gate 3** | P1 (PhoBERT 256 / BamiBERT 2048; kèm baseline TF-IDF & đối chứng Qwen3-8B) |
 | **Step 06** | Audio Duration & Audio-Text Correlation | `audio_stats.py` + nối `pipeline.py` | Step 01, Step 02 | — | P1 |
 | **Step 07** | Transcript Quality, 5-Bin ASR Proxy & Screening Review | `asr_analysis.py` + nối `pipeline.py` | Step 01, Step 02 | — | P1 (Bằng chứng RQ5 & mẫu ASR) |
 | **Step 08** | Unsupervised Topic Discovery (Cluster-level) | `topic_discovery.py` + nối `pipeline.py` | Step 01, Step 02, Gate 2 | **Gate 4** (đọc CSV ngay) | P1 (Ứng viên Taxonomy Phase 04) |
@@ -30,7 +30,7 @@ flowchart TD
     S01["Step 01: Foundation, Config, Schemas, Loader & CLI Base\n(Đã nghiệm thu + Rev 01)"] --> S02["Step 02: Pipeline & Partial Report Foundation\n(pipeline.py + report.py cơ bản + --modules)"]
     S02 --> S03["Step 03: dedup_audit\n(Gate 2 — Module thực đầu tiên)"]
     S02 --> S04["Step 04: corpus_stats"]
-    S02 --> S05["Step 05: transcript_stats & token_analysis\n(Gate 3: PhoBERT 256 / BamiBERT 2048)"]
+    S02 --> S05["Step 05: transcript_stats & token_analysis\n(Gate 3: PhoBERT 256 / BamiBERT 2048 + TF-IDF / Qwen3-8B)"]
     S02 --> S06["Step 06: audio_stats"]
     S02 --> S07["Step 07: asr_analysis\n(Review mẫu ASR)"]
     S03 --> S08["Step 08: topic_discovery\n(Gate 4: Đọc CSV trực tiếp)"]
@@ -447,25 +447,26 @@ Cung cấp bảng thống kê nền chuẩn xác về mức độ thiếu dữ l
 
 ---
 
-## Step 05 — Transcript Length & Extensible Multi-Tokenizer Analysis (**Decision Gate 3**)
+## Step 05 — Transcript Length & Four-Method Input Analysis (**Decision Gate 3**)
 
 ### 1. Objective
-Triển khai `transcript_stats.py` (ký tự, whitespace units, từ tiếng Việt) và `token_analysis.py` (đếm token mở rộng theo nhiều mô hình: chế độ estimator + exact offline tokenizer cho PhoBERT, XLM-R, BamiBERT, Teacher LLM).
+Triển khai `transcript_stats.py` (ký tự, đơn vị tách khoảng trắng `word_count_*`, tùy chọn `word_count_pyvi`) và `token_analysis.py` phục vụ đúng **4 phương pháp thực nghiệm đã chốt**: (1) **TF-IDF + Linear SVM** (đếm `U`, `G`, `F = U + G`, `D` trước khi học từ vựng), (2) **PhoBERT-base-v2** (`vinai/phobert-base-v2`, `256` token, `pyvi`), (3) **BamiBERT** (`Qualcomm-AI-Research/BamiBERT`, `2048` token, văn bản thô, tùy chọn `deployment_eval_cap`), và (4) **Qwen3-8B** (`Qwen/Qwen3-8B`, đo ngân sách prompt `zero_shot_proxy_v1` / `few_shot_proxy_v1` khi `enable_thinking=False`). `LightweightTokenEstimator` chỉ là tiện ích chạy thử kỹ thuật, mặc định `enabled: false`, không nằm trong 4 kết quả nghiên cứu.
 
 ### 2. Why
-Các Encoder có thông số khác biệt rõ rệt: **PhoBERT** (`vinai/phobert-base-v2`, `256` token, bắt buộc tách từ ngoài `pyvi`), **BamiBERT** (`Qualcomm-AI-Research/BamiBERT`, theo model card hỗ trợ tối đa **`2048` token**, đầu vào văn bản thô không cần tách từ ngoài), và **XLM-R** (`xlm-roberta-base`, `512` token, đối chứng). Cần đo chính xác tỷ lệ tràn và số chunk để chốt chiến lược cho **Gate 3** ở Phase 07 mà không nhầm giới hạn mô hình.
+Các phương pháp có đơn vị đầu vào và giới hạn ngữ cảnh khác biệt rõ rệt: **TF-IDF + Linear SVM** đo mật độ unigram/bigram trước khi fit trên train; **PhoBERT-base-v2** (`256` token, bắt buộc `pyvi` — dự án dùng `pyvi`, khác `RDRSegmenter` mà tác giả VinAI khuyến nghị); **BamiBERT** (`2048` token theo model card, đầu vào văn bản thô, có thể thử cap CPU `512`/`1024` `[EXPERIMENTAL]`); và **Qwen3-8B** (`native_context = 32768`, đối chứng LLM zero-shot/few-shot trên Gold về sau, không tự quyết định Teacher gán nhãn). Cần đo chính xác từng nhánh để chốt chiến lược chunking cho **Gate 3** ở Phase 07 mà không trộn đơn vị đo hoặc nhầm giới hạn mô hình.
 
 ### 3. Prerequisites
-- Step 01 (+ Revision 01) và Step 02 (hạ tầng `pipeline.py`, `report.py`) hoàn tất.
+- Step 01 (+ Revision 01) và Step 02 (hạ tầng `pipeline.py`, `report.py`) hoàn tất (không chờ Gate 2 và không yêu cầu chạy `corpus_stats` hay `dedup_audit` trước).
 
 ### 4. Scope
-- Triển khai `vov_data_analysis/transcript_stats.py` và `vov_data_analysis/token_analysis.py`.
-- Tạo mock local tokenizer tối giản trong `tests/fixtures/synthetic/mock_tokenizer/` để test offline 100%.
-- Đăng ký `transcript_stats`, `token_analysis` vào `pipeline.py`, `report.py` và `scripts/run_eda.py`.
-- Viết `tests/analysis/test_transcript_stats.py` và `tests/analysis/test_token_analysis.py`.
+- Cập nhật đồng bộ tài liệu thiết kế Phase 03 (`v1.2.0`), `configs/analysis.example.yaml` (3 nhánh `tfidf`, `qwen3_8b`, `models` và loại `xlm_roberta_base`), `config.py` (kèm lỗi di trú rõ ràng nếu override cũ còn `xlm_roberta_base`), `schemas.py` (`EDA_SCHEMA_VERSION = "1.1.0"`, giữ tương thích đọc artifact cũ) và sinh lại `schemas/eda_report.schema.json`.
+- Triển khai `vov_data_analysis/transcript_stats.py` và `vov_data_analysis/token_analysis.py` với quy ước chọn mẫu chung 5 lát cắt (`record/original`, `record/edited`, `cluster_rep/original`, `cluster_rep/edited`, `cluster_rep/preferred`).
+- Tạo mock local tokenizer tối giản trong `tests/fixtures/synthetic/mock_tokenizer/` (đúng 3 tệp JSON, không có `config.json` hoặc weights) để test offline 100%.
+- Đăng ký `transcript_stats`, `token_analysis` vào `pipeline.py`, `report.py` (5 hợp đồng bảng công khai chuẩn) và `scripts/run_eda.py`.
+- Viết `tests/analysis/test_transcript_stats.py`, `tests/analysis/test_token_analysis.py` và cập nhật `tests/analysis/test_config.py`, `tests/analysis/test_schemas.py`.
 
 ### 5. Out of Scope
-- Không tự tải weights hay tokenizer từ HuggingFace Hub qua mạng; không huấn luyện Encoder; không quy đổi trực tiếp số token encoder thành chi phí Teacher trước khi chọn Teacher.
+- Không tự tải weights hay tokenizer từ HuggingFace Hub qua mạng; không huấn luyện SVM/Encoder/SLM; không gọi `fit`/`transform` TF-IDF; không chạy inference Qwen3-8B và không tự quyết định Teacher gán nhãn; không đưa `XLM-R`, `14B` hay model thứ năm vào kế hoạch Step 05; giữ nguyên logic khám phá chủ đề không giám sát ở Step 08.
 
 ### 6. Files to Create (Tracked — Đường dẫn từ root)
 - `vov_data_analysis/transcript_stats.py`
@@ -476,70 +477,88 @@ Các Encoder có thông số khác biệt rõ rệt: **PhoBERT** (`vinai/phobert
 - `tests/analysis/test_transcript_stats.py`
 - `tests/analysis/test_token_analysis.py`
 
-### 6b. Local Output Only & Read-Only
-- **Local Output Only (khi chạy Gate 3 cục bộ):** `artifacts/reports/eda_gate3_tokens/tables/transcript_lengths.csv`, `artifacts/reports/eda_gate3_tokens/tables/token_lengths.csv`, `artifacts/reports/eda_gate3_tokens/tables/token_overflow.csv`, `artifacts/reports/eda_gate3_tokens/eda_summary.json`, `artifacts/reports/eda_gate3_tokens/run_metadata.json`, `artifacts/reports/eda_gate3_tokens/eda_manifest.json`
-- **Read-Only (Cấm sửa):** `data/processed/records_v1.jsonl`, `data/processed/preprocessing_summary.json`
+### 6b. Files Generated (Tracked) & Local Output Only & Read-Only
+- **Generated (Tracked):** `schemas/eda_report.schema.json` *(sinh tự động bằng `python -W error::RuntimeWarning -m vov_data_analysis.schemas --output schemas/eda_report.schema.json`, không chỉnh tay)*
+- **Local Output Only (khi chạy Gate 3 cục bộ):** tối đa 5 CSV và 3 JSON trong `artifacts/reports/eda_gate3_tokens/`: `tables/transcript_lengths.csv`, `tables/token_lengths.csv`, `tables/token_overflow.csv`, `tables/tfidf_ngrams.csv`, `tables/qwen_prompt_budget.csv`, `eda_summary.json`, `run_metadata.json`, `eda_manifest.json`
+- **Read-Only (Cấm sửa):** `data/processed/records_v1.jsonl`, `data/processed/preprocessing_summary.json`, `data/interim/records_interim.meta.json`, `vov_data_collector/data/**`, `vov_data_preprocessing/**`
 
 ### 7. Files to Modify (Tracked — Đường dẫn từ root)
 - `vov_data_analysis/pipeline.py`
 - `vov_data_analysis/report.py`
 - `scripts/run_eda.py`
 - `vov_data_analysis/README.md`
+- `vov_data_analysis/docs/implementation_plan.md`
+- `vov_data_analysis/docs/architecture.md`
+- `vov_data_analysis/docs/analysis_methodology.md`
+- `configs/analysis.example.yaml`
+- `vov_data_analysis/config.py`
+- `vov_data_analysis/schemas.py`
+- `vov_data_analysis/requirements.txt`
+- `schemas/README.md`
+- `tests/analysis/test_config.py`
+- `tests/analysis/test_schemas.py`
 
 ### 7b. Conditional Files to Modify (Chỉ cập nhật khi thỏa đủ điều kiện Gate)
 - `research/experiment_log.md` — **CHỈ** được phép cập nhật khi thỏa đồng thời 3 điều kiện: (1) đã có kết quả chạy cục bộ thực tế, (2) người dùng đã xác nhận kết luận Decision Gate 3, và (3) có yêu cầu ghi nhận kết quả. Tuyệt đối không cập nhật chỉ vì synthetic tests pass.
 
 ### 8. Implementation Details
-- `transcript_stats.py`: Tính phân bố (`mean`, `std`, `min`, `p10`, `p25`, `p50`, `p75`, `p90`, `p95`, `p99`, `max`, `IQR`) cho `char_count_*`, `word_count_*` (whitespace) và word-segmented count (khi bật `pyvi`) riêng cho `original` và `edited`, trên cả cấp bản ghi lẫn cấp đại diện cụm.
+- **Quy ước chọn mẫu chung (`transcript_stats.py`):** Dùng cùng quy tắc `usable` của Step 04 trên `corpus.records` (không đọc lại JSONL, không sửa dữ liệu, cờ `too_short_*`/`high_non_vn_ratio_*` không tự loại mẫu). Lập 5 lát cắt CSV: `record/original`, `record/edited`, `cluster_rep/original`, `cluster_rep/edited`, `cluster_rep/preferred` (chọn đại diện theo `min(record_id)` thay vì độ dài; `preferred` ưu tiên `edited` usable trong cụm rồi mới đến `original` usable). Các summary JSON của Step 05 dùng `cluster_rep/preferred`.
+- `transcript_stats.py`: Tính `DistributionSummary` (`ddof=0`, phân vị nội suy tuyến tính, `IQR = p75 - p25`; rỗng trả `None`, 1 phần tử `std=0.0`) và ngoại lệ Tukey (`< Q1 - 1.5*IQR`, `> Q3 + 1.5*IQR`) cho `char_count_*` và `word_count_*` (đơn vị khoảng trắng từ Phase 02). Bổ sung dòng CSV `word_count_pyvi` khi có model bật yêu cầu `pyvi` (nếu thiếu `pyvi`, phát cảnh báo sạch và giữ thống kê cơ bản, không dùng whitespace giả làm `pyvi`). `outlier_record_count` đếm hợp duy nhất `record_id` ngoại lệ trên `record` scope ở cả 2 variant.
 - `token_analysis.py`:
-  - `BaseTokenCounter` + `LightweightTokenEstimator` (chỉ phục vụ chạy thử, `is_exact=False`) + `HuggingFaceExactTokenCounter(local_path, local_files_only=True, truncation=False, word_segmentation=...)`.
-  - Hỗ trợ PhoBERT (`vinai/phobert-base-v2`, `max=256`, `word_segmentation="pyvi"`), BamiBERT (`Qualcomm-AI-Research/BamiBERT`, `max=2048`, `word_segmentation="none"`, tách bạch với `deployment_eval_cap` tùy chọn nếu thử `512` trên CPU `[EXPERIMENTAL]`), XLM-R (`xlm-roberta-base`, `max=512`, `word_segmentation="none"`).
-  - Áp dụng công thức chuẩn với $C$ (token nội dung), $S$ (special tokens), $M$ (`max_total_length`), $B = M - S$, $O$ (`overlap_tokens`, $0 \le O < B$): tràn nếu $C + S > M$; văn bản hợp lệ ($C > 0$) có `chunks = 1` nếu $C \le B$, ngược lại `1 + ceil((C - B) / (B - O))` (**không** cộng/trừ `S` hai lần).
-  - Nếu thiếu exact tokenizer cục bộ của mô hình ưu tiên (PhoBERT hoặc BamiBERT), ghi trạng thái `status="skipped"` kèm lý do, đặt `gate3_ready_for_decision=False` (Gate 3 **`pending`**).
-  - Khi chưa chọn Teacher LLM cho Phase 06, chỉ xuất ước lượng giả định tham khảo kèm tên tokenizer nguồn, tuyệt đối **không** quy đổi thẳng token encoder thành chi phí API/Teacher.
+  - **Nhánh TF-IDF + Linear SVM:** Dùng `TfidfVectorizer(analyzer="word", lowercase=True, strip_accents=None, stop_words=None, token_pattern=r"(?u)\b\w+\b", ngram_range=(1, 2)).build_analyzer()` trên bản sao chuẩn hóa NFC; tính `U`, `G = max(U - 1, 0)`, `F = U + G`, `D = len(set(terms))` và tỷ lệ `F == 0` trước khi học từ vựng (cấm `fit`/`transform`/xuất n-gram).
+  - **Nhánh Encoder (`PhoBERT-base-v2`, `BamiBERT`) & `LightweightTokenEstimator`:** Exact chỉ nạp `AutoTokenizer.from_pretrained(local_path, local_files_only=True, trust_remote_code=False)` (không fallback Hub, phân giải tương đối theo `repo_root`, kiểm chứng `L - C == spec.special_tokens` và không truncation/padding). Áp dụng công thức $B = M - S$, $0 \le O < B$, tràn khi $C + S > T$ trên $C > 0$, `chunks = 1` nếu $0 < C \le B$ else `1 + ceil((C - B)/(B - O))` (`C = 0` trả `0` chunk và loại khỏi mẫu số). Tách `checkpoint_max_length` (256 / 2048), `comparison_thresholds` (`[256, 512, 1024, 2048, 4096]`), và `deployment_eval_cap` (`[EXPERIMENTAL]`).
+  - **Nhánh Qwen3-8B:** Nạp offline tokenizer `Qwen/Qwen3-8B` tương tự; đếm `R` (`add_special_tokens=False`) một lần và `P` bằng `apply_chat_template(messages, tokenize=True, add_generation_prompt=True, enable_thinking=False, truncation=False, padding=False, return_dict=False)` trên 2 profile mô phỏng cố định (`zero_shot_proxy_v1`, `few_shot_proxy_v1`, `is_proxy=True`). Đánh giá ngân sách theo `H` (`native_context=32768`, tùy chọn `runtime_context <= N`) và `A = reserved_output_tokens` (`0 < A < D`): `required = P + A`, `remaining = H - required` (cho phép âm qua `SignedDistributionSummary` + tách riêng `headroom`/`shortfall`), tràn khi `required > H` trên `R > 0` và `P` hợp lệ; không tính chunks cho Qwen.
+  - **Trạng thái & Gate 3:** `priority_models_exact_ready` chỉ `True` khi đủ cả PhoBERT (`256`, `pyvi`) và BamiBERT (`2048`, `none`) dùng backend cài đặt thật cùng thư mục/tài nguyên tokenizer lõi tách biệt, khớp `expected_core_resource_sha256` và `expected_processed_records_sha256` trên cùng tập `cluster_rep/preferred` (`encoder_comparison_aligned=True`). `gate3_ready_for_decision` giữ `False` với mock, estimator, spy, trial, trùng digest/thư mục, thiếu chứng thực hoặc sai lệch mẫu số, và Gate 3 luôn ở `review_status="pending_human_review"`. Khi `chunk_count_stats` được ghi ở JSON, đối chiếu CSV theo kịch bản hiệu lực (`deployment_cap` nếu đặt `deployment_eval_cap`, ngược lại `checkpoint`), bảo đảm bất biến nội nhóm và liên bảng `token_lengths.csv` ↔ `token_overflow.csv`.
 
 ### 9. Input / Output
 - **Input:** `LoadedCorpus`, `AnalysisConfig`.
-- **Output:** `TranscriptStatsOutput`, `TokenAnalysisOutput` (kèm `resource_fingerprints` của từng tokenizer cục bộ).
+- **Output:** `TranscriptStatsOutput`, `TokenAnalysisOutput` (kèm tối đa 5 bảng CSV công khai, `resource_fingerprints`, `warnings`).
 
 ### 10. Edge Cases
-- Thư mục `local_path` chưa có trên máy khi `missing_tokenizer_policy="warn_and_skip_exact"` → đánh dấu `skipped` và `gate3_ready_for_decision=False`.
-- Biên công thức `M=256, S=2, O=64`: `C=254` phải cho `1` chunk, `C=255` phải cho `2` chunk; `C=0` cho `0` chunk; `O >= M - S` bị từ chối.
+- Override cũ còn `xlm_roberta_base` → trả `ConfigMigrationError` rõ ràng (`retired_model_xlm_roberta_base`), không tự thêm lại.
+- Thư mục `local_path` chưa có trên máy khi `missing_tokenizer_policy="warn_and_skip_exact"` → từng nhánh/model ghi `status="skipped"` kèm mã lý do sạch (`chunk_count_stats=None`, `total_content_tokens=0`, tỷ lệ `None`), giữ `gate3_ready_for_decision=False`; khi không đo được bản ghi usable nào trên cả 5 lát cắt thì các nhánh và `token_analysis` trả `SKIPPED` (`no_usable_transcripts`), phân biệt rõ với văn bản usable `"!!!"` (`n_measured=1`, `n_zero_feature_docs=1`, `zero_feature_ratio=1.0`).
+- Qwen thiếu `chat_template` hoặc không hỗ trợ `enable_thinking=False` → giữ kết quả `raw` (`partial_raw_only`) khi `warn_and_skip_exact`, đánh dấu profile `skipped`.
+- Biên công thức `M=256, S=2, O=64`: `C=254` → `1` chunk, `C=255` → `2` chunks, `C=444` → `2` chunks, `C=445` → `3` chunks, `C=0` → `0` chunks. Qwen `H=32768, A=64`: `P=32704` → `remaining=0` (không tràn), `P=32705` → `remaining=-1` (tràn).
 
 ### 11. Testing Plan
-- `test_transcript_stats.py`: kiểm định chính xác percentiles, IQR, tập chỉ có 1 bản ghi, bản ghi thiếu `edited`.
-- `test_token_analysis.py`: test `LightweightTokenEstimator`, test `HuggingFaceExactTokenCounter` với `mock_tokenizer/` (`local_files_only=True`, không truncation), test `estimate_chunk_count` tại đúng các ca biên `M=256, S=2, O=64, C=254 -> 1` và `C=255 -> 2`, test BamiBERT config `checkpoint_max_length=2048` (`word_segmentation="none"`) vs optional `deployment_eval_cap=512`, test PhoBERT `pyvi`, và test thiếu local tokenizer ưu tiên dẫn đến `status="skipped"` + `gate3_ready_for_decision=False`.
+- `test_transcript_stats.py`: đối chứng phân vị tính tay `[10, 20, 30, 40, 50]`, ngoại lệ Tukey `[10, 10, 10, 10, 100]` (`IQR=0`), bộ 4 record/3 cụm kiểm `cluster_rep/preferred`, ca rỗng/singleton/thiếu edited/trial/multi-metric outlier, PyVi vs whitespace, không import `transformers`.
+- `test_token_analysis.py`: kiểm định fixture `mock_tokenizer/`, integration offline với `HuggingFaceExactTokenCounter` (nếu có `transformers`), spy kiểm loader/no-network/no-truncation/PyVi-only-PhoBERT, `LightweightTokenEstimator`, toàn bộ biên chunking & BamiBERT `2048` vs cap `512`/`1024`, đối chứng 5 ca TF-IDF `U/G/F/D` + NFC/NFD + spy chặn `fit`/`transform`, mock `chat_template` Qwen3-8B (`zero_shot_proxy_v1`/`few_shot_proxy_v1`, `add_generation_prompt=True`, `enable_thinking=False`, ngưỡng `32703/32704/32705`, `shortfall`), điều kiện Gate 3, tích hợp CLI/pipeline (`transcript_stats`, `token_analysis`, 4 modules), kiểm định bảng `report.py` và chống rò PII/path.
+- `test_config.py` & `test_schemas.py`: cập nhật default YAML 3 nhánh, test di trú loại `xlm_roberta_base`, merge theo `name`/field, đọc JSON v1.0.0 cũ và validate JSON Schema Draft 2020-12 v1.1.0 mới.
 
 ### 12. Validation Commands
 ```powershell
-.\.venv\Scripts\python.exe -m pytest tests/analysis/test_transcript_stats.py tests/analysis/test_token_analysis.py -v --basetemp=.pytest_cache/tmp
+$env:HF_HUB_OFFLINE = "1"
+$env:TRANSFORMERS_OFFLINE = "1"
+.\.venv\Scripts\python.exe -W error::RuntimeWarning -m vov_data_analysis.schemas --output schemas/eda_report.schema.json
+.\.venv\Scripts\python.exe -m pytest tests/analysis/test_transcript_stats.py tests/analysis/test_token_analysis.py -v -rs
+.\.venv\Scripts\python.exe -m pytest tests/preprocessing/ tests/analysis/ -q -rs
 .\.venv\Scripts\python.exe -m ruff check vov_data_analysis scripts tests/analysis
 
-# Lệnh chạy Gate 3 cục bộ trên dữ liệu thật (CHỈ chạy khi được yêu cầu sau khi cấu hình local tokenizer;
-# bắt buộc truyền rõ --config và --local-config để nạp exact tokenizer cục bộ, tránh chỉ chạy estimator):
+# Lệnh chạy Gate 3 cục bộ trên dữ liệu thật (CHỈ chạy khi chủ dự án yêu cầu;
+# phải có analysis.local.yaml bật đủ PhoBERT, BamiBERT và tùy chọn TF-IDF/Qwen3-8B):
 .\.venv\Scripts\python.exe scripts/run_eda.py --config configs/analysis.example.yaml --local-config configs/analysis.local.yaml --modules transcript_stats token_analysis --output-dir artifacts/reports/eda_gate3_tokens
 ```
 
 ### 13. Expected Artifacts
-- Hai module thống kê độ dài + `mock_tokenizer/` fixture offline.
+- Hai module thống kê độ dài & phân tích 4 phương pháp, `mock_tokenizer/` fixture offline, 5 hợp đồng bảng công khai và `schemas/eda_report.schema.json` cập nhật (`1.1.0`).
 
 ### 14. Acceptance Criteria
-- Test tự động pass 100% offline. Phân biệt rõ `is_exact`, `checkpoint_max_length` (PhoBERT `256` / BamiBERT `2048` / XLM-R `512`) và `deployment_eval_cap`.
+- Test tự động pass 100% offline trên dữ liệu synthetic; phân biệt rõ estimator, counter giả, exact trên mock tokenizer và exact checkpoint thật chưa chạy.
 - **Trạng thái Gate 3:** giữ **`pending`** nếu chỉ mới chạy synthetic test hoặc thiếu exact tokenizer của PhoBERT/BamiBERT.
 
 ### 15. Human Review (**Decision Gate 3**)
 - **Người duyệt:** Chủ dự án / ML Engineer; **nơi ghi kết luận:** `research/experiment_log.md`.
-- **Đọc trực tiếp:** `tables/transcript_lengths.csv`, `tables/token_lengths.csv`, `tables/token_overflow.csv`.
-- **Quyết định:** Sau khi chạy với exact tokenizer cục bộ cho PhoBERT (`256`) và BamiBERT (`2048`) (và XLM-R `512` đối chứng nếu có), chốt chiến lược `chunking` (`M, O`) cho PhoBERT vs phương án BamiBERT (`2048` hoặc thử `512` CPU). Không quy đổi thẳng token encoder thành chi phí Teacher trước khi chọn Teacher ở Phase 06.
+- **Đọc trực tiếp:** `tables/transcript_lengths.csv`, `tables/token_lengths.csv`, `tables/token_overflow.csv`, `tables/tfidf_ngrams.csv`, `tables/qwen_prompt_budget.csv`.
+- **Quyết định:** Sau khi chạy với exact tokenizer cục bộ cho PhoBERT (`256`) và BamiBERT (`2048`), chốt chiến lược `chunking` (`M, O`) cho PhoBERT vs phương án BamiBERT (`2048` hoặc thử cap CPU). Không quy đổi thẳng token encoder thành chi phí Teacher và không dùng Qwen3-8B (đối chứng LLM) để tự quyết định Teacher gán nhãn.
 
 ### 16. Risks & Mitigation
-- *Rủi ro:* Đưa kết luận từ `LightweightTokenEstimator` hoặc nhầm BamiBERT max `512` thay vì `2048` của model card. *Giảm thiểu:* Bắt buộc gắn cờ `is_exact`, tách `checkpoint_max_length=2048` khỏi `deployment_eval_cap`, và tự động giữ `gate3_ready_for_decision=False` nếu thiếu exact tokenizer ưu tiên.
+- *Rủi ro:* Đưa kết luận từ `LightweightTokenEstimator`, mock tokenizer, hoặc nhầm BamiBERT max `512` thay vì `2048`; hoặc trộn đơn vị đo TF-IDF/Qwen vào tỷ lệ tràn encoder. *Giảm thiểu:* Tách 3 nhánh cấu hình/schema độc lập, gắn `is_exact`/`is_proxy`, tách `checkpoint_max_length=2048` khỏi `deployment_eval_cap`, và giữ `gate3_ready_for_decision=False` nếu thiếu exact tokenizer ưu tiên hoặc lệch mẫu số.
 
 ### 17. Dependencies for Next Step
 - Kết quả cung cấp trực tiếp cho Step 09 (`visualization.py`, `report.py`).
 
 ### 18. Suggested Git Commit Message
-`feat(analysis): implement phase 03 step 05 transcript length and extensible token analysis`
+`feat(analysis): implement phase 03 step 05 transcript length and four-method token analysis`
 
 ---
 
@@ -969,7 +988,7 @@ git check-ignore -v artifacts/reports/eda_v1/ configs/analysis.local.yaml
 - [ ] **Step 02:** Pipeline & Partial Report Foundation *(Gate 1 đóng: `N/A — chủ dự án loại nhãn cũ khỏi phạm vi, chưa khảo sát nguồn`)*
 - [ ] **Step 03:** Deduplication Audit & Inter-Cluster Scan (**Decision Gate 2**)
 - [ ] **Step 04:** Corpus Statistics, Missingness & Eligibility Analysis
-- [ ] **Step 05:** Transcript Length & Extensible Multi-Tokenizer Analysis (**Decision Gate 3**)
+- [ ] **Step 05:** Transcript Length & Four-Method Input Analysis (**Decision Gate 3**)
 - [ ] **Step 06:** Audio Duration & Audio-Text Correlation
 - [ ] **Step 07:** Transcript Quality, 5-Bin ASR Proxy & Screening Review
 - [ ] **Step 08:** Unsupervised Topic Discovery (**Decision Gate 4**)
@@ -983,7 +1002,7 @@ git check-ignore -v artifacts/reports/eda_v1/ configs/analysis.local.yaml
 - [ ] Toàn bộ test tự động (`pytest tests/analysis/` và `pytest tests/preprocessing/`) đạt 100% trên dữ liệu tổng hợp, offline, không dùng dữ liệu VOV thật (`technical_status` của code & tests).
 - [ ] `ruff check` và `ruff format --check` sạch 0 lỗi; `python -W error::RuntimeWarning -m vov_data_analysis.schemas` thoát mã 0.
 - [ ] Đã chạy `scripts/run_eda.py` thành công trên `2.611` bản ghi cục bộ khi được yêu cầu (`technical_status == "complete"`), `verify_eda_outputs()` xác minh toàn vẹn checksum mọi artifact, config snapshot và resource fingerprints trong `artifacts/reports/eda_v1/` (với 7 module hoạt động `completed`/`skipped` và bản ghi tương thích `category_audit="skipped"`, `reason="excluded_by_project_scope"`).
-- [ ] Đã chốt rõ bằng văn bản (`review_status == "approved"`) cả **3 Decision Gates hiệu lực** trên dữ liệu thật (và ghi nhận Gate 1 đã đóng do thay đổi phạm vi: `N/A — chủ dự án loại nhãn cũ khỏi phạm vi, chưa khảo sát nguồn`): (1) **Gate 2** ngưỡng dedup (sau rà soát 100% hợp `size=8`, `size=4`, `5` cụm `size=3`, `10` cụm `near` & liên cụm `[0.75, tau_verify)` / `>= tau_verify`); (2) **Gate 3** chiến lược chunking dựa trên exact tokenizer cho PhoBERT `256` / BamiBERT `2048` (+ XLM-R `512` đối chứng); (3) **Gate 4** danh sách chủ đề ứng viên (đọc CSV ở Step 08 và đối chiếu đúng phiên bản qua Notebook 04 ở Step 10).
+- [ ] Đã chốt rõ bằng văn bản (`review_status == "approved"`) cả **3 Decision Gates hiệu lực** trên dữ liệu thật (và ghi nhận Gate 1 đã đóng do thay đổi phạm vi: `N/A — chủ dự án loại nhãn cũ khỏi phạm vi, chưa khảo sát nguồn`): (1) **Gate 2** ngưỡng dedup (sau rà soát 100% hợp `size=8`, `size=4`, `5` cụm `size=3`, `10` cụm `near` & liên cụm `[0.75, tau_verify)` / `>= tau_verify`); (2) **Gate 3** chiến lược chunking dựa trên exact tokenizer cho PhoBERT `256` / BamiBERT `2048` (kèm TF-IDF pre-vocabulary và Qwen3-8B prompt budget); (3) **Gate 4** danh sách chủ đề ứng viên (đọc CSV ở Step 08 và đối chiếu đúng phiên bản qua Notebook 04 ở Step 10).
 - [ ] Toàn bộ 4 file `.ipynb` (`01_corpus_overview.ipynb`, `02_transcript_length_and_asr_quality.ipynb`, `03_dedup_audit.ipynb`, `04_topic_discovery.ipynb`) đã được xóa sạch cell outputs/metadata nhạy cảm (pass `test_notebook_hygiene.py`).
 - [ ] `vov_data_collector/data/` và `data/processed/records_v1.jsonl` (trừ trường hợp Gate 2 có quyết định rerun Phase 02 `--from-interim` riêng cho `deduplication.*`) không bị chỉnh sửa ngoài ý muốn, và `existing_category_enabled=false` được giữ nguyên ở Phase 02.
 - [ ] `vov_data_analysis/README.md`, `notebooks/README.md`, `README.md`, `research/roadmap.md`, `research/experiment_log.md` (mã `EXP-YYYY-NNN` theo ngày chạy thật), và đồng bộ kiểm tra `research/research_questions.md`, `research/literature_review.md`, `research/methodology.md`, `AGENTS.md` đã được cập nhật số liệu tổng hợp đã kiểm chứng sạch PII.

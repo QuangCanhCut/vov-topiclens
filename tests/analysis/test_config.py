@@ -16,7 +16,11 @@ from pydantic import ValidationError
 
 import vov_data_analysis.config as config_mod
 from scripts import run_eda as cli_eda
-from vov_data_analysis.config import AnalysisConfig, load_analysis_config
+from vov_data_analysis.config import (
+    AnalysisConfig,
+    ConfigMigrationError,
+    load_analysis_config,
+)
 
 
 def test_package_lazy_import_is_lightweight_and_exposes_step01_api() -> None:
@@ -64,15 +68,35 @@ def test_example_yaml_defaults_and_no_dir_creation(tmp_repo: Path) -> None:
     assert cfg.topic_discovery.stability_matching == "hungarian"
     assert cfg.asr_analysis.cer_severity_bins == [0.0, 0.02, 0.10, 0.25, 0.50]
 
+    assert cfg.token_analysis.tfidf.enabled is True
+    assert cfg.token_analysis.tfidf.profile == "vi_unigram_bigram_v1"
+    assert cfg.token_analysis.qwen3_8b.enabled is False
+    assert cfg.token_analysis.qwen3_8b.checkpoint_id == "Qwen/Qwen3-8B"
+    assert cfg.token_analysis.qwen3_8b.tokenizer_revision == "main"
+    assert cfg.token_analysis.qwen3_8b.local_path is None
+    assert cfg.token_analysis.qwen3_8b.native_context == 32768
+    assert cfg.token_analysis.qwen3_8b.runtime_context is None
+    assert cfg.token_analysis.qwen3_8b.reserved_output_tokens == 64
+    assert cfg.token_analysis.qwen3_8b.prompt_profiles == [
+        "zero_shot_proxy_v1",
+        "few_shot_proxy_v1",
+    ]
+    assert cfg.token_analysis.qwen3_8b.enable_thinking is False
+
     by_name = {m.name: m for m in cfg.token_analysis.models}
-    assert by_name["lightweight_whitespace_1_5x"].enabled is True
+    assert set(by_name) == {
+        "lightweight_whitespace_1_5x",
+        "phobert_base_v2",
+        "bamibert",
+    }
+    assert "xlm_roberta_base" not in by_name
+    assert by_name["lightweight_whitespace_1_5x"].enabled is False
     assert by_name["phobert_base_v2"].enabled is False
     assert by_name["phobert_base_v2"].checkpoint_max_length == 256
     assert by_name["phobert_base_v2"].word_segmentation == "pyvi"
     assert by_name["bamibert"].enabled is False
     assert by_name["bamibert"].checkpoint_max_length == 2048
     assert by_name["bamibert"].word_segmentation == "none"
-    assert by_name["xlm_roberta_base"].checkpoint_max_length == 512
     assert all(
         m.local_path is None for m in cfg.token_analysis.models if m.mode == "exact"
     )
@@ -114,12 +138,11 @@ def test_config_precedence_and_tokenizer_merge_by_name(tmp_repo: Path) -> None:
     assert cfg.topic_discovery.k_values == [4, 7]
 
     by_name = {m.name: m for m in cfg.token_analysis.models}
-    # Không làm mất BamiBERT/XLM-R/lightweight và giữ thuộc tính gốc của PhoBERT
+    # Không làm mất BamiBERT/lightweight và giữ thuộc tính gốc của PhoBERT
     assert set(by_name) == {
         "lightweight_whitespace_1_5x",
         "phobert_base_v2",
         "bamibert",
-        "xlm_roberta_base",
     }
     assert by_name["phobert_base_v2"].enabled is True
     assert by_name["phobert_base_v2"].local_path == "local_models/phobert"
@@ -631,3 +654,272 @@ def test_cli_step01_help_validate_config_and_error_exit_codes(
     assert isinstance(
         load_analysis_config(base_cfg, repo_root=tmp_repo), AnalysisConfig
     )
+
+
+def test_step05_v2_migration_field_merge_validation_and_privacy(tmp_repo: Path) -> None:
+    """Kiểm định di trú XLM-R, merge field cho tfidf/qwen3_8b, bounds, bool rejection và snapshot hash."""
+    base_path = tmp_repo / "configs" / "analysis.example.yaml"
+    base_cfg = load_analysis_config(base_path, repo_root=tmp_repo)
+    base_hash = base_cfg.config_snapshot_sha256()
+
+    # 1. Override riêng qwen3_8b không làm mất PhoBERT, BamiBERT hoặc tfidf
+    qwen_override_cfg = load_analysis_config(
+        base_path,
+        cli_overrides={
+            "token_analysis": {
+                "qwen3_8b": {
+                    "enabled": True,
+                    "local_path": "C:/Users/secret_user/qwen_tok_sentinel",
+                    "runtime_context": 8192,
+                }
+            }
+        },
+        repo_root=tmp_repo,
+    )
+    assert qwen_override_cfg.token_analysis.qwen3_8b.enabled is True
+    assert qwen_override_cfg.token_analysis.qwen3_8b.native_context == 32768
+    assert qwen_override_cfg.token_analysis.qwen3_8b.runtime_context == 8192
+    assert qwen_override_cfg.token_analysis.qwen3_8b.reserved_output_tokens == 64
+    assert qwen_override_cfg.token_analysis.tfidf.enabled is True
+    assert {m.name for m in qwen_override_cfg.token_analysis.models} == {
+        "lightweight_whitespace_1_5x",
+        "phobert_base_v2",
+        "bamibert",
+    }
+    assert qwen_override_cfg.config_snapshot_sha256() != base_hash
+
+    snap_json = json.dumps(
+        qwen_override_cfg.to_safe_snapshot().model_dump(mode="json"),
+        ensure_ascii=False,
+        sort_keys=True,
+    )
+    assert "qwen_tok_sentinel" not in snap_json
+    assert "secret_user" not in snap_json
+    assert qwen_override_cfg.to_safe_snapshot().qwen3_8b_token_analysis is not None
+    assert (
+        qwen_override_cfg.to_safe_snapshot().qwen3_8b_token_analysis.has_local_path_configured
+        is True
+    )
+
+    # 2. Thay đổi tham số tfidf/qwen3_8b phải đổi config_snapshot_sha256
+    tfidf_off = load_analysis_config(
+        base_path,
+        cli_overrides={"token_analysis": {"tfidf": {"enabled": False}}},
+        repo_root=tmp_repo,
+    )
+    assert tfidf_off.config_snapshot_sha256() != base_hash
+
+    qwen_res_changed = load_analysis_config(
+        base_path,
+        cli_overrides={"token_analysis": {"qwen3_8b": {"reserved_output_tokens": 128}}},
+        repo_root=tmp_repo,
+    )
+    assert qwen_res_changed.config_snapshot_sha256() != base_hash
+
+    # 3. Override cũ còn xlm_roberta_base (hoặc checkpoint xlm-roberta-base) phải báo lỗi di trú rõ ràng
+    legacy_local = tmp_repo / "configs" / "legacy.local.yaml"
+    legacy_local.write_text(
+        (
+            "token_analysis:\n"
+            "  models:\n"
+            "    - name: xlm_roberta_base\n"
+            "      enabled: true\n"
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(
+        ConfigMigrationError, match="retired_model_xlm_roberta_base"
+    ) as exc_info:
+        load_analysis_config(
+            base_path, local_config_path=legacy_local, repo_root=tmp_repo
+        )
+    assert exc_info.value.error_code == "retired_model_xlm_roberta_base"
+
+    with pytest.raises(ConfigMigrationError, match="retired_model_xlm_roberta_base"):
+        load_analysis_config(
+            base_path,
+            cli_overrides={
+                "token_analysis": {
+                    "models": [
+                        {
+                            "name": "phobert_base_v2",
+                            "checkpoint_id": "xlm-roberta-base",
+                        }
+                    ]
+                }
+            },
+            repo_root=tmp_repo,
+        )
+
+    # 4. Từ chối khóa ngoài hợp đồng, bool giả int, A/D sai biên, profile trùng/lạ, enable_thinking=True
+    for bad_token_cfg in (
+        {"tfidf": {"unknown_key": 1}},
+        {"qwen3_8b": {"unknown_key": 1}},
+        {"qwen3_8b": {"enable_thinking": True}},
+        {"qwen3_8b": {"reserved_output_tokens": 0}},
+        {"qwen3_8b": {"reserved_output_tokens": 32768}},
+        {"qwen3_8b": {"runtime_context": 8192, "reserved_output_tokens": 8192}},
+        {"qwen3_8b": {"runtime_context": 65536}},
+        {"qwen3_8b": {"reserved_output_tokens": True}},
+        {"qwen3_8b": {"native_context": False}},
+        {"qwen3_8b": {"prompt_profiles": []}},
+        {"qwen3_8b": {"prompt_profiles": ["zero_shot_proxy_v1", "zero_shot_proxy_v1"]}},
+        {"qwen3_8b": {"prompt_profiles": ["unknown_profile"]}},
+        {"overlap_tokens": True},
+        {"models": [{"name": "phobert_base_v2", "special_tokens": True}]},
+    ):
+        with pytest.raises((ValidationError, ValueError)):
+            load_analysis_config(
+                base_path,
+                cli_overrides={"token_analysis": bad_token_cfg},
+                repo_root=tmp_repo,
+            )
+
+
+def test_rev01_qwen3_identity_context_and_revision_locks(
+    tmp_repo: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Rev 01 P1-6: khóa checkpoint Qwen3-8B, native_context=32768, chặn XLM-R mọi nhánh và revision bẩn."""
+    base_path = tmp_repo / "configs" / "analysis.example.yaml"
+
+    # 1. XLM-R lẩn dưới qwen3_8b.checkpoint_id phải ném ConfigMigrationError & CLI --validate-config trả mã 2
+    xlmr_qwen_local = tmp_repo / "configs" / "xlmr_qwen.local.yaml"
+    xlmr_qwen_local.write_text(
+        "token_analysis:\n  qwen3_8b:\n    checkpoint_id: xlm-roberta-base\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigMigrationError, match="retired_model_xlm_roberta_base"):
+        load_analysis_config(
+            base_path, local_config_path=xlmr_qwen_local, repo_root=tmp_repo
+        )
+    rc_xlmr = cli_eda.main(
+        [
+            "--config",
+            str(base_path),
+            "--local-config",
+            str(xlmr_qwen_local),
+            "--validate-config",
+        ],
+        repo_root=tmp_repo,
+    )
+    cap_xlmr = capsys.readouterr()
+    assert rc_xlmr == 2
+    assert "retired_model_xlm_roberta_base" in cap_xlmr.err
+
+    # 2. Sai danh tính checkpoint hoặc phóng đại native_context/runtime_context (>32768) phải bị từ chối (exit 2 ở CLI)
+    for bad_qwen in (
+        {"checkpoint_id": "Qwen/Qwen2.5-7B-Instruct"},
+        {"checkpoint_id": "vinai/phobert-base-v2"},
+        {"native_context": 65536, "runtime_context": 49152},
+        {"native_context": 16384},
+        {"runtime_context": 32769},
+        {"tokenizer_revision": "rev with spaces"},
+        {"tokenizer_revision": "../escape"},
+        {"tokenizer_revision": "C:/Users/secret/rev"},
+    ):
+        with pytest.raises((ValidationError, ValueError)):
+            load_analysis_config(
+                base_path,
+                cli_overrides={"token_analysis": {"qwen3_8b": bad_qwen}},
+                repo_root=tmp_repo,
+            )
+
+    bad_ctx_local = tmp_repo / "configs" / "bad_qwen_ctx.local.yaml"
+    bad_ctx_local.write_text(
+        (
+            "token_analysis:\n"
+            "  qwen3_8b:\n"
+            "    enabled: true\n"
+            "    native_context: 65536\n"
+            "    runtime_context: 49152\n"
+        ),
+        encoding="utf-8",
+    )
+    rc_ctx = cli_eda.main(
+        [
+            "--config",
+            str(base_path),
+            "--local-config",
+            str(bad_ctx_local),
+            "--validate-config",
+        ],
+        repo_root=tmp_repo,
+    )
+    capsys.readouterr()
+    assert rc_ctx == 2
+
+    # 3. Hạ runtime_context <= 32768 vẫn hợp lệ và không làm rò rỉ đường dẫn
+    ok_runtime = load_analysis_config(
+        base_path,
+        cli_overrides={
+            "token_analysis": {
+                "qwen3_8b": {
+                    "enabled": True,
+                    "native_context": 32768,
+                    "runtime_context": 8192,
+                    "reserved_output_tokens": 128,
+                    "tokenizer_revision": "main",
+                }
+            }
+        },
+        repo_root=tmp_repo,
+    )
+    assert ok_runtime.token_analysis.qwen3_8b.effective_context == 8192
+
+
+def test_rev02_config_expected_digests_validation(tmp_repo: Path) -> None:
+    """Rev 02 P1-4: khóa kiểm định digest kỳ vọng cho Gate 3 (64-hex, cấm trùng digest ưu tiên)."""
+    base_path = tmp_repo / "configs" / "analysis.example.yaml"
+    hex_1 = "1" * 64
+    hex_2 = "2" * 64
+    hex_3 = "3" * 64
+
+    ok_cfg = load_analysis_config(
+        base_path,
+        cli_overrides={
+            "token_analysis": {
+                "expected_processed_records_sha256": hex_3,
+                "models": [
+                    {
+                        "name": "phobert_base_v2",
+                        "expected_core_resource_sha256": hex_1,
+                    },
+                    {
+                        "name": "bamibert",
+                        "expected_core_resource_sha256": hex_2,
+                    },
+                ],
+            }
+        },
+        repo_root=tmp_repo,
+    )
+    assert ok_cfg.token_analysis.expected_processed_records_sha256 == hex_3
+    snap = ok_cfg.to_safe_snapshot()
+    assert snap.expected_processed_records_sha256 == hex_3
+    snap_by_name = {tok.name: tok for tok in snap.tokenizers}
+    assert snap_by_name["phobert_base_v2"].expected_core_resource_sha256 == hex_1
+    assert snap_by_name["bamibert"].expected_core_resource_sha256 == hex_2
+
+    # Cấm digest không phải SHA-256 hex 64 ký tự và cấm 2 encoder ưu tiên dùng trùng 1 digest kỳ vọng
+    for bad_token_cfg in (
+        {"expected_processed_records_sha256": "not-sha256"},
+        {"expected_processed_records_sha256": "C:/secret/path"},
+        {
+            "models": [
+                {"name": "phobert_base_v2", "expected_core_resource_sha256": "abc"}
+            ]
+        },
+        {
+            "models": [
+                {"name": "phobert_base_v2", "expected_core_resource_sha256": hex_1},
+                {"name": "bamibert", "expected_core_resource_sha256": hex_1},
+            ]
+        },
+    ):
+        with pytest.raises((ValidationError, ValueError)):
+            load_analysis_config(
+                base_path,
+                cli_overrides={"token_analysis": bad_token_cfg},
+                repo_root=tmp_repo,
+            )

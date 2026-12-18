@@ -823,6 +823,351 @@
       "title": "QualityFlag",
       "type": "string"
     },
+    "Qwen3PromptBudgetSummary": {
+      "additionalProperties": false,
+      "description": "Kết quả tổng hợp nhánh đối chứng Qwen3-8B (tách bạch raw `R` và prompt `P`).",
+      "properties": {
+        "checkpoint_id": {
+          "const": "Qwen/Qwen3-8B",
+          "default": "Qwen/Qwen3-8B",
+          "title": "Checkpoint Id",
+          "type": "string"
+        },
+        "enable_thinking": {
+          "const": false,
+          "default": false,
+          "title": "Enable Thinking",
+          "type": "boolean"
+        },
+        "is_exact": {
+          "title": "Is Exact",
+          "type": "boolean"
+        },
+        "n_input": {
+          "minimum": 0,
+          "title": "N Input",
+          "type": "integer"
+        },
+        "n_raw_measured": {
+          "minimum": 0,
+          "title": "N Raw Measured",
+          "type": "integer"
+        },
+        "n_usable": {
+          "minimum": 0,
+          "title": "N Usable",
+          "type": "integer"
+        },
+        "n_valid_raw": {
+          "minimum": 0,
+          "title": "N Valid Raw",
+          "type": "integer"
+        },
+        "n_zero_raw": {
+          "minimum": 0,
+          "title": "N Zero Raw",
+          "type": "integer"
+        },
+        "native_context": {
+          "const": 32768,
+          "default": 32768,
+          "title": "Native Context",
+          "type": "integer"
+        },
+        "profiles": {
+          "items": {
+            "$ref": "#/$defs/QwenPromptProfileSummary"
+          },
+          "title": "Profiles",
+          "type": "array"
+        },
+        "raw_skip_reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Raw Skip Reason"
+        },
+        "raw_status": {
+          "enum": [
+            "completed",
+            "skipped"
+          ],
+          "title": "Raw Status",
+          "type": "string"
+        },
+        "raw_token_stats": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DistributionSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "reserved_output_tokens": {
+          "minimum": 1,
+          "title": "Reserved Output Tokens",
+          "type": "integer"
+        },
+        "runtime_context": {
+          "anyOf": [
+            {
+              "maximum": 32768,
+              "minimum": 2,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Runtime Context"
+        },
+        "skip_reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Skip Reason"
+        },
+        "status": {
+          "enum": [
+            "completed",
+            "partial_raw_only",
+            "skipped"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "tokenizer_revision": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tokenizer Revision"
+        },
+        "total_raw_tokens": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Total Raw Tokens",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "status",
+        "is_exact",
+        "reserved_output_tokens",
+        "raw_status",
+        "n_input",
+        "n_usable",
+        "n_raw_measured",
+        "n_zero_raw",
+        "n_valid_raw"
+      ],
+      "title": "Qwen3PromptBudgetSummary",
+      "type": "object"
+    },
+    "QwenPromptProfileSummary": {
+      "additionalProperties": false,
+      "description": "Tóm tắt ngân sách prompt theo từng profile mô phỏng và giới hạn ngữ cảnh của Qwen3-8B.",
+      "properties": {
+        "context_limit": {
+          "minimum": 2,
+          "title": "Context Limit",
+          "type": "integer"
+        },
+        "headroom_tokens_stats": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DistributionSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "is_proxy": {
+          "const": true,
+          "default": true,
+          "title": "Is Proxy",
+          "type": "boolean"
+        },
+        "limit_kind": {
+          "enum": [
+            "native_context",
+            "runtime_context"
+          ],
+          "title": "Limit Kind",
+          "type": "string"
+        },
+        "n_input": {
+          "minimum": 0,
+          "title": "N Input",
+          "type": "integer"
+        },
+        "n_measured": {
+          "minimum": 0,
+          "title": "N Measured",
+          "type": "integer"
+        },
+        "n_overflow": {
+          "minimum": 0,
+          "title": "N Overflow",
+          "type": "integer"
+        },
+        "n_usable": {
+          "minimum": 0,
+          "title": "N Usable",
+          "type": "integer"
+        },
+        "n_valid": {
+          "minimum": 0,
+          "title": "N Valid",
+          "type": "integer"
+        },
+        "n_zero_raw": {
+          "minimum": 0,
+          "title": "N Zero Raw",
+          "type": "integer"
+        },
+        "overflow_rate": {
+          "anyOf": [
+            {
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Overflow Rate"
+        },
+        "profile_name": {
+          "enum": [
+            "zero_shot_proxy_v1",
+            "few_shot_proxy_v1"
+          ],
+          "title": "Profile Name",
+          "type": "string"
+        },
+        "prompt_overhead_stats": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SignedDistributionSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "prompt_token_stats": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DistributionSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "remaining_budget_stats": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SignedDistributionSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "required_token_stats": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DistributionSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "reserved_output_tokens": {
+          "minimum": 1,
+          "title": "Reserved Output Tokens",
+          "type": "integer"
+        },
+        "shortfall_tokens_stats": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DistributionSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "skip_reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Skip Reason"
+        },
+        "status": {
+          "enum": [
+            "completed",
+            "skipped"
+          ],
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "profile_name",
+        "status",
+        "limit_kind",
+        "context_limit",
+        "reserved_output_tokens",
+        "n_input",
+        "n_usable",
+        "n_measured",
+        "n_zero_raw",
+        "n_valid",
+        "n_overflow"
+      ],
+      "title": "QwenPromptProfileSummary",
+      "type": "object"
+    },
     "ReviewStatus": {
       "description": "Trạng thái rà soát và phê duyệt nghiên cứu bởi con người.",
       "enum": [
@@ -881,6 +1226,18 @@
           },
           "title": "Enabled Modules",
           "type": "array"
+        },
+        "expected_processed_records_sha256": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Expected Processed Records Sha256"
         },
         "export_csv_tables": {
           "title": "Export Csv Tables",
@@ -994,6 +1351,17 @@
           "default": null,
           "title": "Probe Sample Limit"
         },
+        "qwen3_8b_token_analysis": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SafeQwen3ConfigSnapshot"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "random_seed": {
           "minimum": 0,
           "title": "Random Seed",
@@ -1076,6 +1444,17 @@
           ],
           "title": "Tfidf Ngram Range",
           "type": "array"
+        },
+        "tfidf_token_analysis": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SafeTfidfConfigSnapshot"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "tokenizers": {
           "items": {
@@ -1166,6 +1545,135 @@
       "title": "SafeAnalysisConfigSnapshot",
       "type": "object"
     },
+    "SafeQwen3ConfigSnapshot": {
+      "additionalProperties": false,
+      "description": "Ảnh chụp cấu hình an toàn của nhánh Qwen3-8B (không chứa `local_path` hoặc văn bản prompt).",
+      "properties": {
+        "checkpoint_id": {
+          "const": "Qwen/Qwen3-8B",
+          "default": "Qwen/Qwen3-8B",
+          "title": "Checkpoint Id",
+          "type": "string"
+        },
+        "config_content_sha256": {
+          "title": "Config Content Sha256",
+          "type": "string"
+        },
+        "enable_thinking": {
+          "const": false,
+          "default": false,
+          "title": "Enable Thinking",
+          "type": "boolean"
+        },
+        "enabled": {
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "has_local_path_configured": {
+          "title": "Has Local Path Configured",
+          "type": "boolean"
+        },
+        "native_context": {
+          "const": 32768,
+          "default": 32768,
+          "title": "Native Context",
+          "type": "integer"
+        },
+        "prompt_profiles": {
+          "items": {
+            "enum": [
+              "zero_shot_proxy_v1",
+              "few_shot_proxy_v1"
+            ],
+            "type": "string"
+          },
+          "title": "Prompt Profiles",
+          "type": "array"
+        },
+        "prompt_spec_version": {
+          "default": "qwen3_proxy_prompts_v1",
+          "title": "Prompt Spec Version",
+          "type": "string"
+        },
+        "reserved_output_tokens": {
+          "minimum": 1,
+          "title": "Reserved Output Tokens",
+          "type": "integer"
+        },
+        "runtime_context": {
+          "anyOf": [
+            {
+              "maximum": 32768,
+              "minimum": 2,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Runtime Context"
+        },
+        "tokenizer_revision": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tokenizer Revision"
+        }
+      },
+      "required": [
+        "enabled",
+        "has_local_path_configured",
+        "reserved_output_tokens",
+        "prompt_profiles",
+        "config_content_sha256"
+      ],
+      "title": "SafeQwen3ConfigSnapshot",
+      "type": "object"
+    },
+    "SafeTfidfConfigSnapshot": {
+      "additionalProperties": false,
+      "description": "Ảnh chụp cấu hình an toàn của nhánh đếm n-gram TF-IDF.",
+      "properties": {
+        "analyzer_spec_version": {
+          "default": "vi_unigram_bigram_v1",
+          "title": "Analyzer Spec Version",
+          "type": "string"
+        },
+        "config_content_sha256": {
+          "title": "Config Content Sha256",
+          "type": "string"
+        },
+        "enabled": {
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "profile": {
+          "const": "vi_unigram_bigram_v1",
+          "default": "vi_unigram_bigram_v1",
+          "title": "Profile",
+          "type": "string"
+        },
+        "unicode_normalization": {
+          "const": "NFC",
+          "default": "NFC",
+          "title": "Unicode Normalization",
+          "type": "string"
+        }
+      },
+      "required": [
+        "enabled",
+        "config_content_sha256"
+      ],
+      "title": "SafeTfidfConfigSnapshot",
+      "type": "object"
+    },
     "SafeTokenizerSnapshot": {
       "additionalProperties": false,
       "description": "Ảnh chụp an toàn của cấu hình tokenizer (tuyệt đối không chứa `local_path`).",
@@ -1203,6 +1711,18 @@
         "enabled": {
           "title": "Enabled",
           "type": "boolean"
+        },
+        "expected_core_resource_sha256": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Expected Core Resource Sha256"
         },
         "has_local_path_configured": {
           "title": "Has Local Path Configured",
@@ -1276,6 +1796,84 @@
       "title": "SafeTokenizerSnapshot",
       "type": "object"
     },
+    "SignedDistributionSummary": {
+      "additionalProperties": false,
+      "description": "Tóm tắt phân bố cho đại lượng có dấu (ví dụ số dư/chênh lệch ngân sách prompt Qwen).",
+      "properties": {
+        "count": {
+          "minimum": 1,
+          "title": "Count",
+          "type": "integer"
+        },
+        "iqr": {
+          "minimum": 0.0,
+          "title": "Iqr",
+          "type": "number"
+        },
+        "max": {
+          "title": "Max",
+          "type": "number"
+        },
+        "mean": {
+          "title": "Mean",
+          "type": "number"
+        },
+        "min": {
+          "title": "Min",
+          "type": "number"
+        },
+        "p10": {
+          "title": "P10",
+          "type": "number"
+        },
+        "p25": {
+          "title": "P25",
+          "type": "number"
+        },
+        "p50": {
+          "title": "P50",
+          "type": "number"
+        },
+        "p75": {
+          "title": "P75",
+          "type": "number"
+        },
+        "p90": {
+          "title": "P90",
+          "type": "number"
+        },
+        "p95": {
+          "title": "P95",
+          "type": "number"
+        },
+        "p99": {
+          "title": "P99",
+          "type": "number"
+        },
+        "std": {
+          "minimum": 0.0,
+          "title": "Std",
+          "type": "number"
+        }
+      },
+      "required": [
+        "count",
+        "mean",
+        "std",
+        "min",
+        "p10",
+        "p25",
+        "p50",
+        "p75",
+        "p90",
+        "p95",
+        "p99",
+        "max",
+        "iqr"
+      ],
+      "title": "SignedDistributionSummary",
+      "type": "object"
+    },
     "TechnicalStatus": {
       "description": "Trạng thái hoàn tất kỹ thuật của một lượt chạy phân tích.",
       "enum": [
@@ -1287,10 +1885,177 @@
       "title": "TechnicalStatus",
       "type": "string"
     },
+    "TfidfNgramSummary": {
+      "additionalProperties": false,
+      "description": "Kết quả đếm unigram/bigram trước khi học từ vựng cho nhánh TF-IDF + Linear SVM.",
+      "properties": {
+        "analyzer_mode": {
+          "const": "sklearn_word_regex_unigram_bigram",
+          "default": "sklearn_word_regex_unigram_bigram",
+          "title": "Analyzer Mode",
+          "type": "string"
+        },
+        "bigram_count_stats": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DistributionSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "distinct_ngram_count_stats": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DistributionSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "n_input": {
+          "minimum": 0,
+          "title": "N Input",
+          "type": "integer"
+        },
+        "n_measured": {
+          "minimum": 0,
+          "title": "N Measured",
+          "type": "integer"
+        },
+        "n_usable": {
+          "minimum": 0,
+          "title": "N Usable",
+          "type": "integer"
+        },
+        "n_zero_feature_docs": {
+          "minimum": 0,
+          "title": "N Zero Feature Docs",
+          "type": "integer"
+        },
+        "profile": {
+          "const": "vi_unigram_bigram_v1",
+          "default": "vi_unigram_bigram_v1",
+          "title": "Profile",
+          "type": "string"
+        },
+        "skip_reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Skip Reason"
+        },
+        "status": {
+          "enum": [
+            "completed",
+            "skipped"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "total_bigrams": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Total Bigrams",
+          "type": "integer"
+        },
+        "total_ngram_count_stats": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DistributionSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "total_ngrams": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Total Ngrams",
+          "type": "integer"
+        },
+        "total_unigrams": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Total Unigrams",
+          "type": "integer"
+        },
+        "unicode_normalization": {
+          "const": "NFC",
+          "default": "NFC",
+          "title": "Unicode Normalization",
+          "type": "string"
+        },
+        "unigram_count_stats": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DistributionSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "vocab_or_idf_fitted": {
+          "const": false,
+          "default": false,
+          "title": "Vocab Or Idf Fitted",
+          "type": "boolean"
+        },
+        "zero_feature_ratio": {
+          "anyOf": [
+            {
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Zero Feature Ratio"
+        }
+      },
+      "required": [
+        "status",
+        "n_input",
+        "n_usable",
+        "n_measured",
+        "n_zero_feature_docs"
+      ],
+      "title": "TfidfNgramSummary",
+      "type": "object"
+    },
     "TokenAnalysisResult": {
       "additionalProperties": false,
       "description": "Hợp đồng kết quả của `token_analysis.py`.",
       "properties": {
+        "encoder_comparison_aligned": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Encoder Comparison Aligned"
+        },
         "gate3_ready_for_decision": {
           "title": "Gate3 Ready For Decision",
           "type": "boolean"
@@ -1305,6 +2070,28 @@
         "priority_models_exact_ready": {
           "title": "Priority Models Exact Ready",
           "type": "boolean"
+        },
+        "qwen3_8b": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Qwen3PromptBudgetSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "tfidf": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TfidfNgramSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
@@ -1738,7 +2525,7 @@
       "default": null
     },
     "eda_schema_version": {
-      "default": "1.0.0",
+      "default": "1.1.0",
       "title": "Eda Schema Version",
       "type": "string"
     },

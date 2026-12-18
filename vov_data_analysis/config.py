@@ -18,7 +18,9 @@ Nhiệm vụ của file này:
 
 from __future__ import annotations
 
+import hashlib
 import itertools
+import json
 import re
 from copy import deepcopy
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -29,12 +31,20 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from vov_data_analysis.schemas import (
     CANONICAL_ANALYSIS_MODULES,
+    PRIORITY_ENCODER_CONTRACTS,
+    QWEN3_NATIVE_CONTEXT,
+    QWEN3_PRODUCTION_CHECKPOINT_ID,
     AnalysisModuleName,
     SafeAnalysisConfigSnapshot,
+    SafeQwen3ConfigSnapshot,
+    SafeTfidfConfigSnapshot,
     SafeTokenizerSnapshot,
     _is_within_directory,
+    _reject_bool_for_int,
     _same_resolved_path,
+    _validate_sha256_hex,
     compute_config_snapshot_sha256,
+    validate_safe_revision,
 )
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -42,6 +52,47 @@ DEFAULT_ANALYSIS_CONFIG_PATH = Path("configs/analysis.example.yaml")
 DEFAULT_LOCAL_ANALYSIS_CONFIG_FILENAME = "analysis.local.yaml"
 
 _DRIVE_LETTER_RE = re.compile(r"\A[A-Za-z]:")
+RETIRED_TOKENIZER_NAMES = frozenset({"xlm_roberta_base"})
+RETIRED_CHECKPOINT_IDS = frozenset({"xlm-roberta-base"})
+
+
+def _is_retired_xlmr_identifier(value: str | None) -> bool:
+    if not isinstance(value, str):
+        return False
+    norm = value.strip().casefold()
+    return (
+        norm in RETIRED_TOKENIZER_NAMES
+        or norm in RETIRED_CHECKPOINT_IDS
+        or "xlm-roberta" in norm
+        or "xlm_roberta" in norm
+    )
+
+
+TFIDF_ANALYZER_SPEC_VERSION = "vi_unigram_bigram_v1"
+QWEN3_PROMPT_SPEC_VERSION = "qwen3_proxy_prompts_v1"
+QWEN3_SYSTEM_PROMPT_V1 = (
+    "Chọn một chủ đề chính. A = Giáo dục. B = Thể thao. C = Kinh tế. "
+    "Chỉ trả về JSON với khóa topic_id."
+)
+QWEN3_USER_PREFIX_V1 = "Transcript:\n"
+QWEN3_FEW_SHOT_EXAMPLES_V1: tuple[tuple[str, str], ...] = (
+    ("Các trường công bố lịch tuyển sinh.", '{"topic_id":"A"}'),
+    ("Đội tuyển chuẩn bị trận chung kết.", '{"topic_id":"B"}'),
+)
+
+
+class ConfigMigrationError(ValueError):
+    """Lỗi cấu hình kế thừa từ bản cũ (ví dụ còn XLM-R đã loại khỏi phạm vi)."""
+
+    def __init__(self, error_code: str, message: str) -> None:
+        self.error_code = error_code
+        self.message = message
+        super().__init__(f"[{error_code}] {message}")
+
+
+def _sha256_canonical_json(payload: dict[str, Any]) -> str:
+    raw = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
 class _StrictConfigModel(BaseModel):
@@ -183,6 +234,23 @@ class TokenizerSpecConfig(_StrictConfigModel):
     deployment_eval_cap: int | None = Field(default=None, ge=2)
     is_priority_model: bool = False
     enabled: bool = False
+    expected_core_resource_sha256: str | None = None
+
+    @field_validator("expected_core_resource_sha256")
+    @classmethod
+    def _check_expected_core_sha256(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return _validate_sha256_hex(value, "expected_core_resource_sha256")
+
+    @field_validator(
+        "checkpoint_max_length", "special_tokens", "deployment_eval_cap", mode="before"
+    )
+    @classmethod
+    def _reject_bool_ints(cls, value: Any, info: Any) -> Any:
+        if value is None:
+            return None
+        return _reject_bool_for_int(value, info.field_name)
 
     @field_validator("name")
     @classmethod
@@ -190,6 +258,11 @@ class TokenizerSpecConfig(_StrictConfigModel):
         cleaned = value.strip()
         if not cleaned or "\x00" in value:
             raise ValueError("tokenizer name must be non-empty.")
+        if _is_retired_xlmr_identifier(cleaned):
+            raise ConfigMigrationError(
+                "retired_model_xlm_roberta_base",
+                "Tokenizer 'xlm_roberta_base' was retired in Step 05 v2; remove it from local/override config.",
+            )
         return cleaned
 
     @field_validator("checkpoint_id", "tokenizer_revision", "local_path")
@@ -202,6 +275,13 @@ class TokenizerSpecConfig(_StrictConfigModel):
             raise ValueError(
                 f"{info.field_name} must be non-empty when set and must not contain NUL bytes."
             )
+        if info.field_name == "checkpoint_id" and _is_retired_xlmr_identifier(cleaned):
+            raise ConfigMigrationError(
+                "retired_model_xlm_roberta_base",
+                "Checkpoint 'xlm-roberta-base' was retired in Step 05 v2; remove it from local/override config.",
+            )
+        if info.field_name == "tokenizer_revision":
+            return validate_safe_revision(value, "tokenizer_revision")
         return cleaned
 
     @model_validator(mode="after")
@@ -238,8 +318,98 @@ class TokenizerSpecConfig(_StrictConfigModel):
         )
 
 
+class TfidfTokenAnalysisConfig(_StrictConfigModel):
+    """Cấu hình nhánh đếm unigram/bigram trước khi học từ vựng cho TF-IDF + Linear SVM."""
+
+    enabled: bool = True
+    profile: Literal["vi_unigram_bigram_v1"] = "vi_unigram_bigram_v1"
+
+
+class Qwen3TokenAnalysisConfig(_StrictConfigModel):
+    """Cấu hình nhánh đo ngân sách prompt đối chứng cho Qwen3-8B (tắt thinking)."""
+
+    enabled: bool = False
+    checkpoint_id: Literal["Qwen/Qwen3-8B"] = QWEN3_PRODUCTION_CHECKPOINT_ID
+    tokenizer_revision: str | None = "main"
+    local_path: str | None = None
+    native_context: Literal[32768] = QWEN3_NATIVE_CONTEXT
+    runtime_context: int | None = Field(default=None, ge=2, le=QWEN3_NATIVE_CONTEXT)
+    reserved_output_tokens: int = Field(default=64, ge=1)
+    prompt_profiles: list[Literal["zero_shot_proxy_v1", "few_shot_proxy_v1"]] = Field(
+        default_factory=lambda: ["zero_shot_proxy_v1", "few_shot_proxy_v1"]
+    )
+    enable_thinking: Literal[False] = False
+
+    @field_validator(
+        "native_context",
+        "runtime_context",
+        "reserved_output_tokens",
+        mode="before",
+    )
+    @classmethod
+    def _reject_bool_ints(cls, value: Any, info: Any) -> Any:
+        if value is None:
+            return None
+        return _reject_bool_for_int(value, info.field_name)
+
+    @field_validator("tokenizer_revision", "local_path")
+    @classmethod
+    def _check_optional_strings(cls, value: str | None, info: Any) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned or "\x00" in value:
+            raise ValueError(
+                f"qwen3_8b.{info.field_name} must be non-empty when set and must not contain NUL bytes."
+            )
+        if info.field_name == "tokenizer_revision":
+            return validate_safe_revision(value, "qwen3_8b.tokenizer_revision")
+        return cleaned
+
+    @field_validator("prompt_profiles")
+    @classmethod
+    def _check_prompt_profiles(
+        cls, value: list[Literal["zero_shot_proxy_v1", "few_shot_proxy_v1"]]
+    ) -> list[Literal["zero_shot_proxy_v1", "few_shot_proxy_v1"]]:
+        if not value:
+            raise ValueError(
+                "token_analysis.qwen3_8b.prompt_profiles must not be empty."
+            )
+        if len(value) != len(set(value)):
+            raise ValueError(
+                "token_analysis.qwen3_8b.prompt_profiles must not contain duplicates."
+            )
+        return value
+
+    @model_validator(mode="after")
+    def _check_qwen_bounds(self) -> Self:
+        if (
+            self.runtime_context is not None
+            and self.runtime_context > self.native_context
+        ):
+            raise ValueError(
+                f"token_analysis.qwen3_8b.runtime_context ({self.runtime_context}) "
+                f"cannot exceed native_context ({self.native_context})."
+            )
+        if self.reserved_output_tokens >= self.effective_context:
+            raise ValueError(
+                f"token_analysis.qwen3_8b.reserved_output_tokens ({self.reserved_output_tokens}) "
+                f"must be strictly less than effective context ({self.effective_context})."
+            )
+        return self
+
+    @property
+    def effective_context(self) -> int:
+        """Giới hạn ngữ cảnh hiệu lực của Qwen3-8B (`runtime_context` nếu đặt, ngược lại `native_context`)."""
+        return (
+            self.runtime_context
+            if self.runtime_context is not None
+            else self.native_context
+        )
+
+
 class TokenAnalysisConfig(_StrictConfigModel):
-    """Cấu hình phân tích tràn ngữ cảnh và chia đoạn đa tokenizer."""
+    """Cấu hình phân tích đầu vào 4 phương pháp (TF-IDF, encoders + estimator, Qwen3-8B)."""
 
     comparison_thresholds: list[int] = Field(
         default_factory=lambda: [256, 512, 1024, 2048, 4096]
@@ -249,7 +419,31 @@ class TokenAnalysisConfig(_StrictConfigModel):
     missing_tokenizer_policy: Literal["warn_and_skip_exact", "fail"] = (
         "warn_and_skip_exact"
     )
+    expected_processed_records_sha256: str | None = None
+    tfidf: TfidfTokenAnalysisConfig = Field(default_factory=TfidfTokenAnalysisConfig)
+    qwen3_8b: Qwen3TokenAnalysisConfig = Field(default_factory=Qwen3TokenAnalysisConfig)
     models: list[TokenizerSpecConfig]
+
+    @field_validator("expected_processed_records_sha256")
+    @classmethod
+    def _check_expected_records_sha256(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return _validate_sha256_hex(value, "expected_processed_records_sha256")
+
+    @field_validator("overlap_tokens", mode="before")
+    @classmethod
+    def _reject_bool_overlap(cls, value: Any) -> Any:
+        return _reject_bool_for_int(value, "overlap_tokens")
+
+    @field_validator("comparison_thresholds", mode="before")
+    @classmethod
+    def _reject_bool_thresholds(cls, value: Any) -> Any:
+        if isinstance(value, list):
+            return [
+                _reject_bool_for_int(item, "comparison_thresholds") for item in value
+            ]
+        return value
 
     @field_validator("comparison_thresholds")
     @classmethod
@@ -267,6 +461,7 @@ class TokenAnalysisConfig(_StrictConfigModel):
         if not self.models:
             raise ValueError("token_analysis.models must contain at least one model.")
         seen: set[str] = set()
+        seen_priority_digests: dict[str, str] = {}
         for spec in self.models:
             if spec.name in seen:
                 raise ValueError(
@@ -279,6 +474,16 @@ class TokenAnalysisConfig(_StrictConfigModel):
                     f"token_analysis.overlap_tokens ({self.overlap_tokens}) must be < "
                     f"M - S ({budget}) for tokenizer {spec.name!r}."
                 )
+            if (
+                spec.is_priority_model or spec.name in PRIORITY_ENCODER_CONTRACTS
+            ) and spec.expected_core_resource_sha256 is not None:
+                prev = seen_priority_digests.get(spec.expected_core_resource_sha256)
+                if prev is not None:
+                    raise ValueError(
+                        f"Priority encoders {prev!r} and {spec.name!r} cannot share the same "
+                        "expected_core_resource_sha256."
+                    )
+                seen_priority_digests[spec.expected_core_resource_sha256] = spec.name
         return self
 
 
@@ -520,6 +725,41 @@ class AnalysisConfig(_StrictConfigModel):
         và `logging.level`. Danh sách tokenizer được sắp xếp theo `name` để hash bất biến thứ tự khai báo.
         """
         sorted_models = sorted(self.token_analysis.models, key=lambda spec: spec.name)
+        tfidf_cfg = self.token_analysis.tfidf
+        tfidf_content_sha = _sha256_canonical_json(
+            {
+                "enabled": tfidf_cfg.enabled,
+                "profile": tfidf_cfg.profile,
+                "unicode_normalization": "NFC",
+                "analyzer": "word",
+                "lowercase": True,
+                "strip_accents": None,
+                "stop_words": None,
+                "token_pattern": r"(?u)\b\w+\b",
+                "ngram_range": [1, 2],
+                "analyzer_spec_version": TFIDF_ANALYZER_SPEC_VERSION,
+            }
+        )
+        qwen_cfg = self.token_analysis.qwen3_8b
+        qwen_content_sha = _sha256_canonical_json(
+            {
+                "enabled": qwen_cfg.enabled,
+                "checkpoint_id": qwen_cfg.checkpoint_id,
+                "tokenizer_revision": qwen_cfg.tokenizer_revision,
+                "has_local_path_configured": qwen_cfg.local_path is not None,
+                "native_context": qwen_cfg.native_context,
+                "runtime_context": qwen_cfg.runtime_context,
+                "reserved_output_tokens": qwen_cfg.reserved_output_tokens,
+                "prompt_profiles": list(qwen_cfg.prompt_profiles),
+                "enable_thinking": qwen_cfg.enable_thinking,
+                "prompt_spec_version": QWEN3_PROMPT_SPEC_VERSION,
+                "system_prompt": QWEN3_SYSTEM_PROMPT_V1,
+                "user_prefix": QWEN3_USER_PREFIX_V1,
+                "few_shot_examples": [
+                    list(pair) for pair in QWEN3_FEW_SHOT_EXAMPLES_V1
+                ],
+            }
+        )
         return SafeAnalysisConfigSnapshot(
             seed=self.seed,
             random_seed=self.sampling.random_seed,
@@ -530,6 +770,27 @@ class AnalysisConfig(_StrictConfigModel):
             overlap_tokens=self.token_analysis.overlap_tokens,
             allow_network_download=self.token_analysis.allow_network_download,
             missing_tokenizer_policy=self.token_analysis.missing_tokenizer_policy,
+            expected_processed_records_sha256=self.token_analysis.expected_processed_records_sha256,
+            tfidf_token_analysis=SafeTfidfConfigSnapshot(
+                enabled=tfidf_cfg.enabled,
+                profile=tfidf_cfg.profile,
+                unicode_normalization="NFC",
+                analyzer_spec_version=TFIDF_ANALYZER_SPEC_VERSION,
+                config_content_sha256=tfidf_content_sha,
+            ),
+            qwen3_8b_token_analysis=SafeQwen3ConfigSnapshot(
+                enabled=qwen_cfg.enabled,
+                checkpoint_id=qwen_cfg.checkpoint_id,
+                tokenizer_revision=qwen_cfg.tokenizer_revision,
+                has_local_path_configured=qwen_cfg.local_path is not None,
+                native_context=qwen_cfg.native_context,
+                runtime_context=qwen_cfg.runtime_context,
+                reserved_output_tokens=qwen_cfg.reserved_output_tokens,
+                prompt_profiles=list(qwen_cfg.prompt_profiles),
+                enable_thinking=qwen_cfg.enable_thinking,
+                prompt_spec_version=QWEN3_PROMPT_SPEC_VERSION,
+                config_content_sha256=qwen_content_sha,
+            ),
             tokenizers=[
                 SafeTokenizerSnapshot(
                     name=spec.name,
@@ -544,6 +805,7 @@ class AnalysisConfig(_StrictConfigModel):
                     is_priority_model=spec.is_priority_model,
                     enabled=spec.enabled,
                     has_local_path_configured=spec.local_path is not None,
+                    expected_core_resource_sha256=spec.expected_core_resource_sha256,
                 )
                 for spec in sorted_models
             ],
@@ -617,6 +879,19 @@ def _index_tokenizer_models(
         if not model_name:
             raise ValueError(
                 f"Tokenizer entry in token_analysis.models ({layer_label}) must have a non-empty 'name'."
+            )
+        if _is_retired_xlmr_identifier(model_name):
+            raise ConfigMigrationError(
+                "retired_model_xlm_roberta_base",
+                f"Tokenizer 'xlm_roberta_base' in token_analysis.models ({layer_label}) "
+                "was retired in Step 05 v2; remove it from your configuration.",
+            )
+        raw_ckpt = entry.get("checkpoint_id")
+        if isinstance(raw_ckpt, str) and _is_retired_xlmr_identifier(raw_ckpt):
+            raise ConfigMigrationError(
+                "retired_model_xlm_roberta_base",
+                f"Checkpoint 'xlm-roberta-base' in token_analysis.models ({layer_label}) "
+                "was retired in Step 05 v2; remove it from your configuration.",
             )
         if model_name in indexed:
             raise ValueError(
@@ -721,5 +996,20 @@ def load_analysis_config(
 
     if cli_overrides:
         merged = deep_merge_analysis_dicts(merged, cli_overrides)
+
+    raw_ta = merged.get("token_analysis")
+    if isinstance(raw_ta, dict):
+        raw_models = raw_ta.get("models")
+        if isinstance(raw_models, list):
+            _index_tokenizer_models(raw_models, layer_label="merged")
+        raw_qwen = raw_ta.get("qwen3_8b")
+        if isinstance(raw_qwen, dict) and _is_retired_xlmr_identifier(
+            raw_qwen.get("checkpoint_id")
+        ):
+            raise ConfigMigrationError(
+                "retired_model_xlm_roberta_base",
+                "Checkpoint 'xlm-roberta-base' in token_analysis.qwen3_8b "
+                "was retired in Step 05 v2; remove it from your configuration.",
+            )
 
     return AnalysisConfig.model_validate(merged, context={"repo_root": effective_root})
