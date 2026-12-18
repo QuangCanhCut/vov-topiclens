@@ -23,6 +23,7 @@ Nhiệm vụ của file này ở Step 02 (Revision 02):
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 import math
 import os
@@ -30,10 +31,13 @@ import re
 import shutil
 import stat
 import tempfile
+import unicodedata
 import uuid
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from decimal import Decimal
+from fractions import Fraction
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from types import MappingProxyType
 from typing import Any, Literal
@@ -387,6 +391,53 @@ _CANONICAL_CER_STRATA_KEYS = frozenset(
         "extreme_cer",
     }
 )
+_STEP07_CER_STRATA_ORDER: tuple[str, ...] = (
+    "clean_or_near_exact",
+    "minor_asr_or_edits",
+    "moderate_divergence",
+    "heavy_divergence",
+    "extreme_or_rewrite",
+)
+_STEP07_LENGTH_ROWS: tuple[str, ...] = (
+    "length_below_min",
+    "length_above_max",
+    "length_extreme",
+)
+_STEP07_CORE_DIST_METRICS: tuple[str, ...] = (
+    "pair_char_similarity",
+    "pair_cer_proxy",
+    "pair_wer_proxy",
+    "pair_length_ratio",
+)
+_STEP07_AUX_FAMILIES: tuple[str, ...] = (
+    "word_repetition_ratio",
+    "non_vietnamese_char_ratio",
+)
+_STEP07_DIVERGENCE_METRIC_ORDER: tuple[str, ...] = (
+    *_STEP07_CORE_DIST_METRICS,
+    "word_repetition_ratio_original",
+    "word_repetition_ratio_edited",
+    "word_repetition_ratio_diff",
+    "non_vietnamese_char_ratio_original",
+    "non_vietnamese_char_ratio_edited",
+    "non_vietnamese_char_ratio_diff",
+    *_STEP07_CER_STRATA_ORDER,
+    *_STEP07_LENGTH_ROWS,
+)
+_STEP07_MANUAL_REVIEW_COLUMNS: tuple[str, ...] = (
+    "sample_no",
+    "row_no",
+    "original_excerpt",
+    "edited_excerpt",
+    "review_decision",
+    "review_note",
+)
+_STEP07_MANUAL_REVIEW_FILENAME = "asr_divergence_samples.csv"
+_STEP07_TEMPLATE_MIN_ALNUM_UNITS = 4
+_STEP07_FLOAT_TOL = 1e-6
+_STEP07_REL_TOL = 1e-9
+_STEP07_ABS_TOL = 1e-12
+_STEP07_FORMULA_PREFIX_CHARS: frozenset[str] = frozenset({"=", "+", "-", "@"})
 
 
 @dataclass(frozen=True)
@@ -957,6 +1008,83 @@ _CANONICAL_PUBLIC_TABLE_SPECS: Mapping[str, PublicTableSchema] = MappingProxyTyp
                     "text_metric": _CANONICAL_AUDIO_TEXT_METRICS,
                     "method": _CANONICAL_AUDIO_CORR_METHODS,
                     "reason_code": _CANONICAL_AUDIO_CORR_REASON_CODES,
+                }
+            ),
+        ),
+        "asr_divergence_summary.csv": PublicTableSchema(
+            expected_columns=(
+                "metric",
+                "count",
+                "denominator",
+                "ratio",
+                "extreme_overlap_count",
+                "mean",
+                "std",
+                "min",
+                "p10",
+                "p25",
+                "p50",
+                "p75",
+                "p90",
+                "p95",
+                "p99",
+                "max",
+                "iqr",
+            ),
+            column_kinds=MappingProxyType(
+                {
+                    "metric": "code",
+                    "count": "int",
+                    "denominator": "int",
+                    "ratio": "float",
+                    "extreme_overlap_count": "int",
+                    "mean": "float",
+                    "std": "float",
+                    "min": "float",
+                    "p10": "float",
+                    "p25": "float",
+                    "p50": "float",
+                    "p75": "float",
+                    "p90": "float",
+                    "p95": "float",
+                    "p99": "float",
+                    "max": "float",
+                    "iqr": "float",
+                }
+            ),
+            allowed_values=MappingProxyType(
+                {
+                    "metric": frozenset(_STEP07_DIVERGENCE_METRIC_ORDER),
+                }
+            ),
+        ),
+        "asr_template_patterns.csv": PublicTableSchema(
+            expected_columns=(
+                "candidate_no",
+                "variant",
+                "edge",
+                "doc_freq",
+                "denominator",
+                "doc_freq_ratio",
+                "pattern_chars",
+                "pattern_units",
+            ),
+            column_kinds=MappingProxyType(
+                {
+                    "candidate_no": "int",
+                    "variant": "code",
+                    "edge": "code",
+                    "doc_freq": "int",
+                    "denominator": "int",
+                    "doc_freq_ratio": "float",
+                    "pattern_chars": "int",
+                    "pattern_units": "int",
+                }
+            ),
+            allowed_values=MappingProxyType(
+                {
+                    "variant": frozenset({"original", "edited"}),
+                    "edge": frozenset({"prefix", "suffix"}),
                 }
             ),
         ),
@@ -4888,6 +5016,859 @@ def _validate_step06_audio_semantics(
             )
 
 
+def _validate_step07_bins_from_safe_config(
+    bins: Sequence[float],
+) -> tuple[float, float, float, float, float]:
+    if not isinstance(bins, Sequence) or isinstance(bins, (str, bytes, bytearray)):
+        raise ReportExportError(
+            "invalid_report_contract",
+            "safe_config.cer_severity_bins must contain exactly 5 thresholds.",
+        )
+    raw = list(bins)
+    if len(raw) != 5:
+        raise ReportExportError(
+            "invalid_report_contract",
+            "safe_config.cer_severity_bins must contain exactly 5 thresholds for Step 07.",
+        )
+    cleaned: list[float] = []
+    for item in raw:
+        if isinstance(item, bool) or not isinstance(item, (int, float)):
+            raise ReportExportError(
+                "invalid_report_contract",
+                "safe_config.cer_severity_bins entries must be finite numbers.",
+            )
+        fval = float(item)
+        if not math.isfinite(fval) or fval < 0.0:
+            raise ReportExportError(
+                "invalid_report_contract",
+                "safe_config.cer_severity_bins entries must be finite non-negative numbers.",
+            )
+        cleaned.append(fval)
+    if cleaned[0] != 0.0:
+        raise ReportExportError(
+            "invalid_report_contract",
+            "safe_config.cer_severity_bins must start at 0.0.",
+        )
+    for left, right in itertools.pairwise(cleaned):
+        if left >= right:
+            raise ReportExportError(
+                "invalid_report_contract",
+                "safe_config.cer_severity_bins must be strictly increasing.",
+            )
+    return (cleaned[0], cleaned[1], cleaned[2], cleaned[3], cleaned[4])
+
+
+def _step07_cer_bin_index(
+    value: float, bins: tuple[float, float, float, float, float]
+) -> int:
+    """Ánh xạ giá trị CER vào chỉ số tầng 0..4 theo biên [b_i, b_{i+1}), >= b_4."""
+    for idx in range(4):
+        if value < bins[idx + 1]:
+            return idx
+    return 4
+
+
+def _validate_step07_dist_dict(
+    vals: Mapping[str, float],
+    *,
+    label: str,
+    count: int | None = None,
+    min_bound: float | None = None,
+    max_bound: float | None = None,
+    strict_min: bool = False,
+) -> None:
+    for num in vals.values():
+        if not math.isfinite(num):
+            raise ReportExportError(
+                "public_table_schema_violation",
+                f"{label} contains non-finite numeric values.",
+            )
+    if vals["std"] < 0.0 or vals["iqr"] < 0.0:
+        raise ReportExportError(
+            "public_table_schema_violation",
+            f"{label} has negative std or iqr.",
+        )
+    if min_bound is not None and (
+        (strict_min and vals["min"] <= min_bound)
+        or (not strict_min and vals["min"] < min_bound)
+    ):
+        raise ReportExportError(
+            "public_table_schema_violation",
+            f"{label}.min violates metric lower bound.",
+        )
+    if max_bound is not None and vals["max"] > max_bound:
+        raise ReportExportError(
+            "public_table_schema_violation",
+            f"{label}.max violates metric upper bound.",
+        )
+    ordered = (
+        vals["min"],
+        vals["p10"],
+        vals["p25"],
+        vals["p50"],
+        vals["p75"],
+        vals["p90"],
+        vals["p95"],
+        vals["p99"],
+        vals["max"],
+    )
+    for left, right in itertools.pairwise(ordered):
+        if left > right + _STEP05_ORDER_TOL:
+            raise ReportExportError(
+                "public_table_schema_violation",
+                f"{label} quantiles are not monotonically non-decreasing.",
+            )
+    mean_tol = max(_STEP07_FLOAT_TOL, 1e-6 * max(1.0, abs(vals["mean"])))
+    if vals["mean"] < vals["min"] - mean_tol or vals["mean"] > vals["max"] + mean_tol:
+        raise ReportExportError(
+            "public_table_schema_violation",
+            f"{label}.mean must lie within [min, max].",
+        )
+    iqr_tol = max(_STEP07_FLOAT_TOL, 1e-6 * max(1.0, abs(vals["p75"])))
+    if abs(vals["iqr"] - (vals["p75"] - vals["p25"])) > iqr_tol:
+        raise ReportExportError(
+            "public_table_schema_violation",
+            f"{label}.iqr must equal p75 - p25.",
+        )
+    if (
+        abs(vals["max"] - vals["min"]) <= _STEP05_ORDER_TOL
+        and vals["std"] > _STEP07_FLOAT_TOL
+    ):
+        raise ReportExportError(
+            "public_table_schema_violation",
+            f"{label}.std must be 0 when min == max.",
+        )
+    half_range = 0.5 * (vals["max"] - vals["min"])
+    std_tol = max(_STEP07_ABS_TOL, _STEP07_REL_TOL * max(1.0, half_range))
+    if vals["std"] > half_range + std_tol:
+        raise ReportExportError(
+            "public_table_schema_violation",
+            f"{label}.std exceeds population Popoviciu upper bound (max - min) / 2.",
+        )
+    if count == 1 and (
+        not math.isclose(
+            vals["min"],
+            vals["max"],
+            rel_tol=_STEP07_REL_TOL,
+            abs_tol=_STEP07_ABS_TOL,
+        )
+        or not math.isclose(
+            vals["mean"],
+            vals["min"],
+            rel_tol=_STEP07_REL_TOL,
+            abs_tol=_STEP07_ABS_TOL,
+        )
+        or vals["std"] > _STEP07_ABS_TOL
+    ):
+        raise ReportExportError(
+            "public_table_schema_violation",
+            f"{label} singleton distribution must satisfy min == mean == max and std == 0.",
+        )
+
+
+def _validate_step07_json_distribution(
+    dist: Any,
+    *,
+    expected_count: int,
+    label: str,
+    min_bound: float | None = None,
+    max_bound: float | None = None,
+    strict_min: bool = False,
+) -> dict[str, float]:
+    if int(dist.count) != expected_count:
+        raise ReportExportError(
+            "public_table_schema_violation",
+            f"AsrAnalysisResult.{label}.count must equal paired_transcript_count.",
+        )
+    vals = {attr: float(getattr(dist, attr)) for attr in _STEP05_DIST_STATS}
+    _validate_step07_dist_dict(
+        vals,
+        label=f"AsrAnalysisResult.{label}",
+        count=expected_count,
+        min_bound=min_bound,
+        max_bound=max_bound,
+        strict_min=strict_min,
+    )
+    return vals
+
+
+def _extract_step07_row_dist(row: Mapping[str, Any]) -> dict[str, float | None]:
+    return {attr: _as_optional_float(row[attr]) for attr in _STEP05_DIST_STATS}
+
+
+def _meets_step07_template_threshold(
+    doc_freq: int,
+    paired_count: int,
+    min_doc_freq_ratio: float,
+) -> bool:
+    if paired_count < 2 or doc_freq < 2:
+        return False
+    return Fraction(doc_freq, paired_count) >= Fraction(
+        Decimal(str(min_doc_freq_ratio))
+    )
+
+
+def _validate_required_step07_tables_presence(
+    validated_summary: EdaSummaryReport,
+    normalized_tables_by_cf: Mapping[str, str],
+    normalized_review_by_cf: Mapping[str, str],
+) -> None:
+    """Xác nhận sự hiện diện/vắng mặt hợp lệ của các bảng công khai và phiếu rà soát Step 07."""
+    exec_by_mod = {rec.module_name: rec for rec in validated_summary.module_executions}
+    asr_exec = exec_by_mod.get("asr_analysis")
+    asr_res = validated_summary.asr_analysis
+    export_csv = validated_summary.safe_config.export_csv_tables
+    export_manual = validated_summary.safe_config.export_manual_review_bundles
+
+    public_names = ("asr_divergence_summary.csv", "asr_template_patterns.csv")
+    if asr_exec is not None and asr_exec.status == ModuleRunState.COMPLETED:
+        if asr_res is None:
+            raise ReportExportError(
+                "invalid_report_contract",
+                "Completed asr_analysis execution requires EdaSummaryReport.asr_analysis.",
+            )
+        has_div = public_names[0] in normalized_tables_by_cf
+        has_tpl = public_names[1] in normalized_tables_by_cf
+        if has_div != has_tpl:
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "asr_divergence_summary.csv and asr_template_patterns.csv must always be emitted together.",
+            )
+        if export_csv and not (has_div and has_tpl):
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "Completed asr_analysis requires both public CSV tables when export_csv_tables=True.",
+            )
+        if (
+            export_manual
+            and asr_res.paired_transcript_count > 0
+            and _STEP07_MANUAL_REVIEW_FILENAME not in normalized_review_by_cf
+        ):
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "Completed asr_analysis with paired_transcript_count > 0 requires asr_divergence_samples.csv when export_manual_review_bundles=True.",
+            )
+    else:
+        if asr_res is not None:
+            raise ReportExportError(
+                "invalid_report_contract",
+                "Non-completed asr_analysis execution must keep EdaSummaryReport.asr_analysis=None.",
+            )
+        for forb_tbl in public_names:
+            if forb_tbl in normalized_tables_by_cf:
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    f"{forb_tbl} cannot be emitted when asr_analysis did not complete.",
+                )
+        if _STEP07_MANUAL_REVIEW_FILENAME in normalized_review_by_cf:
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "asr_divergence_samples.csv cannot be emitted when asr_analysis did not complete.",
+            )
+
+
+def _validate_step07_asr_semantics(
+    validated_summary: EdaSummaryReport,
+    raw_tables_by_cf: Mapping[str, pd.DataFrame],
+) -> None:
+    """Kiểm định bất biến JSON (kể cả khi tắt CSV) và đối soát chéo 2 bảng công khai Step 07."""
+    asr_res = validated_summary.asr_analysis
+    has_div = "asr_divergence_summary.csv" in raw_tables_by_cf
+    has_tpl = "asr_template_patterns.csv" in raw_tables_by_cf
+    if has_div != has_tpl:
+        raise ReportExportError(
+            "public_table_schema_violation",
+            "asr_divergence_summary.csv and asr_template_patterns.csv must always be emitted together.",
+        )
+    if asr_res is None:
+        return
+
+    safe_cfg = validated_summary.safe_config
+    bins = _validate_step07_bins_from_safe_config(safe_cfg.cer_severity_bins)
+    ext_min = float(safe_cfg.extreme_length_ratio_min)
+    ext_max = float(safe_cfg.extreme_length_ratio_max)
+    if (
+        not math.isfinite(ext_min)
+        or not math.isfinite(ext_max)
+        or ext_min <= 0.0
+        or ext_min >= ext_max
+    ):
+        raise ReportExportError(
+            "invalid_report_contract",
+            "safe_config extreme_length_ratio bounds are invalid.",
+        )
+
+    total_n = int(validated_summary.input_fingerprints.phase02_total_records)
+    paired_p = int(asr_res.paired_transcript_count)
+    if paired_p < 0 or paired_p > total_n:
+        raise ReportExportError(
+            "public_table_schema_violation",
+            "AsrAnalysisResult.paired_transcript_count must lie within [0, phase02_total_records].",
+        )
+    if asr_res.is_screening_signal_only is not True:
+        raise ReportExportError(
+            "invalid_report_contract",
+            "AsrAnalysisResult.is_screening_signal_only must be True.",
+        )
+
+    if set(asr_res.cer_stratum_counts) != set(_STEP07_CER_STRATA_ORDER):
+        raise ReportExportError(
+            "public_table_schema_violation",
+            "AsrAnalysisResult.cer_stratum_counts must contain exactly the 5 canonical Step 07 stratum keys.",
+        )
+    if sum(asr_res.cer_stratum_counts.values()) != paired_p:
+        raise ReportExportError(
+            "public_table_schema_violation",
+            "Sum of AsrAnalysisResult.cer_stratum_counts must equal paired_transcript_count.",
+        )
+    if asr_res.extreme_length_ratio_count > paired_p:
+        raise ReportExportError(
+            "public_table_schema_violation",
+            "AsrAnalysisResult.extreme_length_ratio_count cannot exceed paired_transcript_count.",
+        )
+    if paired_p < 2 and asr_res.template_candidate_count != 0:
+        raise ReportExportError(
+            "public_table_schema_violation",
+            "AsrAnalysisResult.template_candidate_count must be 0 when paired_transcript_count < 2.",
+        )
+
+    if paired_p == 0:
+        if (
+            asr_res.cer_proxy_stats is not None
+            or asr_res.wer_proxy_stats is not None
+            or asr_res.length_ratio_stats is not None
+            or asr_res.repetition_diff_median is not None
+            or asr_res.non_vn_diff_median is not None
+            or asr_res.extreme_length_ratio_count != 0
+            or asr_res.template_candidate_count != 0
+        ):
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "AsrAnalysisResult summaries, medians, extreme count, and template count must be null/0 when P=0.",
+            )
+        cer_json_vals: dict[str, float] | None = None
+        wer_json_vals: dict[str, float] | None = None
+        len_json_vals: dict[str, float] | None = None
+    else:
+        if (
+            asr_res.cer_proxy_stats is None
+            or asr_res.wer_proxy_stats is None
+            or asr_res.length_ratio_stats is None
+        ):
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "AsrAnalysisResult core distribution summaries are required when P > 0.",
+            )
+        cer_json_vals = _validate_step07_json_distribution(
+            asr_res.cer_proxy_stats,
+            expected_count=paired_p,
+            label="cer_proxy_stats",
+            min_bound=0.0,
+        )
+        wer_json_vals = _validate_step07_json_distribution(
+            asr_res.wer_proxy_stats,
+            expected_count=paired_p,
+            label="wer_proxy_stats",
+            min_bound=0.0,
+        )
+        len_json_vals = _validate_step07_json_distribution(
+            asr_res.length_ratio_stats,
+            expected_count=paired_p,
+            label="length_ratio_stats",
+            min_bound=0.0,
+            strict_min=True,
+        )
+        for med_val, lbl in (
+            (asr_res.repetition_diff_median, "repetition_diff_median"),
+            (asr_res.non_vn_diff_median, "non_vn_diff_median"),
+        ):
+            if med_val is not None:
+                fmed = float(med_val)
+                if not math.isfinite(fmed) or fmed < -1.0 or fmed > 1.0:
+                    raise ReportExportError(
+                        "public_table_schema_violation",
+                        f"AsrAnalysisResult.{lbl} must be a finite value within [-1.0, 1.0].",
+                    )
+        # Kiểm tra nhất quán suy ra từ JSON: min/max CER so với mốc phân tầng, length_ratio so với biên cực đoan
+        for idx, stratum in enumerate(_STEP07_CER_STRATA_ORDER):
+            low_b = bins[idx]
+            high_b = bins[idx + 1] if idx + 1 < 5 else None
+            cnt = asr_res.cer_stratum_counts[stratum]
+            if high_b is not None and cer_json_vals["min"] >= high_b and cnt != 0:
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "CER stratum count disagrees with cer_proxy_stats.min.",
+                )
+            if cer_json_vals["max"] < low_b and cnt != 0:
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "CER stratum count disagrees with cer_proxy_stats.max.",
+                )
+        min_stratum_key = _STEP07_CER_STRATA_ORDER[
+            _step07_cer_bin_index(cer_json_vals["min"], bins)
+        ]
+        max_stratum_key = _STEP07_CER_STRATA_ORDER[
+            _step07_cer_bin_index(cer_json_vals["max"], bins)
+        ]
+        if (
+            asr_res.cer_stratum_counts[min_stratum_key] < 1
+            or asr_res.cer_stratum_counts[max_stratum_key] < 1
+        ):
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "CER strata containing min and max must each have positive count.",
+            )
+        l_min = len_json_vals["min"]
+        l_max = len_json_vals["max"]
+        ext_cnt = asr_res.extreme_length_ratio_count
+        breach_low = l_min < ext_min
+        breach_high = l_max > ext_max
+        min_in_normal = ext_min <= l_min <= ext_max
+        max_in_normal = ext_min <= l_max <= ext_max
+        if not breach_low and not breach_high:
+            if ext_cnt != 0:
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "extreme_length_ratio_count must be 0 when length_ratio_stats stays within [min, max].",
+                )
+        else:
+            if (l_max < ext_min or l_min > ext_max) and ext_cnt != paired_p:
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "extreme_length_ratio_count must equal paired_transcript_count when entire range is outside [min, max].",
+                )
+            min_required = (1 if breach_low else 0) + (1 if breach_high else 0)
+            if ext_cnt < min_required:
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "extreme_length_ratio_count fell below minimum required by length_ratio_stats extrema.",
+                )
+            if (min_in_normal or max_in_normal) and ext_cnt > paired_p - 1:
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "extreme_length_ratio_count cannot equal paired_transcript_count when an extremum lies inside [min, max].",
+                )
+
+    if not has_div:
+        return
+
+    # 1. Đối soát bảng asr_divergence_summary.csv (18 dòng)
+    div_df = raw_tables_by_cf["asr_divergence_summary.csv"]
+    div_rows = div_df.to_dict(orient="records")
+    if len(div_rows) != len(_STEP07_DIVERGENCE_METRIC_ORDER):
+        raise ReportExportError(
+            "public_table_schema_violation",
+            "asr_divergence_summary.csv must contain exactly 18 rows.",
+        )
+
+    rows_by_metric: dict[str, Mapping[str, Any]] = {}
+    for expected_metric, row in zip(
+        _STEP07_DIVERGENCE_METRIC_ORDER, div_rows, strict=True
+    ):
+        metric_name = str(row["metric"])
+        if metric_name != expected_metric:
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "asr_divergence_summary.csv rows must match canonical metric order.",
+            )
+        cnt = _require_non_null_int(row["count"], non_negative=True)
+        denom = _require_non_null_int(row["denominator"], non_negative=True)
+        ratio = _as_optional_float(row["ratio"])
+        if denom != paired_p or cnt > paired_p:
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "asr_divergence_summary.csv count/denominator disagrees with paired_transcript_count.",
+            )
+        if paired_p == 0:
+            if ratio is not None or cnt != 0:
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "asr_divergence_summary.csv must have count=0 and null ratio when P=0.",
+                )
+        else:
+            exp_ratio = float(cnt) / float(paired_p)
+            if (
+                ratio is None
+                or ratio < 0.0
+                or ratio > 1.0
+                or not math.isclose(
+                    ratio,
+                    exp_ratio,
+                    rel_tol=_STEP07_REL_TOL,
+                    abs_tol=_STEP07_ABS_TOL,
+                )
+            ):
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "asr_divergence_summary.csv ratio disagrees with count / denominator or leaves [0, 1].",
+                )
+        rows_by_metric[metric_name] = row
+
+    json_core_map = {
+        "pair_char_similarity": (None, 0.0, 1.0, False),
+        "pair_cer_proxy": (cer_json_vals, 0.0, None, False),
+        "pair_wer_proxy": (wer_json_vals, 0.0, None, False),
+        "pair_length_ratio": (len_json_vals, 0.0, None, True),
+    }
+    for metric_name, (j_vals, min_b, max_b, strict_low) in json_core_map.items():
+        row = rows_by_metric[metric_name]
+        if not _is_null_scalar(row["extreme_overlap_count"]):
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "extreme_overlap_count must be null for distribution rows.",
+            )
+        cnt = _require_non_null_int(row["count"], non_negative=True)
+        raw_dist = _extract_step07_row_dist(row)
+        if paired_p == 0:
+            if any(val is not None for val in raw_dist.values()):
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "Distribution stats must be null when count=0.",
+                )
+        else:
+            if cnt != paired_p or any(val is None for val in raw_dist.values()):
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "Core pair distribution rows require count=P and all summary stats populated.",
+                )
+            clean_dist = {k: float(v) for k, v in raw_dist.items() if v is not None}
+            _validate_step07_dist_dict(
+                clean_dist,
+                label=f"asr_divergence_summary.{metric_name}",
+                count=cnt,
+                min_bound=min_b,
+                max_bound=max_b,
+                strict_min=strict_low,
+            )
+            if j_vals is not None:
+                for attr in _STEP05_DIST_STATS:
+                    if not math.isclose(
+                        clean_dist[attr],
+                        j_vals[attr],
+                        rel_tol=_STEP07_REL_TOL,
+                        abs_tol=_STEP07_ABS_TOL,
+                    ):
+                        raise ReportExportError(
+                            "public_table_schema_violation",
+                            f"asr_divergence_summary.{metric_name}.{attr} disagrees with AsrAnalysisResult.",
+                        )
+
+    aux_median_map = {
+        "word_repetition_ratio": asr_res.repetition_diff_median,
+        "non_vietnamese_char_ratio": asr_res.non_vn_diff_median,
+    }
+    for family, json_med in aux_median_map.items():
+        r_orig = rows_by_metric[f"{family}_original"]
+        r_edit = rows_by_metric[f"{family}_edited"]
+        r_diff = rows_by_metric[f"{family}_diff"]
+        for r_item in (r_orig, r_edit, r_diff):
+            if not _is_null_scalar(r_item["extreme_overlap_count"]):
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "extreme_overlap_count must be null for auxiliary distribution rows.",
+                )
+        c_o = _require_non_null_int(r_orig["count"], non_negative=True)
+        c_e = _require_non_null_int(r_edit["count"], non_negative=True)
+        c_d = _require_non_null_int(r_diff["count"], non_negative=True)
+        if not (c_o == c_e == c_d):
+            raise ReportExportError(
+                "public_table_schema_violation",
+                f"Auxiliary family {family} must share identical pair counts across original/edited/diff.",
+            )
+        if c_d == 0:
+            for r_item in (r_orig, r_edit, r_diff):
+                if any(
+                    val is not None for val in _extract_step07_row_dist(r_item).values()
+                ):
+                    raise ReportExportError(
+                        "public_table_schema_violation",
+                        f"Auxiliary family {family} stats must be null when count=0.",
+                    )
+            if json_med is not None:
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    f"AsrAnalysisResult median for {family} must be null when count=0.",
+                )
+        else:
+            dists: dict[str, dict[str, float]] = {}
+            for suffix, r_item, low_b in (
+                ("original", r_orig, 0.0),
+                ("edited", r_edit, 0.0),
+                ("diff", r_diff, -1.0),
+            ):
+                raw_d = _extract_step07_row_dist(r_item)
+                if any(val is None for val in raw_d.values()):
+                    raise ReportExportError(
+                        "public_table_schema_violation",
+                        f"Auxiliary row {family}_{suffix} is missing required summary statistics.",
+                    )
+                clean_d = {k: float(v) for k, v in raw_d.items() if v is not None}
+                _validate_step07_dist_dict(
+                    clean_d,
+                    label=f"asr_divergence_summary.{family}_{suffix}",
+                    count=c_d,
+                    min_bound=low_b,
+                    max_bound=1.0,
+                )
+                dists[suffix] = clean_d
+            expected_mean_diff = dists["original"]["mean"] - dists["edited"]["mean"]
+            if not math.isclose(
+                dists["diff"]["mean"],
+                expected_mean_diff,
+                rel_tol=_STEP07_REL_TOL,
+                abs_tol=_STEP07_ABS_TOL,
+            ):
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    f"Auxiliary mean({family}_diff) must equal mean(original) - mean(edited).",
+                )
+            if json_med is None or not math.isclose(
+                dists["diff"]["p50"],
+                float(json_med),
+                rel_tol=_STEP07_REL_TOL,
+                abs_tol=_STEP07_ABS_TOL,
+            ):
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    f"AsrAnalysisResult median for {family} disagrees with CSV p50.",
+                )
+
+    overlap_sum = 0
+    for stratum in _STEP07_CER_STRATA_ORDER:
+        row = rows_by_metric[stratum]
+        cnt = _require_non_null_int(row["count"], non_negative=True)
+        if cnt != asr_res.cer_stratum_counts[stratum]:
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "CER stratum count in CSV disagrees with AsrAnalysisResult.",
+            )
+        if any(val is not None for val in _extract_step07_row_dist(row).values()):
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "Distribution stats must be null on CER stratum rows.",
+            )
+        overlap_val = _as_optional_int(row["extreme_overlap_count"])
+        if overlap_val is None or overlap_val < 0 or overlap_val > cnt:
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "CER stratum extreme_overlap_count must be an integer within [0, count].",
+            )
+        overlap_sum += overlap_val
+
+    if overlap_sum != asr_res.extreme_length_ratio_count:
+        raise ReportExportError(
+            "public_table_schema_violation",
+            "Sum of CER stratum extreme_overlap_count must equal extreme_length_ratio_count.",
+        )
+
+    len_counts: dict[str, int] = {}
+    for row_key in _STEP07_LENGTH_ROWS:
+        row = rows_by_metric[row_key]
+        if not _is_null_scalar(row["extreme_overlap_count"]):
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "extreme_overlap_count must be null on length extreme rows.",
+            )
+        if any(val is not None for val in _extract_step07_row_dist(row).values()):
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "Distribution stats must be null on length extreme rows.",
+            )
+        len_counts[row_key] = _require_non_null_int(row["count"], non_negative=True)
+
+    if (
+        len_counts["length_below_min"] + len_counts["length_above_max"]
+        != len_counts["length_extreme"]
+        or len_counts["length_extreme"] != asr_res.extreme_length_ratio_count
+    ):
+        raise ReportExportError(
+            "public_table_schema_violation",
+            "length_below_min + length_above_max must equal length_extreme and AsrAnalysisResult.extreme_length_ratio_count.",
+        )
+    if len_json_vals is not None:
+        if (len_json_vals["min"] < ext_min) != (len_counts["length_below_min"] > 0):
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "length_below_min count disagrees with length_ratio_stats.min.",
+            )
+        if (len_json_vals["max"] > ext_max) != (len_counts["length_above_max"] > 0):
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "length_above_max count disagrees with length_ratio_stats.max.",
+            )
+
+    # 2. Đối soát bảng asr_template_patterns.csv
+    tpl_df = raw_tables_by_cf["asr_template_patterns.csv"]
+    tpl_rows = tpl_df.to_dict(orient="records")
+    if len(tpl_rows) != asr_res.template_candidate_count:
+        raise ReportExportError(
+            "public_table_schema_violation",
+            "asr_template_patterns.csv row count disagrees with AsrAnalysisResult.template_candidate_count.",
+        )
+    min_df_ratio = float(safe_cfg.template_min_doc_freq_ratio)
+    edge_chars = int(safe_cfg.template_edge_chars)
+    prev_sort_key: tuple[str, str, int, int, int] | None = None
+    for idx, row in enumerate(tpl_rows, start=1):
+        cand_no = _require_non_null_int(row["candidate_no"], non_negative=True)
+        if cand_no != idx:
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "asr_template_patterns.csv candidate_no must be strictly sequential 1..K.",
+            )
+        variant = str(row["variant"])
+        edge = str(row["edge"])
+        doc_freq = _require_non_null_int(row["doc_freq"], non_negative=True)
+        denom = _require_non_null_int(row["denominator"], non_negative=True)
+        df_ratio = _as_optional_float(row["doc_freq_ratio"])
+        p_chars = _require_non_null_int(row["pattern_chars"], non_negative=True)
+        p_units = _require_non_null_int(row["pattern_units"], non_negative=True)
+        if (
+            denom != paired_p
+            or doc_freq < 2
+            or doc_freq > paired_p
+            or not _meets_step07_template_threshold(doc_freq, paired_p, min_df_ratio)
+        ):
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "asr_template_patterns.csv doc_freq violates threshold or denominator contract.",
+            )
+        exp_df_ratio = float(doc_freq) / float(paired_p)
+        if (
+            df_ratio is None
+            or df_ratio < 0.0
+            or df_ratio > 1.0
+            or not math.isclose(
+                df_ratio,
+                exp_df_ratio,
+                rel_tol=_STEP07_REL_TOL,
+                abs_tol=_STEP07_ABS_TOL,
+            )
+        ):
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "asr_template_patterns.csv doc_freq_ratio disagrees with doc_freq / denominator or leaves [0, 1].",
+            )
+        if p_units < _STEP07_TEMPLATE_MIN_ALNUM_UNITS:
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "asr_template_patterns.csv pattern_units fell below minimum threshold.",
+            )
+        min_expected_chars = 2 * p_units - 1
+        if p_chars < min_expected_chars or p_chars > edge_chars:
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "asr_template_patterns.csv pattern_chars must lie within [2*pattern_units - 1, template_edge_chars].",
+            )
+        sort_key = (variant, edge, -doc_freq, -p_chars, -p_units)
+        if prev_sort_key is not None and sort_key < prev_sort_key:
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "asr_template_patterns.csv rows violate deterministic sort order.",
+            )
+        prev_sort_key = sort_key
+
+
+def _validate_step07_manual_review_semantics(
+    validated_summary: EdaSummaryReport,
+    raw_review_tables_by_cf: Mapping[str, pd.DataFrame],
+) -> None:
+    """Kiểm định cấu trúc mù, khóa, giới hạn excerpt và trung hòa công thức của phiếu review Step 07."""
+    if _STEP07_MANUAL_REVIEW_FILENAME not in raw_review_tables_by_cf:
+        return
+    asr_res = validated_summary.asr_analysis
+    if asr_res is None:
+        raise ReportExportError(
+            "public_table_schema_violation",
+            "asr_divergence_samples.csv cannot be emitted without AsrAnalysisResult.",
+        )
+    if not validated_summary.safe_config.export_manual_review_bundles:
+        raise ReportExportError(
+            "public_table_schema_violation",
+            "asr_divergence_samples.csv cannot be emitted when export_manual_review_bundles=False.",
+        )
+    df = raw_review_tables_by_cf[_STEP07_MANUAL_REVIEW_FILENAME]
+    if tuple(df.columns) != _STEP07_MANUAL_REVIEW_COLUMNS:
+        raise ReportExportError(
+            "public_table_schema_violation",
+            "asr_divergence_samples.csv columns must match exact blinded 6-column contract.",
+        )
+    paired_p = int(asr_res.paired_transcript_count)
+    quota = int(validated_summary.safe_config.manual_review_per_stratum)
+    max_excerpt = int(validated_summary.safe_config.max_manual_review_excerpt_chars)
+    total_n = int(validated_summary.input_fingerprints.phase02_total_records)
+
+    rows = df.to_dict(orient="records")
+    if paired_p == 0:
+        if rows:
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "asr_divergence_samples.csv must be empty when paired_transcript_count=0.",
+            )
+        return
+    b_sum = sum(
+        min(quota, int(asr_res.cer_stratum_counts[stratum]))
+        for stratum in _STEP07_CER_STRATA_ORDER
+    )
+    x_ext = min(quota, int(asr_res.extreme_length_ratio_count))
+    lower_bound = max(b_sum, x_ext)
+    upper_bound = min(paired_p, b_sum + x_ext)
+    if len(rows) < lower_bound or len(rows) > upper_bound:
+        raise ReportExportError(
+            "public_table_schema_violation",
+            "asr_divergence_samples.csv row count violates stratified sampling bounds.",
+        )
+
+    seen_row_nos: set[int] = set()
+    for idx, row in enumerate(rows, start=1):
+        sample_no = _require_non_null_int(row["sample_no"], non_negative=True)
+        row_no = _require_non_null_int(row["row_no"], non_negative=True)
+        if sample_no != idx:
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "asr_divergence_samples.csv sample_no must be strictly sequential 1..M.",
+            )
+        if row_no < 1 or row_no > total_n or row_no in seen_row_nos:
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "asr_divergence_samples.csv row_no must be unique and within [1, N].",
+            )
+        seen_row_nos.add(row_no)
+
+        for col in ("original_excerpt", "edited_excerpt"):
+            val = row[col]
+            if not isinstance(val, str) or not val or val != val.strip():
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "Manual review excerpt must be a clean non-empty string.",
+                )
+            if len(val) > max_excerpt:
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "Manual review excerpt exceeded max_manual_review_excerpt_chars.",
+                )
+            if any(unicodedata.category(ch) in ("Cc", "Cf") for ch in val):
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "Manual review excerpt contains disallowed control or format characters.",
+                )
+            stripped_lead = val.lstrip(" \t\r\n\ufeff")
+            if stripped_lead and stripped_lead[0] in _STEP07_FORMULA_PREFIX_CHARS:
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "Manual review excerpt contains unneutralized spreadsheet formula prefix.",
+                )
+
+        for blank_col in ("review_decision", "review_note"):
+            val = row[blank_col]
+            if _is_null_scalar(val):
+                continue
+            if not isinstance(val, str) or val != "":
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "Manual review decision/note columns must remain blank in generated bundle.",
+                )
+
+
 def _sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
@@ -5277,6 +6258,8 @@ def publish_partial_outputs(
     )
     _validate_step06_audio_semantics(validated_summary, raw_tables_by_cf)
 
+    normalized_review_by_cf: dict[str, str] = {}
+    raw_review_tables_by_cf: dict[str, pd.DataFrame] = {}
     for raw_name in sorted(manual_review_tables, key=lambda item: str(item)):
         csv_name = validate_table_name(
             raw_name,
@@ -5292,10 +6275,18 @@ def publish_partial_outputs(
         seen_rel_paths_cf.add(rel_path.casefold())
         df = manual_review_tables[raw_name]
         csv_bytes = _validate_dataframe_payload(df, bucket=MANUAL_REVIEW_DIRNAME)
+        normalized_review_by_cf[csv_name.casefold()] = csv_name
+        raw_review_tables_by_cf[csv_name.casefold()] = df
         if validated_summary.safe_config.export_manual_review_bundles and len(df) > 0:
             staged_payloads.append(
                 (rel_path, csv_bytes, "manual_review", "local_only_sensitive")
             )
+
+    _validate_required_step07_tables_presence(
+        validated_summary, normalized_tables_by_cf, normalized_review_by_cf
+    )
+    _validate_step07_asr_semantics(validated_summary, raw_tables_by_cf)
+    _validate_step07_manual_review_semantics(validated_summary, raw_review_tables_by_cf)
 
     summary_bytes = _serialize_json_bytes(validated_summary.model_dump(mode="json"))
     staged_payloads.append(

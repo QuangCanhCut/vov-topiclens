@@ -1,12 +1,12 @@
 """Bộ điều phối DAG thực thi cho Giai đoạn 03 (`vov_data_analysis`).
 
-Nhiệm vụ của file này (Step 02 Foundation + Steps 03–06: `dedup_audit`, `corpus_stats`, `transcript_stats`, `token_analysis`, `audio_stats`):
+Nhiệm vụ của file này (Step 02 Foundation + Steps 03–07: `dedup_audit`, `corpus_stats`, `transcript_stats`, `token_analysis`, `audio_stats`, `asr_analysis`):
 - Phân tách rõ 7 module phân tích thuộc phạm vi (`ACTIVE_ANALYSIS_MODULES`) với
   1 module đã loại khỏi phạm vi nghiên cứu (`EXCLUDED_SCOPE_MODULES = ("category_audit",)`),
   trong khi vẫn phát hành đủ 8 `ModuleExecutionRecord` chuẩn hóa theo Step 01.
 - Đăng ký các module phân tích thực đã triển khai (`corpus_stats`, `transcript_stats`,
-  `token_analysis`, `audio_stats`, `dedup_audit`) vào `_build_module_registry()`;
-  các module Step 07–08 giữ nguyên `not_run` (`module_not_registered`).
+  `token_analysis`, `audio_stats`, `dedup_audit`, `asr_analysis`) vào `_build_module_registry()`;
+  module Step 08 (`topic_discovery`) giữ nguyên `not_run` (`module_not_registered`).
 - Xác thực lựa chọn `--modules` và đường dẫn đích `partial` hoàn toàn **trước I/O**,
   chặn triệt để `category_audit`, tên lạ, trùng tên, danh sách rỗng hoặc module chưa nối.
 - Khóa bất biến cấu hình hiệu lực (`effective_config`), `SafeAnalysisConfigSnapshot`,
@@ -34,6 +34,17 @@ from typing import Literal, Protocol
 import pandas as pd
 from pydantic import ValidationError
 
+from vov_data_analysis.asr_analysis import (
+    ALLOWED_ASR_ANALYSIS_ERROR_CODES,
+    ASR_MANUAL_REVIEW_COLUMNS,
+    ASR_MANUAL_REVIEW_TABLE_NAME,
+    AsrAnalysisError,
+    analyze_asr_and_transcript_quality,
+    build_aligned_excerpts,
+    classify_cer_stratum,
+    select_manual_review_samples,
+    validate_cer_severity_bins,
+)
 from vov_data_analysis.audio_stats import (
     ALLOWED_AUDIO_STATS_ERROR_CODES,
     AudioStatsError,
@@ -102,6 +113,7 @@ from vov_data_analysis.transcript_stats import (
     ALLOWED_TRANSCRIPT_STATS_ERROR_CODES,
     TranscriptStatsError,
     analyze_transcript_lengths,
+    is_variant_usable,
 )
 
 ACTIVE_ANALYSIS_MODULES: tuple[AnalysisModuleName, ...] = (
@@ -512,14 +524,42 @@ def _run_dedup_audit_module(
     )
 
 
+def _run_asr_analysis_module(
+    corpus: LoadedCorpus,
+    config: AnalysisConfig,
+    df: pd.DataFrame,
+) -> ModuleRunOutput:
+    """Adapter nối `asr_analysis.analyze_asr_and_transcript_quality()` vào `pipeline.py` (gọi 1 lần)."""
+    _ = df
+    asr_output = analyze_asr_and_transcript_quality(corpus, config)
+    return ModuleRunOutput(
+        result=asr_output.result,
+        status=ModuleRunState.COMPLETED,
+        tables={
+            "asr_divergence_summary": asr_output.divergence_summary_df,
+            "asr_template_patterns": asr_output.template_patterns_df,
+        },
+        manual_review_tables=asr_output.manual_review_tables,
+        public_table_schemas={
+            "asr_divergence_summary": _require_canonical_public_schema(
+                "asr_divergence_summary"
+            ),
+            "asr_template_patterns": _require_canonical_public_schema(
+                "asr_template_patterns"
+            ),
+        },
+    )
+
+
 def _build_module_registry() -> dict[str, ModuleRunner]:
-    """Trả về ánh xạ module phân tích đã triển khai (`corpus_stats`, `transcript_stats`, `token_analysis`, `audio_stats`, `dedup_audit`)."""
+    """Trả về ánh xạ module phân tích đã triển khai (6/7: `corpus_stats`, `transcript_stats`, `token_analysis`, `audio_stats`, `dedup_audit`, `asr_analysis`)."""
     return {
         "corpus_stats": _run_corpus_stats_module,
         "transcript_stats": _run_transcript_stats_module,
         "token_analysis": _run_token_analysis_module,
         "audio_stats": _run_audio_stats_module,
         "dedup_audit": _run_dedup_audit_module,
+        "asr_analysis": _run_asr_analysis_module,
     }
 
 
@@ -656,6 +696,212 @@ def _resolve_module_selection(
             )
 
     return tuple(name for name in ACTIVE_ANALYSIS_MODULES if name in seen_names)
+
+
+def _coerce_strict_int(value: object) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    if hasattr(value, "item"):
+        try:
+            scalar = value.item()
+        except (ValueError, TypeError):
+            return None
+        if isinstance(scalar, bool):
+            return None
+        if isinstance(scalar, int):
+            return scalar
+        if isinstance(scalar, float) and scalar.is_integer():
+            return int(scalar)
+    return None
+
+
+def _validate_asr_output_against_corpus(
+    *,
+    corpus: LoadedCorpus,
+    effective_config: AnalysisConfig,
+    validated_output: ModuleRunOutput,
+) -> None:
+    """Đối soát kết quả ASR với corpus đã xác minh trước khi giao publisher (không rò rỉ dữ liệu nguồn)."""
+    asr_res = validated_output.result
+    if not isinstance(asr_res, AsrAnalysisResult):
+        raise PipelineExecutionError(
+            "asr_corpus_verification_failed",
+            "Completed asr_analysis output is missing AsrAnalysisResult.",
+            exit_code=1,
+        )
+
+    skip_sha256_allowed = bool(
+        corpus.summary_report.is_trial_run
+        and corpus.summary_report.safe_config.skip_sha256
+    )
+    sorted_records = sorted(corpus.records, key=lambda rec: rec.record_id)
+    paired_by_row_no: dict[int, object] = {}
+    paired_record_ids: list[str] = []
+    paired_row_nos: list[int] = []
+    paired_cer_values: list[float] = []
+    paired_length_ratios: list[float] = []
+
+    for row_no, rec in enumerate(sorted_records, start=1):
+        orig_usable = is_variant_usable(
+            rec.has_original_docx,
+            rec.original_state,
+            rec.original_text,
+            skip_sha256_allowed=skip_sha256_allowed,
+        )
+        edited_usable = is_variant_usable(
+            rec.has_edited_docx,
+            rec.edited_state,
+            rec.edited_text,
+            skip_sha256_allowed=skip_sha256_allowed,
+        )
+        both_usable = orig_usable and edited_usable
+        if rec.has_paired_transcripts != both_usable:
+            raise PipelineExecutionError(
+                "asr_corpus_verification_failed",
+                "Corpus paired transcript state disagrees with usability flags.",
+                exit_code=1,
+            )
+        if not both_usable:
+            continue
+        if (
+            rec.pair_cer_proxy is None
+            or rec.pair_length_ratio is None
+            or rec.original_text is None
+            or rec.edited_text is None
+        ):
+            raise PipelineExecutionError(
+                "asr_corpus_verification_failed",
+                "Paired corpus record is missing required alignment metrics or texts.",
+                exit_code=1,
+            )
+        paired_by_row_no[row_no] = rec
+        paired_record_ids.append(rec.record_id)
+        paired_row_nos.append(row_no)
+        paired_cer_values.append(float(rec.pair_cer_proxy))
+        paired_length_ratios.append(float(rec.pair_length_ratio))
+
+    if int(asr_res.paired_transcript_count) != len(paired_by_row_no):
+        raise PipelineExecutionError(
+            "asr_corpus_verification_failed",
+            "ASR paired_transcript_count disagrees with verified corpus.",
+            exit_code=1,
+        )
+
+    expected_review_cf = f"{ASR_MANUAL_REVIEW_TABLE_NAME}.csv".casefold()
+    review_df: pd.DataFrame | None = None
+    for raw_name, df in validated_output.manual_review_tables.items():
+        norm_name = (
+            raw_name if raw_name.casefold().endswith(".csv") else f"{raw_name}.csv"
+        )
+        if norm_name.casefold() == expected_review_cf:
+            review_df = df
+            break
+
+    if not effective_config.reporting.export_manual_review_bundles:
+        if review_df is not None:
+            raise PipelineExecutionError(
+                "asr_corpus_verification_failed",
+                "ASR manual review table cannot be emitted when export_manual_review_bundles=False.",
+                exit_code=1,
+            )
+        return
+
+    if not paired_by_row_no:
+        if review_df is not None and not review_df.empty:
+            raise PipelineExecutionError(
+                "asr_corpus_verification_failed",
+                "ASR manual review table must be empty when paired_transcript_count=0.",
+                exit_code=1,
+            )
+        return
+
+    if review_df is None:
+        raise PipelineExecutionError(
+            "asr_corpus_verification_failed",
+            "ASR manual review table is required when paired_transcript_count > 0.",
+            exit_code=1,
+        )
+    if tuple(review_df.columns) != ASR_MANUAL_REVIEW_COLUMNS:
+        raise PipelineExecutionError(
+            "asr_corpus_verification_failed",
+            "ASR manual review table columns violate blinded contract.",
+            exit_code=1,
+        )
+
+    try:
+        cer_bins = validate_cer_severity_bins(
+            effective_config.asr_analysis.cer_severity_bins
+        )
+        cer_strata = [classify_cer_stratum(val, cer_bins) for val in paired_cer_values]
+        selection = select_manual_review_samples(
+            record_ids=paired_record_ids,
+            row_nos=paired_row_nos,
+            cer_strata=cer_strata,
+            length_ratios=paired_length_ratios,
+            extreme_min=effective_config.asr_analysis.extreme_length_ratio_min,
+            extreme_max=effective_config.asr_analysis.extreme_length_ratio_max,
+            per_stratum=effective_config.sampling.manual_review_per_stratum,
+            random_seed=effective_config.sampling.random_seed,
+        )
+    except AsrAnalysisError:
+        raise PipelineExecutionError(
+            "asr_corpus_verification_failed",
+            "ASR stratified sampling verification failed.",
+            exit_code=1,
+        ) from None
+
+    rows = review_df.to_dict(orient="records")
+    if len(rows) != len(selection.selected_row_nos):
+        raise PipelineExecutionError(
+            "asr_corpus_verification_failed",
+            "ASR manual review row count disagrees with deterministic selection.",
+            exit_code=1,
+        )
+
+    seen_row_nos: set[int] = set()
+    actual_row_nos: list[int] = []
+    max_excerpt = effective_config.sampling.max_manual_review_excerpt_chars
+    for idx, row in enumerate(rows, start=1):
+        sample_no = _coerce_strict_int(row["sample_no"])
+        row_no = _coerce_strict_int(row["row_no"])
+        if sample_no != idx or row_no is None or row_no not in paired_by_row_no:
+            raise PipelineExecutionError(
+                "asr_corpus_verification_failed",
+                "ASR manual review sample_no or row_no disagrees with paired corpus records.",
+                exit_code=1,
+            )
+        if row_no in seen_row_nos:
+            raise PipelineExecutionError(
+                "asr_corpus_verification_failed",
+                "ASR manual review contains duplicate row_no entries.",
+                exit_code=1,
+            )
+        seen_row_nos.add(row_no)
+        actual_row_nos.append(row_no)
+
+        rec_obj = paired_by_row_no[row_no]
+        exp_orig, exp_edit = build_aligned_excerpts(
+            rec_obj.original_text,  # type: ignore[attr-defined]
+            rec_obj.edited_text,  # type: ignore[attr-defined]
+            max_chars=max_excerpt,
+        )
+        if row["original_excerpt"] != exp_orig or row["edited_excerpt"] != exp_edit:
+            raise PipelineExecutionError(
+                "asr_corpus_verification_failed",
+                "ASR manual review excerpts disagree with the referenced corpus record.",
+                exit_code=1,
+            )
+
+    if tuple(actual_row_nos) != selection.selected_row_nos:
+        raise PipelineExecutionError(
+            "asr_corpus_verification_failed",
+            "ASR manual review row ordering disagrees with deterministic selection.",
+            exit_code=1,
+        )
 
 
 def _validate_module_run_output(
@@ -1091,6 +1337,22 @@ def run_eda_pipeline(
                 f"Analysis module {module_name!r} raised an unexpected error during execution.",
                 exit_code=1,
             ) from None
+        except AsrAnalysisError as exc:
+            if (
+                module_name == "asr_analysis"
+                and isinstance(exc.error_code, str)
+                and exc.error_code in ALLOWED_ASR_ANALYSIS_ERROR_CODES
+            ):
+                raise PipelineExecutionError(
+                    exc.error_code,
+                    "ASR analysis failed input contract or configuration validation.",
+                    exit_code=1,
+                ) from None
+            raise PipelineExecutionError(
+                "module_execution_failed",
+                f"Analysis module {module_name!r} raised an unexpected error during execution.",
+                exit_code=1,
+            ) from None
         except Exception:  # noqa: BLE001 — Chặn mọi ngoại lệ từ runner (kể cả PipelineExecutionError tùy ý) để không rò rỉ dữ liệu/mã/exit_code; giữ nguyên KeyboardInterrupt
             raise PipelineExecutionError(
                 "module_execution_failed",
@@ -1102,6 +1364,15 @@ def run_eda_pipeline(
         validated_output = _validate_module_run_output(
             module_name, raw_output, forbidden_values=forbidden_source_values
         )
+        if (
+            module_name == "asr_analysis"
+            and validated_output.status == ModuleRunState.COMPLETED
+        ):
+            _validate_asr_output_against_corpus(
+                corpus=corpus,
+                effective_config=effective_config,
+                validated_output=validated_output,
+            )
         for raw_tbl_name, df in validated_output.tables.items():
             try:
                 norm_csv = validate_table_name(

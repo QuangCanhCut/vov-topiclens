@@ -1,17 +1,18 @@
 # VOV Exploratory Data Analysis (`vov_data_analysis`)
 
-**Trạng thái:** Đang ở **Step 06 (`audio_stats`, tích hợp cùng `corpus_stats`, `transcript_stats`, `token_analysis` và `dedup_audit`)** trên **dữ liệu tổng hợp (synthetic), offline** — Giai đoạn 03 của [VOV-TopicLens](../README.md). **Chưa chạy trên kho dữ liệu thật `2.611` bản ghi** và chưa tự nghiệm thu Step 06 (đang chờ review kỹ thuật).
-- Các bước **Step 07–10** (`asr_analysis`, `topic_discovery`, `visualization.py`, full report + tái sử dụng 4 lớp, 4 notebook và chạy EDA cục bộ trên dữ liệu thật) **chưa triển khai**.
+**Trạng thái:** Đang ở **Step 07 (`asr_analysis`, tích hợp cùng `corpus_stats`, `transcript_stats`, `token_analysis`, `audio_stats` và `dedup_audit`)** trên **dữ liệu tổng hợp (synthetic), offline** — Giai đoạn 03 của [VOV-TopicLens](../README.md). **Chưa chạy trên kho dữ liệu thật `2.611` bản ghi** và chưa tự nghiệm thu Step 07 (đang chờ review kỹ thuật; Step 06 Revision 01 đã được nghiệm thu kỹ thuật).
+- Các bước **Step 08–10** (`topic_discovery`, `visualization.py`, full report + tái sử dụng 4 lớp, 4 notebook và chạy EDA cục bộ trên dữ liệu thật) **chưa triển khai**.
 - **Trạng thái Decision Gates:**
   - **Decision Gate 1:** Đã đóng do thay đổi phạm vi (`N/A — chủ dự án loại nhãn chuyên mục cũ khỏi phạm vi, chưa khảo sát nguồn`). Không đọc/probe `manifest.jsonl`, không dùng `existing_category`.
   - **Decision Gates 2, 3, 4:** Đang ở trạng thái **`pending`** (chưa chạy trên dữ liệu thật, không tự phê duyệt).
+  - **Rà soát ASR (Step 07):** Là hoạt động kiểm tra của con người trên dữ liệu cục bộ khi được phép chạy thật, **không** tạo Decision Gate mới; `review_status` giữ ở `pending_human_review`.
 
 ---
 
 ## 1. Quy tắc 7 / 2 / 8 & Thành phần đã có
 
 - **7 module phân tích thuộc phạm vi (`ACTIVE_ANALYSIS_MODULES`):** `corpus_stats`, `transcript_stats`, `token_analysis`, `audio_stats`, `dedup_audit`, `asr_analysis`, `topic_discovery`.
-- **5 module nghiệp vụ đã nối ở Step 06:** `corpus_stats` (Step 04), `transcript_stats` (Step 05), `token_analysis` (Step 05, Decision Gate 3), `audio_stats` (Step 06) và `dedup_audit` (Step 03, Decision Gate 2) được đăng ký trong `_build_module_registry()` của `pipeline.py` (cộng 2 module Step 07–08 chưa nối ghi `not_run` / `"module_not_registered"`).
+- **6 module nghiệp vụ đã nối ở Step 07:** `corpus_stats` (Step 04), `transcript_stats` (Step 05), `token_analysis` (Step 05, Decision Gate 3), `audio_stats` (Step 06), `dedup_audit` (Step 03, Decision Gate 2) và `asr_analysis` (Step 07) được đăng ký trong `_build_module_registry()` của `pipeline.py` (còn 1 module Step 08 là `topic_discovery` chưa nối ghi `not_run` / `"module_not_registered"`).
 - **8 bản ghi trạng thái chuẩn hóa (`CANONICAL_ANALYSIS_MODULES`):** Mọi báo cáo `EdaSummaryReport` và `RunMetadata` luôn ghi đủ 8 `ModuleExecutionRecord` theo thứ tự chuẩn:
   - `category_audit` (`EXCLUDED_SCOPE_MODULES`): luôn ghi `status="skipped"`, `duration_sec=None`, `reason="excluded_by_project_scope"`, `resource_fingerprints={}` và `EdaSummaryReport.category_audit=None`.
   - Các module hoạt động chưa chọn hoặc chưa triển khai: ghi `status="not_run"`, `duration_sec=None`, kèm mã `reason` sạch (`"module_not_registered"`, `"not_selected_for_partial_run"`, `"disabled_in_config"`), và trường kết quả tương ứng là `None`.
@@ -27,10 +28,11 @@
 | `vov_data_analysis/corpus_stats.py` | Hoàn thiện Step 04 | Thống kê kho dữ liệu (ma trận hiện diện 8 mã `000`–`111`, ma trận khả dụng 4×2, trạng thái collector 3×4, đồng xuất hiện 28 `QualityFlag` ở cấp record và cluster bằng `int64`, hợp duy nhất 100% `too_short_*`/`high_non_vn_ratio_*` vào `manual_review/`, và 5 nhánh eligibility). |
 | `vov_data_analysis/transcript_stats.py` | **Mới — Step 05 v2** | Bộ chọn mẫu chung 5 lát cắt (`record/original`, `record/edited`, `cluster_rep/original`, `cluster_rep/edited`, `cluster_rep/preferred`), thống kê `char_count_*` & `word_count_*` (whitespace + tùy chọn `word_count_pyvi`), phân vị tuyến tính (`ddof=0`) và ngoại lệ Tukey. |
 | `vov_data_analysis/token_analysis.py` | Hoàn thiện Step 05 v2 | Phân tích 4 phương pháp thực nghiệm: TF-IDF `U/G/F/D`, PhoBERT-base-v2 (`256`/`pyvi`), BamiBERT (`2048`/`none` + tùy chọn CPU cap), Qwen3-8B (`native_context=32768`, `enable_thinking=False`, prompt budget), cộng `LightweightTokenEstimator` tắt mặc định và logic kiểm định Gate 3. |
-| `vov_data_analysis/audio_stats.py` | **Cập nhật Step 06 (Rev 01)** | Kiểm tra đường dẫn an toàn trước I/O (cô lập vòng symlink từng tệp), đọc `mutagen` (ưu tiên) và fallback `ffprobe` JSON một lần gọi (`codec_type=audio`, chọn audio stream đầu tiên, không đoán container hỗn hợp, giải mã `bytes` UTF-8 an toàn), tách `mutagen_unavailable` khỏi fallback, tính `S`/`WPM`/`CPS`, tương quan Pearson/Spearman, ngoại lệ Tukey, `long_sparse_review` và xuất 2 CSV + `AudioStatsResult`. |
-| `vov_data_analysis/pipeline.py` | **Step 02–06** | Tách 7/5/8, đăng ký `corpus_stats`, `transcript_stats`, `token_analysis`, `audio_stats` và `dedup_audit` kèm `PublicTableSchema` chuẩn, truyền `effective_root` cho `audio_stats`, phân giải đường dẫn tương đối `local_path` theo `repo_root`, cô lập config/DataFrame. |
-| `vov_data_analysis/report.py` | **Cập nhật Step 06 (Rev 01)** | Bộ ghi `partial` nguyên tử (`publish_partial_outputs`): bổ sung hợp đồng chuẩn `_CANONICAL_PUBLIC_TABLE_SPECS`, siết kiểm định backend/allowlist tách riêng `mutagen`/`ffprobe`, `ffprobe_available` nhất quán, domain dương/tương quan nghiêm ngặt và kiểm định bất biến JSON ngay cả khi `export_csv_tables=false`, khóa Gate 3 và chống rò rỉ dữ liệu nguồn, staging, manifest và rollback. |
-| `scripts/run_eda.py` | **Step 02–06** | CLI mỏng (`allow_abbrev=False`): `--validate-config`, `--verify-inputs`, `--dry-run`, `--modules` (đã nối 5 module gồm `audio_stats`), `--force-overwrite`, bắt `ConfigMigrationError`, ánh xạ mã thoát `0`/`1`/`2`/`130`. |
+| `vov_data_analysis/audio_stats.py` | Hoàn thiện Step 06 (Rev 01) | Kiểm tra đường dẫn an toàn trước I/O (cô lập vòng symlink từng tệp), đọc `mutagen` (ưu tiên) và fallback `ffprobe` JSON một lần gọi (`codec_type=audio`, chọn audio stream đầu tiên, không đoán container hỗn hợp, giải mã `bytes` UTF-8 an toàn), tách `mutagen_unavailable` khỏi fallback, tính `S`/`WPM`/`CPS`, tương quan Pearson/Spearman, ngoại lệ Tukey, `long_sparse_review` và xuất 2 CSV + `AudioStatsResult`. |
+| `vov_data_analysis/asr_analysis.py` | **Mới — Step 07** | Phân tích 4 chỉ số cặp kế thừa từ Phase 02 (`pair_char_similarity`, `pair_cer_proxy`, `pair_wer_proxy`, `pair_length_ratio = len(original)/len(edited)`), 5 tầng CER proxy cố định, cờ cực đoan `length_below_min`/`length_above_max`/`length_extreme` + phần giao từng tầng, hiệu có dấu `original - edited` (`median` của các hiệu), khai phá template đầu/cuối bằng trie ẩn nội dung + tra cứu nội bộ `lookup_template_candidates_local`, lấy mẫu phân tầng làm mù (`random_seed`, trung hòa công thức CSV) và xuất 2 CSV công khai + 1 phiếu `manual_review/`. |
+| `vov_data_analysis/pipeline.py` | **Step 02–07** | Tách 7/6/8, đăng ký `corpus_stats`, `transcript_stats`, `token_analysis`, `audio_stats`, `dedup_audit` và `asr_analysis` kèm `PublicTableSchema` chuẩn, truyền `effective_root` cho `audio_stats`, phân giải đường dẫn tương đối `local_path` theo `repo_root`, cô lập config/DataFrame và bọc mã lỗi `AsrAnalysisError`. |
+| `vov_data_analysis/report.py` | **Cập nhật Step 07** | Bổ sung hợp đồng `_CANONICAL_PUBLIC_TABLE_SPECS` cho `asr_divergence_summary.csv` (18 dòng) và `asr_template_patterns.csv`, kiểm định JSON-only kể cả khi tắt CSV, đối soát chéo bảng RAM, kiểm định đại số `mean(diff) = mean(orig) - mean(edit)`, ngưỡng `Fraction`/`Decimal` template và kiểm định phiếu mù `manual_review/asr_divergence_samples.csv` trước khi ghi manifest. |
+| `scripts/run_eda.py` | **Step 02–07** | CLI mỏng (`allow_abbrev=False`): `--validate-config`, `--verify-inputs`, `--dry-run`, `--modules` (đã nối 6/7 module gồm `asr_analysis`), `--force-overwrite`, bắt `ConfigMigrationError`, ánh xạ mã thoát `0`/`1`/`2`/`130`. |
 | `configs/analysis.example.yaml` | Cập nhật Step 05 v2 | Cấu hình mẫu (`seed: 42`, `tfidf.enabled=true`, `qwen3_8b.enabled=false`, PhoBERT 256/`pyvi`, BamiBERT 2048/`none`, `lightweight_whitespace_1_5x.enabled=false`; đã loại `xlm_roberta_base`). |
 | `schemas/eda_report.schema.json` | Sinh tự động Step 05 v2 | JSON Schema Draft 2020-12 của `EdaSummaryReport` (`1.1.0`). |
 
@@ -192,26 +194,62 @@ token_analysis:
 
 ---
 
-## 8. Lệnh Kiểm chứng (Synthetic Offline) & Lệnh Chạy Cục bộ Tương lai
+## 8. Thiết kế & Quy ước `asr_analysis.py` (Step 07 — Tín hiệu Rà soát RQ5)
 
-### Các lệnh đã kiểm chứng trên synthetic offline (Step 06)
+- **Nguồn gốc chỉ số & Giới hạn diễn giải (bắt buộc):**
+  - Bốn chỉ số cặp được lấy **nguyên trạng** từ `vov_data_preprocessing/quality.py:compute_pair_metrics(original_text, edited_text)` (không tính lại trên toàn kho, không gọi `jiwer`, không tách từ PyVi):
+    - `edited` là bản tham chiếu (`ref`), `original` là giả thuyết (`hyp`).
+    - `pair_char_similarity = fuzz.ratio(edited, original, processor=None) / 100.0` trong `[0.0, 1.0]`.
+    - `pair_cer_proxy = Levenshtein.distance(edited, original) / len(edited)` trong `[0.0, +∞)` (được phép `> 1.0` khi bản biên tập rút ngắn).
+    - `pair_wer_proxy = Levenshtein.distance(edited.split(), original.split()) / len(edited.split())` trong `[0.0, +∞)` (được phép `> 1.0`).
+    - **`pair_length_ratio = len(original) / len(edited)`** trong `(0.0, +∞)` (`PairQualityMetrics` và `QualityAssessedRecord` yêu cầu `gt=0.0`). Dùng tên cột/dòng cố định `length_below_min` (`ratio < min`) và `length_above_max` (`ratio > max`), tuyệt đối không đảo tỷ số.
+  - Theo hợp đồng Phase 02 (`PairQualityMetrics._validate_all_or_none`, `QualityAssessedRecord._validate_record_invariants`), cả 4 trường `pair_*` luôn bắt buộc (khác `None`, hữu hạn) khi `has_paired_transcripts=True`. Ngược lại, `word_repetition_ratio_*` (`None` nếu `< 2` từ sau strip dấu câu) và `non_vietnamese_char_ratio_*` (`None` nếu `0` ký tự non-whitespace) có thể thiếu hợp lệ trên bản ghi có cặp; mỗi chỉ số phụ được tính độc lập trên tập cặp có đủ cả 2 phía hợp lệ của riêng chỉ số đó mà không loại cặp khỏi CER/WER/length/similarity.
+  - **Cảnh báo RQ5:** `CER/WER proxy` chỉ đo khác biệt văn bản giữa `original` và `edited` (`edited` có thể rút gọn, bổ sung hoặc viết lại). Các tỷ lệ là **tín hiệu sàng lọc** cho `RQ5`, **không** suy ra độ chính xác của engine ASR, **không** lấy `1 − CER` làm accuracy, **không** tự gán nhãn lỗi ASR, **không** tự loại bản ghi hay sinh stopword tự động. Các bản ghi trong cùng `duplicate_cluster_id` có thể đóng góp nhiều quan sát — không diễn giải các dòng như mẫu độc lập đại diện toàn bộ âm thanh VOV.
+- **Mẫu số `P` & Bảng tổng hợp `tables/asr_divergence_summary.csv` (18 dòng × 17 cột):**
+  - `N = len(corpus.records)`, `P` là số bản ghi có `has_paired_transcripts=True` (không yêu cầu có audio, không gộp cụm, không ghép chéo record, tôn trọng ngoại lệ `is_trial_run and safe_config.skip_sha256`). Khi `P = 0` trên corpus không rỗng, module vẫn `COMPLETED` với 5 tầng `= 0`, mọi phân bố & median `= None`, 18 dòng có `denominator = 0`, `ratio = null`, header template rỗng `0` dòng và không tạo file `manual_review/`.
+  - Kiểm định nghiêm ngặt `config.asr_analysis.cer_severity_bins`: đúng **5 mốc** hữu hạn, tăng nghiêm ngặt, bắt đầu từ `0.0`. Năm khóa cố định: `clean_or_near_exact`, `minor_asr_or_edits`, `moderate_divergence`, `heavy_divergence`, `extreme_or_rewrite` (mặc định `[0.0, 0.02, 0.10, 0.25, 0.50]` `[PRELIMINARY]`, tổng bằng `P`).
+  - Hiệu chỉ số phụ dùng quy ước `original − edited` và lấy **`median` của các hiệu từng cặp** (`compute_signed_distribution_summary(...).p50`), không lấy hiệu của hai median và không lấy trị tuyệt đối.
+  - Bảng `tables/asr_divergence_summary.csv` giữ thứ tự cố định 18 dòng: 4 phân bố cặp (`pair_char_similarity` đặt trong CSV, không mở rộng `AsrAnalysisResult`), 6 phân bố chỉ số phụ (`_original`, `_edited`, `_diff`), 5 tầng CER (có `extreme_overlap_count`, tổng giao bằng `extreme_length_ratio_count`), và 3 dòng `length_below_min`, `length_above_max`, `length_extreme`.
+  - Hỗ trợ `extract_paired_metric_vectors(corpus, config)` trả các vector số học hợp lệ trong RAM để Step 09 vẽ histogram/ECDF thật mà không dựng histogram giả từ phân vị.
+- **Khai phá mẫu đầu/cuối ẩn nội dung (`tables/asr_template_patterns.csv`) & Tra cứu nội bộ:**
+  - Tách 4 nhóm `(variant, edge)` với `variant ∈ {original, edited}`, `edge ∈ {prefix, suffix}`. Chuẩn hóa `NFC` + `casefold()` + thu gọn khoảng trắng trên bản sao RAM (giữ nguyên dấu tiếng Việt).
+  - Duyệt token nguyên vẹn bám đầu/cuối trong `template_edge_chars` (mặc định `160`), yêu cầu tối thiểu `TEMPLATE_MIN_ALNUM_UNITS = 4` `[PRELIMINARY]` đơn vị chứa chữ/số.
+  - Mỗi record đóng góp tối đa 1 phiếu cho mỗi `(variant, edge, normalized_pattern)` trên mẫu số `P`. Giữ mẫu có `df >= 2` và kiểm tra chính xác `Fraction(df, P) >= Fraction(Decimal(str(min_doc_freq_ratio)))` (tránh sai số ceil số thực). Dùng cây trie loại cụm ngắn bị phần mở rộng trực tiếp cùng tập hỗ trợ bao trùm; giữ lại cả hai khi độ phủ giảm.
+  - Đánh số `candidate_no` từ `1` theo `(variant, edge, -df, -pattern_chars, -pattern_units, normalized_pattern)`. Tuyệt đối không xuất chuỗi mẫu, hash nội dung hay ID nguồn vào CSV công khai.
+  - Để tra cứu nội bộ trên máy được cấp phép (không gọi tự động qua CLI/stdout/log/file phụ), đối chiếu `processed_records_sha256` và `config_snapshot_sha256` trong `run_metadata.json` / `eda_manifest.json` rồi gọi `lookup_template_candidates_local(corpus, config, candidate_nos=...)` trong RAM. Chỉ template đã được con người duyệt và loại thông tin nhận dạng mới được cân nhắc đưa sang Step 08.
+- **Lấy mẫu & Quy trình Human Review làm mù (`manual_review/asr_divergence_samples.csv`):**
+  - Rút không hoàn lại bằng RNG cục bộ `random.Random(sampling.random_seed)`: 5 lượt theo 5 tầng CER (`min(quota, ứng viên)`) cộng 1 lượt độc lập nhóm cực đoan (ưu tiên cân bằng hai phía `below_min` và `above_max` khi `quota >= 2`). Hợp duy nhất theo `record_id` (tối đa `min(P, 6 * quota)`, không cắt mất cặp thuộc tầng CER đã trúng lượt cực đoan) và trộn ngẫu nhiên thứ tự cuối để làm mù.
+  - Bảng chỉ gồm 6 cột làm mù: `sample_no`, `row_no` (theo thứ tự `record_id` toàn kho giống Step 06), `original_excerpt`, `edited_excerpt`, `review_decision` (trống), `review_note` (trống). Ưu tiên trích đoạn quanh vùng sai khác đầu tiên; loại bỏ ký tự điều khiển/định dạng (`Cc`/`Cf` gồm BOM `\ufeff`, xuống dòng), thu gọn khoảng trắng, trung hòa tiền tố công thức bảng tính (`=`, `+`, `-`, `@` -> `'...`), và giới hạn độ dài `<= max_manual_review_excerpt_chars` sau khi thêm ký tự bảo vệ và `...`.
+  - **Cải tiến & Bảo vệ bổ sung (`Revision 01`):**
+    - *Cửa sổ trích đoạn giữ bằng chứng sai khác:* Khi hai chuỗi sau làm sạch bằng nhau, luôn trích đoạn đầu (không thêm dấu giả để ép khác nhau). Khi có điểm khác biệt, căn biên từ chỉ được phép dừng trước điểm sai khác (tính cả tiền tố bảo vệ `'` và dấu `...`) để không làm mất ký tự khác nhau; với cặp tiền tố, ưu tiên vùng tiếp giáp và phần mở rộng ở bản dài.
+    - *Bảo toàn số mẫu và đối soát corpus:* Publisher độc lập kiểm tra cận suy ra từ JSON `max(B, X) <= M <= min(P, B + X)` (với `B = sum(min(q, n_i))`, `X = min(q, extreme_length_ratio_count)`); trước khi gọi publisher, `pipeline.py` kiểm tra kết quả ASR với corpus đã xác minh (`paired_transcript_count`, `row_no` 1-based thuộc tập cặp, lượt chọn tất định theo `seed`/`quota`, và khớp trích đoạn qua `build_aligned_excerpts`; không dựng trích đoạn khi tắt manual review; mã lỗi tĩnh `asr_corpus_verification_failed`).
+    - *Guard ngữ nghĩa hẹp Step 07 (`report.py`):* (1) Tầng chứa `CER min` và `CER max` phải có count dương; (2) cận dưới/trên của `extreme_length_ratio_count` suy ra từ `length_ratio_stats.min/max` và ngưỡng thật (bắt buộc `== P` khi toàn dải nằm ngoài một phía, `<= P - 1` khi một cực trị nằm trong khoảng bình thường, `>= 2` khi vượt hai phía); (3) bất đẳng thức Popoviciu `std <= (max - min) / 2` và kiểm tra chính xác `count == 1` (`min == mean == max`, `std == 0`) cho phân bố JSON & CSV; (4) `2 * pattern_units - 1 <= pattern_chars <= template_edge_chars`; (5) kiểm tra miền `[0, 1]` trước khi so gần đúng cho `ratio`/`doc_freq_ratio` và dùng dung sai chặt `math.isclose(rel_tol=1e-9, abs_tol=1e-12)` vì JSON và CSV dùng chung giá trị float64 chưa làm tròn trong RAM (kể cả `mean(diff) == mean(original) - mean(edited)`).
+    - *`repr` an toàn trên bộ nhớ RAM:* Các dataclass nội bộ (`AsrAnalysisOutput`, `PairedMetricVectors`, `TemplateCandidateMatch`, `ManualReviewSelection`) ẩn trường nhạy cảm (`record_ids`, `original_texts`, `edited_texts`, `normalized_pattern`, nội dung DataFrame) khỏi `repr`/`str` để giảm nguy cơ lộ transcript trong notebook. **Lưu ý:** dữ liệu vẫn nằm trong RAM cho tính toán và tra cứu cục bộ được cấp phép qua thuộc tính trực tiếp.
+  - Khi chạy rà soát dữ liệu thật (chỉ sau khi được yêu cầu riêng), người đọc được phép ghi nhận các kết luận: *nghi sai nhận dạng ASR*, *biên tập hình thức*, *rút gọn/bổ sung*, *viết lại*, *hỗn hợp*, hoặc *chưa đủ bằng chứng*. Chỉ kết luận lỗi ASR khi có bằng chứng đối chiếu thích hợp (không điền sẵn kết luận, không sửa trực tiếp artifact đã băm SHA-256). Chỉ đưa số liệu tổng hợp đã loại PII vào tài liệu Git.
+
+---
+
+## 9. Lệnh Kiểm chứng (Synthetic Offline) & Lệnh Chạy Cục bộ Tương lai
+
+### Các lệnh đã kiểm chứng trên synthetic offline (Step 07)
 
 ```powershell
 $env:HF_HUB_OFFLINE = "1"
 $env:TRANSFORMERS_OFFLINE = "1"
+$base = ".pytest_cache/step07_" + [guid]::NewGuid().ToString("N")
+New-Item -ItemType Directory -Path $base -Force | Out-Null
 
-# 1. Kiểm thử Step 06 (audio_stats A01–A16 + ca 8 bản ghi) & sửa teardown PyVi Step 05:
-.\.venv\Scripts\python.exe -m pytest tests/analysis/test_audio_stats.py -v -rs --basetemp=.pytest_cache/tmp
-.\.venv\Scripts\python.exe -m pytest tests/analysis/test_token_analysis.py tests/analysis/test_transcript_stats.py -k "rev03" -q -rs --basetemp=.pytest_cache/tmp
+# 1. Kiểm thử Step 07 (S01–S16 + bộ đối chứng A, B, C):
+.\.venv\Scripts\python.exe -m pytest tests/analysis/test_asr_analysis.py -v -rs --basetemp="$base/asr"
 
 # 2. Hồi quy toàn bộ Phase 02 & Phase 03:
-.\.venv\Scripts\python.exe -m pytest tests/analysis/ -q -rs --basetemp=.pytest_cache/tmp
-.\.venv\Scripts\python.exe -m pytest tests/preprocessing/ tests/analysis/ -q -rs --basetemp=.pytest_cache/tmp
-.\.venv\Scripts\python.exe -m pytest tests/preprocessing/ tests/analysis/ --import-mode=importlib -q -rs --basetemp=.pytest_cache/tmp
+.\.venv\Scripts\python.exe -m pytest tests/analysis/ -q -rs --basetemp="$base/analysis"
+.\.venv\Scripts\python.exe -m pytest tests/preprocessing/ tests/analysis/ -q -rs --basetemp="$base/all"
+.\.venv\Scripts\python.exe -m pytest tests/preprocessing/ tests/analysis/ --import-mode=importlib -q -rs --basetemp="$base/importlib"
 
 # 3. Kiểm tra lint, format & CLI nền:
 .\.venv\Scripts\python.exe -m ruff check vov_data_analysis scripts tests/analysis
-.\.venv\Scripts\python.exe -m ruff format --check vov_data_analysis/audio_stats.py tests/analysis/test_audio_stats.py vov_data_analysis/pipeline.py vov_data_analysis/report.py scripts/run_eda.py tests/analysis/test_token_analysis.py
+.\.venv\Scripts\python.exe -m ruff format --check vov_data_analysis/asr_analysis.py tests/analysis/test_asr_analysis.py vov_data_analysis/pipeline.py vov_data_analysis/report.py scripts/run_eda.py
 .\.venv\Scripts\python.exe scripts/run_eda.py --help
 .\.venv\Scripts\python.exe scripts/run_eda.py --config configs/analysis.example.yaml --validate-config
 ```
@@ -219,6 +257,9 @@ $env:TRANSFORMERS_OFFLINE = "1"
 ### Lệnh dự kiến chạy trên dữ liệu cục bộ (**chỉ chạy sau khi được yêu cầu** — hiện CHƯA chạy)
 
 ```powershell
+# Chạy riêng Step 07 (asr_analysis) trên dữ liệu cục bộ (CHƯA chạy trong lần build này):
+.\.venv\Scripts\python.exe scripts/run_eda.py --modules asr_analysis --output-dir artifacts/reports/eda_step07_asr
+
 # Chạy riêng Step 06 (audio_stats) trên dữ liệu cục bộ:
 .\.venv\Scripts\python.exe scripts/run_eda.py --modules audio_stats --output-dir artifacts/reports/eda_step06_audio
 
@@ -238,7 +279,7 @@ $env:TRANSFORMERS_OFFLINE = "1"
 ## Lưu ý Bảo mật & Các Việc Chưa Chạy
 
 - `artifacts/reports/` và `configs/analysis.local.yaml` bị `.gitignore` loại trừ; tuyệt đối không đưa dữ liệu VOV thật hoặc trích đoạn transcript lên Git.
-- Chưa triển khai Step 07–10 (`asr_analysis`, `topic_discovery`, `visualization`, `verify_eda_outputs`, full report/Markdown, `--report-only`, 4 notebooks) và chưa chạy trên dữ liệu VOV thật.
+- Chưa triển khai Step 08–10 (`topic_discovery`, `visualization`, `verify_eda_outputs`, full report/Markdown, `--report-only`, 4 notebooks) và chưa chạy trên dữ liệu VOV thật.
 
 ---
 
