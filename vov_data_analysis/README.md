@@ -1,7 +1,7 @@
 # VOV Exploratory Data Analysis (`vov_data_analysis`)
 
-**Trạng thái:** Đã triển khai **Step 09 (`visualization.py`, báo cáo Markdown tiếng Việt `eda_report.md`, xuất nguyên tử `full`/`partial`, kiểm tra tái sử dụng 4 lớp & CLI `--report-only`)** trên nền **7/7 module hoạt động** (`corpus_stats`, `transcript_stats`, `token_analysis`, `audio_stats`, `dedup_audit`, `asr_analysis`, `topic_discovery`) — Giai đoạn 03 của [VOV-TopicLens](../README.md). **Chỉ mới kiểm thử trên dữ liệu tổng hợp (synthetic), offline; chưa chạy EDA chính thức trên kho dữ liệu VOV thật `2.611` bản ghi và đang chờ nghiệm thu Step 09.**
-- **Step 10** (4 Jupyter notebooks và chạy EDA cục bộ chính thức trên dữ liệu thật) **chưa triển khai**.
+**Trạng thái:** Đã triển khai **Step 09 (`visualization.py`, báo cáo Markdown tiếng Việt `eda_report.md`, xuất nguyên tử `full`/`partial`, kiểm tra tái sử dụng 4 lớp & CLI `--report-only`)** và **Step 10A (4 Jupyter notebooks sạch + `tests/analysis/test_notebook_hygiene.py` kiểm chứng cấu trúc, vệ sinh và thực thi `nbclient` trên dữ liệu synthetic offline)** trên nền **7/7 module hoạt động** (`corpus_stats`, `transcript_stats`, `token_analysis`, `audio_stats`, `dedup_audit`, `asr_analysis`, `topic_discovery`) — Giai đoạn 03 của [VOV-TopicLens](../README.md). **Chỉ mới kiểm thử trên dữ liệu tổng hợp (synthetic), offline; chưa chạy EDA chính thức trên kho dữ liệu VOV thật `2.611` bản ghi (Step 10B) và chưa đóng Phase 03 (Step 10C).**
+- **Step 10B–10C** (chạy EDA cục bộ chính thức trên dữ liệu VOV thật, kiểm chứng đủ 4 lớp, con người rà soát `manual_review/` và chốt kết luận Gates 2–4) **chưa thực hiện**.
 - **Trạng thái Decision Gates:**
   - **Decision Gate 1:** Đã đóng do thay đổi phạm vi (`N/A — chủ dự án loại nhãn chuyên mục cũ khỏi phạm vi, chưa khảo sát nguồn`). Không đọc/probe `manifest.jsonl`, không dùng `existing_category`.
   - **Decision Gate 2 (Step 03 — `dedup_audit`):** `pending` (kiểm toán cụm `duplicate_cluster_id` trước khi chia tập Phase 05).
@@ -333,7 +333,7 @@ New-Item -ItemType Directory -Path $base -Force | Out-Null
 ## Lưu ý Bảo mật & Các Việc Chưa Chạy
 
 - `artifacts/reports/` và `configs/analysis.local.yaml` bị `.gitignore` loại trừ; tuyệt đối không đưa dữ liệu VOV thật, từ khóa chưa rà soát PII hoặc trích đoạn transcript lên Git.
-- Chưa triển khai Step 09–10 (`visualization.py`, `verify_eda_outputs`, full report/Markdown, `--report-only`, 4 notebooks) và chưa chạy trên dữ liệu VOV thật.
+- Step 09 và Step 10A (4 notebooks sạch + `test_notebook_hygiene.py`) đã triển khai và kiểm thử trên synthetic offline; **chưa thực hiện Step 10B–10C** (chưa chạy trên dữ liệu VOV thật và chưa phê duyệt Gates 2–4).
 
 ---
 

@@ -1,6 +1,6 @@
 # Phương pháp Nghiên cứu — VOV-TopicLens
 
-**Trạng thái:** Giai đoạn 01 đã hoàn tất; Giai đoạn 02 đã chốt mã nguồn & kiểm thử tổng hợp (chờ nghiệm thu dữ liệu VOV thật); các giai đoạn 03–09 ở trạng thái bản thiết kế phương pháp dự kiến.
+**Trạng thái:** Giai đoạn 01 và Giai đoạn 02 đã hoàn tất nghiệm thu trên toàn bộ kho dữ liệu cục bộ (`2.611` bản ghi, `2.521` cụm); Giai đoạn 03 đã hoàn thiện kỹ thuật Steps 01–09 (Rev 01) và Step 10A trên dữ liệu synthetic offline (**chưa chạy EDA chính thức trên dữ liệu VOV thật**; Gate 1 `N/A`, Gates 2–4 `pending`); các giai đoạn 04–09 ở trạng thái bản thiết kế phương pháp dự kiến.
 
 ## 1. Quy trình Thực nghiệm Tổng thể
 
@@ -24,7 +24,7 @@ GĐ 09: CPU API Demo ◀── GĐ 08: Đánh giá & Độ bền ASR ◀── G
 2. Trích xuất thân tài liệu DOCX (`w:body`) giữ thứ tự đoạn văn & bảng (`table_cell_separator = " | "`), chuẩn hóa Unicode NFC về văn bản hiển thị `*_basic_text` (giữ nguyên hoa/thường, dấu tiếng Việt và toàn bộ lỗi ASR) và lưu tách riêng `*_effective_text` / `*_effective_basic_text` cho tài liệu có bảng để không tính ký tự phân tách ô vào ngưỡng rỗng/ngắn (`min_char_length = 50`) và các chỉ số chất lượng.
 3. Căn chỉnh cặp `original` ↔ `edited` theo `local_key`, lấy **`edited` làm reference** khi tính chỉ số proxy `pair_cer_proxy` và `pair_wer_proxy` (không cắt/clamp giá trị `> 1.0`), và áp dụng phép so sánh nghiêm ngặt (`>`) đối với ngưỡng cờ `high_repetition_threshold` (`0.30`) và `high_non_vn_char_ratio_threshold` (`0.15`).
 4. Khử trùng lặp theo thứ tự ưu tiên văn bản đại diện `original` → fallback `edited` → `"none"` (cô lập thành singleton), băm SHA-256 trên chuỗi exact NFC chữ thường giữ dấu câu, và lập chỉ mục gần đúng bằng **character 5-gram Unicode**, MinHash LSH (`datasketch`, `num_perm=128`, `seed=42`, `threshold=0.75`), xác minh ứng viên bằng `rapidfuzz.fuzz.ratio / 100.0 >= 0.85` trên chuỗi exact giữ dấu câu, rồi gom cụm bắc cầu bằng Union-Find trước mọi bước chia tập. *(Lưu ý giới hạn phương pháp: gom cụm bắc cầu LSH có thể bỏ sót một phần cặp gần ngưỡng và cần rà soát các cụm kích thước lớn ở EDA; các kết quả recall/đo lường trên bộ tổng hợp không đại diện cho chất lượng trên dữ liệu VOV thật).*
-5. Thực hiện EDA Giai đoạn 03 (phân bố độ dài, phương thức bị thiếu, kiểm toán nhãn cũ, khám phá chủ đề, sai khác giữa bản ASR và bản đã sửa) sau khi nghiệm thu đầu ra Giai đoạn 02 trên dữ liệu thật, trước khi xây dựng Taxonomy v1.0.
+5. Thực hiện EDA Giai đoạn 03 với **7 module hoạt động** (phân bố độ dài, phương thức bị thiếu, đầu vào 4 phương pháp, audio, kiểm toán khử trùng lặp, sai khác giữa bản ASR và bản đã sửa, khám phá chủ đề cấp cụm; **không** khảo sát/kiểm toán nhãn chuyên mục cũ do đã loại khỏi phạm vi — Gate 1: `N/A`) sau khi nghiệm thu đầu ra Giai đoạn 02 trên dữ liệu thật, trước khi xây dựng Taxonomy v1.0.
 
 ## 3. Xây dựng Taxonomy và Tập Chuẩn Vàng Gold Standard (Giai đoạn 04–05)
 

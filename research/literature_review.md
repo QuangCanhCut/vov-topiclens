@@ -24,7 +24,7 @@ Khi phần lớn dữ liệu trong kho chưa có nhãn (~2.620 bản ghi phát t
 - **Lee, D.-H. (2013).** *Pseudo-Label: The Simple and Efficient Semi-Supervised Learning Method for Deep Neural Networks*. ICML 2013 Workshop on Challenges in Representation Learning.
 - **Ratner, A., Bach, S. H., Ehrenberg, H., Fries, J., Wu, S., & Ré, C. (2017).** *Snorkel: Rapid Training Data Creation with Weak Supervision*. Proceedings of the VLDB Endowment (PVLDB), 11(3), 269–282.
 
-**Liên hệ với VOV-TopicLens:** Gợi ý cách kết hợp và sàng lọc nhãn giả từ Teacher LLM (cũng như tín hiệu yếu từ metadata hệ thống cũ nếu phù hợp) mà không mặc nhiên coi nhãn cũ trên hệ thống là nhãn chuẩn.
+**Liên hệ với VOV-TopicLens:** Gợi ý cách sàng lọc nhãn giả từ Teacher LLM ở Giai đoạn 06; theo quyết định phạm vi hiện tại, dự án **không** khảo sát hay sử dụng nhãn hệ thống cũ (`existing_category`, Gate 1: `N/A`).
 
 ---
 
@@ -65,7 +65,7 @@ Cả nhãn danh mục cũ trên hệ thống lẫn nhãn giả sinh bởi Teache
 
 - **Northcutt, C. G., Jiang, L., & Chuang, I. L. (2021).** *Confident Learning: Estimating Uncertainty in Dataset Labels*. Journal of Artificial Intelligence Research (JAIR), 70, 1373–1411 (DOI: `10.1613/jair.1.12125`).
 
-**Liên hệ với VOV-TopicLens:** Hỗ trợ quy trình lọc chất lượng Silver Train, kiểm toán độ nhiễu của nhãn cũ trong Giai đoạn 03 và chiến lược chọn lọc mẫu ở Giai đoạn 06–07.
+**Liên hệ với VOV-TopicLens:** Hỗ trợ quy trình lọc chất lượng Silver Train và chiến lược chọn lọc mẫu ở Giai đoạn 06–07 *(theo quyết định phạm vi, nhãn danh mục cũ trên hệ thống nguồn không được khảo sát hay kiểm toán — Gate 1: `N/A`)*.
 
 ---
 

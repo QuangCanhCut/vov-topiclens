@@ -2,7 +2,7 @@
 
 **VOV-TopicLens** là kho lưu trữ (repository) nghiên cứu AI ứng dụng, tập trung vào **gán nhãn dữ liệu hỗ trợ bởi LLM, tạo nhãn giả (pseudo-labeling) có kiểm soát chất lượng, và chưng cất tri thức (knowledge distillation)** cho bài toán phân loại chủ đề phát thanh tiếng Việt tối ưu tài nguyên.
 
-> **Trạng thái dự án:** Giai đoạn 01 (`2.611` bản ghi cục bộ) và Giai đoạn 02 (`vov_data_preprocessing`: `2.611` bản ghi chuẩn hóa + `2.521` cụm chống trùng lặp, tái lập từng byte `fresh` ↔ `--from-interim`) đã **Hoàn tất** — sẵn sàng chuyển sang **Giai đoạn 03 (EDA)**. Các module phía sau (`Phase 03`–`Phase 09`) đang ở trạng thái **Đã lên kế hoạch** (hoặc **Bản nháp** đối với taxonomy). Đây **không** phải hệ thống vận hành chính thức (production) và không chứa số liệu thực nghiệm bịa đặt, danh mục chủ đề chốt trước hay dữ liệu nội bộ của cơ quan.
+> **Trạng thái dự án:** Giai đoạn 01 (`2.611` bản ghi cục bộ) và Giai đoạn 02 (`vov_data_preprocessing`: `2.611` bản ghi chuẩn hóa + `2.521` cụm chống trùng lặp, tái lập từng byte `fresh` ↔ `--from-interim`) đã **Hoàn tất**. Giai đoạn 03 (`vov_data_analysis` & `notebooks`) đã triển khai xong **Steps 01–09 (Rev 01) và Step 10A** trên dữ liệu synthetic offline (**chưa chạy EDA chính thức trên dữ liệu VOV thật**; Gate 1 `N/A`, Gates 2–4 `pending`). Các module phía sau (`Phase 04`–`Phase 09`) đang ở trạng thái **Đã lên kế hoạch** (hoặc **Bản nháp** đối với taxonomy). Đây **không** phải hệ thống vận hành chính thức (production) và không chứa số liệu thực nghiệm bịa đặt, danh mục chủ đề chốt trước hay dữ liệu nội bộ của cơ quan.
 
 ---
 
@@ -52,7 +52,7 @@ flowchart TD
     A["Giao diện VOV được cấp phép (Giai đoạn 01: Hoàn tất)"] --> B["vov_data_collector (Playwright + SQLite)"]
     B --> C["Kho dữ liệu thô cục bộ: audio + DOCX gốc/đã sửa (Git-ignored)"]
     C --> D["Giai đoạn 02: vov_data_preprocessing (Hoàn tất: 2.611 bản ghi, 2.521 cụm)"]
-    D --> E["Giai đoạn 03: vov_data_analysis & notebooks (Kế hoạch)"]
+    D --> E["Giai đoạn 03: vov_data_analysis & notebooks (Đang triển khai: Step 01–10A synthetic)"]
     E --> F["Giai đoạn 04: vov_taxonomy Bản nháp -> v1.0 (Kế hoạch)"]
     D --> G["Giai đoạn 05: vov_dataset & Chia tập chống rò rỉ (Kế hoạch)"]
     F --> G
@@ -82,8 +82,8 @@ VOV-TopicLens/
 ├── configs/                         # Mẫu cấu hình tham chiếu sạch
 ├── vov_data_collector/              # Giai đoạn 01: Công cụ tải dữ liệu Playwright (Hoàn tất)
 ├── vov_data_preprocessing/          # Giai đoạn 02: Trích xuất DOCX/altChunk, chuẩn hóa NFC & dedup (Hoàn tất)
-├── vov_data_analysis/               # Giai đoạn 03: EDA dữ liệu & phân tích lỗi ASR (Kế hoạch)
-├── notebooks/                       # Jupyter notebooks phân tích khám phá (Kế hoạch)
+├── vov_data_analysis/               # Giai đoạn 03: EDA 7 module, visualization & report (Step 01–09 synthetic)
+├── notebooks/                       # 4 Jupyter notebooks EDA sạch (Step 10A synthetic)
 ├── vov_taxonomy/                    # Giai đoạn 04: Taxonomy bản nháp & hướng dẫn gán nhãn (Bản nháp)
 ├── vov_dataset/                     # Giai đoạn 05: Chia tập Gold/Silver & chống rò rỉ (Kế hoạch)
 ├── schemas/                         # Hợp đồng dữ liệu & JSON schema ProcessedRecord v1.0.0
@@ -92,7 +92,7 @@ VOV-TopicLens/
 ├── vov_evaluation/                  # Giai đoạn 08: Chỉ số đánh giá, độ bền ASR, benchmark CPU (Kế hoạch)
 ├── vov_deployment/                  # Giai đoạn 09: API suy luận CPU gọn nhẹ & demo (Kế hoạch)
 ├── research/                        # Giai đoạn 10: Tổng quan tài liệu, RQs, phương pháp, nhật ký
-├── scripts/                         # Điểm vào CLI điều phối pipeline (run_preprocessing.py)
+├── scripts/                         # Điểm vào CLI điều phối pipeline (run_preprocessing.py, run_eda.py)
 ├── tests/                           # Kiểm thử đơn vị/tích hợp dùng dữ liệu tổng hợp
 ├── data/                            # Dữ liệu processed/gold/silver/splits cục bộ (Git-ignored)
 ├── artifacts/                       # Trọng số, checkpoint, dự đoán, báo cáo cục bộ (Git-ignored)
@@ -143,7 +143,7 @@ Quy trình đánh giá ở [`vov_evaluation/`](vov_evaluation/README.md) bao g�
 | --- | --- | --- | --- |
 | 01 | [`vov_data_collector`](vov_data_collector/README.md) | **Hoàn tất** | 2.611 bản ghi cục bộ (2.605 `original`, 2.569 `edited`, 2.151 `audio`) |
 | 02 | [`vov_data_preprocessing`](vov_data_preprocessing/README.md) | **Hoàn tất** | Đã nghiệm thu chính thức `2.611` bản ghi (`5.174/5.174` DOCX hợp lệ trích xuất thành công, `2.521` cụm, `0` bản ghi mất chữ, khớp từng byte `fresh`/`--from-interim`) |
-| 03 | [`vov_data_analysis`](vov_data_analysis/README.md) & [`notebooks`](notebooks/README.md) | **Sẵn sàng triển khai** | Đầu vào `data/processed/records_v1.jsonl` (`2.611` bản ghi) đã sẵn sàng |
+| 03 | [`vov_data_analysis`](vov_data_analysis/README.md) & [`notebooks`](notebooks/README.md) | **Đang triển khai (Step 01–10A)** | Đã hoàn thiện 7/7 module, `visualization.py`, `report.py`, CLI `run_eda.py`, 4 notebooks sạch & kiểm thử synthetic offline. Chưa chạy EDA thật (Step 10B); Gate 1 `N/A`, Gates 2–4 `pending` |
 | 04 | [`vov_taxonomy`](vov_taxonomy/README.md) | **Bản nháp / Kế hoạch** | Mới có schema giữ chỗ; chỉ chốt sau khi có kết quả EDA |
 | 05 | [`vov_dataset`](vov_dataset/README.md) & [`schemas`](schemas/README.md) | Đã lên kế hoạch | Đã quy định các bất biến chống rò rỉ dữ liệu |
 | 06 | [`vov_teacher`](vov_teacher/README.md) | Đã lên kế hoạch | Chưa chọn Teacher LLM; chưa gọi API bên ngoài |
@@ -156,6 +156,7 @@ Quy trình đánh giá ở [`vov_evaluation/`](vov_evaluation/README.md) bao g�
 
 Các gói phụ thuộc được tách riêng theo từng giai đoạn để người dùng không phải cài đặt nặng toàn bộ PyTorch, Transformers và FastAPI ngay từ đầu:
 
+- **Giai đoạn 03 (`vov_data_analysis` & `notebooks`):** dùng chung `.venv/` tại gốc repository (`vov_data_analysis/requirements.txt`); xem hợp đồng CLI, mã thoát và cơ chế kiểm định tái sử dụng 4 lớp tại [`vov_data_analysis/README.md`](vov_data_analysis/README.md), hướng dẫn chạy 4 notebooks sạch tại [`notebooks/README.md`](notebooks/README.md).
 - **Giai đoạn 02 (`vov_data_preprocessing`):** dùng môi trường `.venv/` độc lập ngay tại **thư mục gốc `VOV-TopicLens/`** (`vov_data_preprocessing/requirements.txt` cho luồng JSONL tối thiểu, `pyarrow>=16.0` tùy chọn cho Parquet, `requirements-dev.txt` cho `pytest`/`ruff`/`jsonschema`). Xem hướng dẫn chạy CLI, 7 cờ điều khiển, chính sách cache `--from-interim` và ma trận kiểm định chi tiết tại [`vov_data_preprocessing/README.md`](vov_data_preprocessing/README.md).
 - **Giai đoạn 01 (`vov_data_collector`):** dùng môi trường `.venv/` riêng bên trong [`vov_data_collector/`](vov_data_collector/README.md) trên Windows PowerShell:
 
@@ -210,10 +211,10 @@ Xem chi tiết các cột mốc và phương án kiểm soát rủi ro tại [`r
 
 ## 16. Giới hạn Hiện tại
 
-- Thu thập dữ liệu thô Giai đoạn 01 (`2.611` bản ghi) và tiền xử lý/khử trùng lặp Giai đoạn 02 (`2.611` bản ghi, `2.521` cụm, tái lập từng byte `fresh` ↔ `--from-interim`) đã **Hoàn tất** cục bộ. Tuy nhiên, **chưa thực hiện Giai đoạn 03 EDA**, nên phân bố độ dài chi tiết, tỷ lệ nhiễu ASR toàn kho và rà soát thủ công các cụm trùng lớn vẫn chưa được tổng kết thành báo cáo EDA.
-- Bộ taxonomy chủ đề mới ở dạng giữ chỗ bản nháp, chưa thể chốt trước khi hoàn thành Giai đoạn 03 EDA.
+- Thu thập dữ liệu thô Giai đoạn 01 (`2.611` bản ghi) và tiền xử lý/khử trùng lặp Giai đoạn 02 (`2.611` bản ghi, `2.521` cụm, tái lập từng byte `fresh` ↔ `--from-interim`) đã **Hoàn tất** cục bộ. Ở Giai đoạn 03 (`vov_data_analysis` & `notebooks`), mã nguồn **Steps 01–09 (Rev 01)** và **Step 10A** (4 notebooks sạch + `test_notebook_hygiene.py`) đã được triển khai và kiểm thử trên dữ liệu synthetic offline; tuy nhiên, **chưa chạy EDA chính thức trên kho dữ liệu VOV thật (Step 10B)** và **Gates 2–4 vẫn đang chờ bằng chứng / duyệt thủ công (`pending`)**.
+- Bộ taxonomy chủ đề mới ở dạng giữ chỗ bản nháp, chưa thể chốt trước khi hoàn thành Giai đoạn 03 EDA trên dữ liệu thật.
 - Chưa có Teacher LLM, mô hình Student hay hệ thống triển khai nào được huấn luyện, đo chuẩn hoặc lựa chọn chính thức.
-- Các module phía sau (`Giai đoạn 03`–`Giai đoạn 09`) hiện mới dừng ở khung thư mục, tài liệu thiết kế và template dependency.
+- Các module phía sau (`Giai đoạn 04`–`Giai đoạn 09`) hiện mới dừng ở khung thư mục, tài liệu thiết kế và template dependency.
 
 ## 17. Định hướng Nghiên cứu Mở rộng Trong Tương lai
 

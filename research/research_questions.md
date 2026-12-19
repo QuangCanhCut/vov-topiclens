@@ -6,8 +6,9 @@
 
 ### RQ1: Thiết kế Taxonomy và Độ tin cậy của Nhãn Hệ thống Hiện có
 **Các nhãn danh mục hiện có trên hệ thống đáng tin cậy đến mức nào, và cấu trúc taxonomy nào phản ánh tốt nhất kho dữ liệu phát thanh tiếng Việt dưới điều kiện transcript ASR nhiễu?**
+> *Ghi chú cập nhật phạm vi (Phase 03):* Chủ dự án đã **loại hoàn toàn việc khảo sát, trích xuất, kiểm toán và sử dụng nhãn chuyên mục cũ (`existing_category`)** khỏi phạm vi dự án hiện tại (**Decision Gate 1 đóng: `N/A — chưa khảo sát nguồn, chưa đo coverage/noise/accuracy`**). Phần `RQ1` hiện tập trung vào khám phá chủ đề nội dung (Step 08 / Notebook 04) và xây dựng độc lập hệ taxonomy ở Phase 04 kèm kiểm chứng IAA.
 - *Câu hỏi phụ*:
-  - Tỷ lệ bản ghi thiếu nhãn hoặc gán nhãn chưa nhất quán so với đánh giá của con người là bao nhiêu?
+  - *(Đã loại khỏi phạm vi thực thi hiện tại — Gate 1 `N/A`)* Tỷ lệ bản ghi thiếu nhãn hoặc gán nhãn chưa nhất quán so với đánh giá của con người là bao nhiêu?
   - Có thể tách bạch rõ ràng `primary_topic`, `secondary_topics`, `content_type`, `unknown` và `insufficient_information` với độ đồng thuận IAA chấp nhận được hay không?
 
 ### RQ2: Chất lượng Gán nhãn giả của Teacher LLM
