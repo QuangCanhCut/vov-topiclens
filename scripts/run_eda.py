@@ -4,18 +4,21 @@ Luôn chạy từ thư mục gốc `VOV-TopicLens/`, ví dụ:
   .\\.venv\\Scripts\\python.exe scripts/run_eda.py --help
   .\\.venv\\Scripts\\python.exe scripts/run_eda.py --config configs/analysis.example.yaml --validate-config
 
-Ở Step 07:
+Ở Step 08:
 - Hỗ trợ kiểm định cấu hình/đầu vào (`--validate-config`, `--verify-inputs`, `--dry-run`).
-- Bổ sung `--modules` (chỉ nhận một lần mỗi lệnh) và `--force-overwrite` kết nối vào
-  `vov_data_analysis.pipeline` (đã đăng ký 6/7 module hoạt động: `corpus_stats`,
-  `transcript_stats`, `token_analysis`, `audio_stats`, `dedup_audit`, `asr_analysis`).
+- Bổ sung `--modules` (chỉ nhận một lần mỗi lệnh), `--force-overwrite`, cùng hai cờ tài nguyên
+  chỉ đọc tùy chọn cho Step 08 (`--topic-stopwords-file`, `--topic-templates-file` dưới `configs/*.txt`)
+  kết nối vào `vov_data_analysis.pipeline` (đã đăng ký đủ 7/7 module hoạt động: `corpus_stats`,
+  `transcript_stats`, `token_analysis`, `audio_stats`, `dedup_audit`, `asr_analysis`, `topic_discovery`).
 - Ví dụ chạy cục bộ sau nghiệm thu (chỉ chạy khi được yêu cầu):
   .\\.venv\\Scripts\\python.exe scripts/run_eda.py --modules corpus_stats --output-dir artifacts/reports/eda_step04_corpus
   .\\.venv\\Scripts\\python.exe scripts/run_eda.py --config configs/analysis.example.yaml --local-config configs/analysis.local.yaml --modules transcript_stats token_analysis --output-dir artifacts/reports/eda_gate3_tokens
   .\\.venv\\Scripts\\python.exe scripts/run_eda.py --modules audio_stats --output-dir artifacts/reports/eda_step06_audio
   .\\.venv\\Scripts\\python.exe scripts/run_eda.py --modules asr_analysis --output-dir artifacts/reports/eda_step07_asr
-- Từ chối sớm trước I/O với mã thoát `2` khi lặp cờ `--modules`, yêu cầu `category_audit`,
-  tên module sai, module chưa nối hoặc chọn đích mặc định `eda_v1` cho `partial`.
+  .\\.venv\\Scripts\\python.exe scripts/run_eda.py --modules topic_discovery --output-dir artifacts/reports/eda_gate4_topics
+- Từ chối sớm trước I/O với mã thoát `2` khi lặp cờ `--modules` hoặc cờ tài nguyên Step 08,
+  truyền tài nguyên Step 08 khi không chọn `topic_discovery`, yêu cầu `category_audit`,
+  tên module sai hoặc chọn đích mặc định `eda_v1` cho `partial`.
 - Trả mã thoát `130` khi nhận `KeyboardInterrupt` và không in nguyên văn tham số/dữ liệu người dùng.
 """
 
@@ -65,6 +68,12 @@ class _SanitizedArgumentParser(argparse.ArgumentParser):
                 "trong mỗi lệnh; hãy truyền danh sách module sau một cờ --modules duy nhất.",
                 file=sys.stderr,
             )
+        elif self._last_error_code == "duplicate_topic_resource_flag":
+            print(
+                "Lỗi CLI [duplicate_topic_resource_flag]: mỗi cờ tài nguyên Step 08 "
+                "(--topic-stopwords-file / --topic-templates-file) chỉ được truyền tối đa một lần.",
+                file=sys.stderr,
+            )
         else:
             print(
                 "Lỗi CLI [invalid_cli_arguments]: cú pháp, cờ hoặc tham số dòng lệnh không hợp lệ.",
@@ -92,11 +101,28 @@ class _SingleUseModulesAction(argparse.Action):
         setattr(namespace, self.dest, parsed_values)
 
 
+class _SingleUseTopicResourceAction(argparse.Action):
+    """Action cho `--topic-stopwords-file` / `--topic-templates-file`: tối đa 1 lần mỗi cờ."""
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: Any,
+        option_string: str | None = None,
+    ) -> None:
+        if getattr(namespace, self.dest, None) is not None:
+            if isinstance(parser, _SanitizedArgumentParser):
+                parser._last_error_code = "duplicate_topic_resource_flag"
+            parser.error("duplicate_topic_resource_flag")
+        setattr(namespace, self.dest, values)
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Khởi tạo bộ phân tích tham số CLI cho Phase 03 (tắt viết tắt cờ bất định)."""
     parser = _SanitizedArgumentParser(
         description=(
-            "CLI phân tích khám phá dữ liệu Giai đoạn 03 (Step 07: corpus_stats, transcript_stats, token_analysis, audio_stats, dedup_audit, asr_analysis) — VOV-TopicLens. "
+            "CLI phân tích khám phá dữ liệu Giai đoạn 03 (Step 08: corpus_stats, transcript_stats, token_analysis, audio_stats, dedup_audit, asr_analysis, topic_discovery) — VOV-TopicLens. "
             "Chọn một chế độ: --validate-config, --verify-inputs, --dry-run hoặc thực thi --modules."
         ),
         allow_abbrev=False,
@@ -157,6 +183,22 @@ def build_parser() -> argparse.ArgumentParser:
         default=False,
         help="Cho phép ghi đè thư mục kết quả partial đã có eda_manifest.json do publisher quản lý.",
     )
+    parser.add_argument(
+        "--topic-stopwords-file",
+        type=str,
+        action=_SingleUseTopicResourceAction,
+        default=None,
+        metavar="REL_TXT_PATH",
+        help="Tệp UTF-8 .txt tương đối dưới configs/ chứa danh sách stopword/cụm từ bổ sung đã duyệt cho topic_discovery (tùy chọn).",
+    )
+    parser.add_argument(
+        "--topic-templates-file",
+        type=str,
+        action=_SingleUseTopicResourceAction,
+        default=None,
+        metavar="REL_TXT_PATH",
+        help="Tệp UTF-8 .txt tương đối dưới configs/ chứa mẫu mở đầu/kết thúc (prefix/suffix phân cách tab) đã duyệt cho topic_discovery (tùy chọn).",
+    )
     return parser
 
 
@@ -216,6 +258,17 @@ def main(argv: list[str] | None = None, *, repo_root: Path | None = None) -> int
     if args.force_overwrite and (read_only_modes or not has_modules):
         print(
             "Lỗi CLI: --force-overwrite chỉ được dùng cùng chế độ thực thi --modules.",
+            file=sys.stderr,
+        )
+        return 2
+
+    has_topic_resources = (
+        args.topic_stopwords_file is not None or args.topic_templates_file is not None
+    )
+    if has_topic_resources and (read_only_modes or not has_modules):
+        print(
+            "Lỗi CLI [topic_resources_without_topic_discovery]: "
+            "--topic-stopwords-file và --topic-templates-file chỉ được dùng cùng --modules topic_discovery.",
             file=sys.stderr,
         )
         return 2
@@ -304,6 +357,8 @@ def main(argv: list[str] | None = None, *, repo_root: Path | None = None) -> int
             allow_trial_input=bool(args.allow_trial_input),
             force_overwrite=bool(args.force_overwrite),
             repo_root=effective_root,
+            topic_stopwords_file=args.topic_stopwords_file,
+            topic_templates_file=args.topic_templates_file,
         )
     except KeyboardInterrupt:
         print(

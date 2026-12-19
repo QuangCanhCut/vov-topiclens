@@ -1,12 +1,12 @@
 """Bộ điều phối DAG thực thi cho Giai đoạn 03 (`vov_data_analysis`).
 
-Nhiệm vụ của file này (Step 02 Foundation + Steps 03–07: `dedup_audit`, `corpus_stats`, `transcript_stats`, `token_analysis`, `audio_stats`, `asr_analysis`):
+Nhiệm vụ của file này (Step 02 Foundation + Steps 03–08: đủ 7/7 module hoạt động `corpus_stats`, `transcript_stats`, `token_analysis`, `audio_stats`, `dedup_audit`, `asr_analysis`, `topic_discovery`):
 - Phân tách rõ 7 module phân tích thuộc phạm vi (`ACTIVE_ANALYSIS_MODULES`) với
   1 module đã loại khỏi phạm vi nghiên cứu (`EXCLUDED_SCOPE_MODULES = ("category_audit",)`),
   trong khi vẫn phát hành đủ 8 `ModuleExecutionRecord` chuẩn hóa theo Step 01.
-- Đăng ký các module phân tích thực đã triển khai (`corpus_stats`, `transcript_stats`,
-  `token_analysis`, `audio_stats`, `dedup_audit`, `asr_analysis`) vào `_build_module_registry()`;
-  module Step 08 (`topic_discovery`) giữ nguyên `not_run` (`module_not_registered`).
+- Đăng ký đầy đủ 7/7 module phân tích thực đã triển khai (`corpus_stats`, `transcript_stats`,
+  `token_analysis`, `audio_stats`, `dedup_audit`, `asr_analysis`, `topic_discovery`) vào
+  `_build_module_registry()` theo đúng thứ tự `ACTIVE_ANALYSIS_MODULES`.
 - Xác thực lựa chọn `--modules` và đường dẫn đích `partial` hoàn toàn **trước I/O**,
   chặn triệt để `category_audit`, tên lạ, trùng tên, danh sách rỗng hoặc module chưa nối.
 - Khóa bất biến cấu hình hiệu lực (`effective_config`), `SafeAnalysisConfigSnapshot`,
@@ -109,6 +109,20 @@ from vov_data_analysis.token_analysis import (
     _ensure_no_escaping_relative_ancestors,
     analyze_token_lengths,
 )
+from vov_data_analysis.topic_discovery import (
+    ALLOWED_TOPIC_DISCOVERY_ERROR_CODES,
+    TOPIC_MANUAL_REVIEW_TABLE_NAME,
+    TOPIC_REPRESENTATIVES_COLUMNS,
+    TopicDiscoveryError,
+    TopicResourceSnapshot,
+    _compute_topic_output_evidence_digests,
+    build_topic_representative_excerpt,
+    compute_topic_resource_fingerprints,
+    is_valid_tfidf_keyword,
+    load_topic_resources,
+    run_topic_discovery,
+    select_cluster_representatives,
+)
 from vov_data_analysis.transcript_stats import (
     ALLOWED_TRANSCRIPT_STATS_ERROR_CODES,
     TranscriptStatsError,
@@ -182,6 +196,9 @@ class ModuleRunOutput:
     resource_fingerprints: Mapping[str, str] = field(default_factory=dict)
     warnings: tuple[str, ...] = ()
     public_table_schemas: Mapping[str, PublicTableSchema] = field(default_factory=dict)
+    _internal_evidence: tuple[str, str, str] | None = field(
+        default=None, repr=False, compare=False
+    )
 
 
 class ModuleRunner(Protocol):
@@ -551,8 +568,50 @@ def _run_asr_analysis_module(
     )
 
 
+def _run_topic_discovery_module(
+    corpus: LoadedCorpus,
+    config: AnalysisConfig,
+    df: pd.DataFrame,
+    *,
+    repo_root: Path | str | None = None,
+    stopwords_file: Path | str | None = None,
+    templates_file: Path | str | None = None,
+    resources: TopicResourceSnapshot | None = None,
+) -> ModuleRunOutput:
+    """Adapter nối `topic_discovery.run_topic_discovery()` vào `pipeline.py` (gọi 1 lần)."""
+    _ = df
+    topic_output = run_topic_discovery(
+        corpus,
+        config,
+        stopwords_file=stopwords_file,
+        templates_file=templates_file,
+        repo_root=repo_root,
+        resources=resources,
+    )
+    return ModuleRunOutput(
+        result=topic_output.result,
+        status=ModuleRunState.COMPLETED,
+        tables={
+            "topic_model_selection": topic_output.model_selection_df,
+            "topic_top_keywords": topic_output.top_keywords_df,
+        },
+        manual_review_tables=topic_output.manual_review_tables,
+        resource_fingerprints=topic_output.resource_fingerprints,
+        warnings=topic_output.warnings,
+        public_table_schemas={
+            "topic_model_selection": _require_canonical_public_schema(
+                "topic_model_selection"
+            ),
+            "topic_top_keywords": _require_canonical_public_schema(
+                "topic_top_keywords"
+            ),
+        },
+        _internal_evidence=topic_output._fit_evidence_digests,
+    )
+
+
 def _build_module_registry() -> dict[str, ModuleRunner]:
-    """Trả về ánh xạ module phân tích đã triển khai (6/7: `corpus_stats`, `transcript_stats`, `token_analysis`, `audio_stats`, `dedup_audit`, `asr_analysis`)."""
+    """Trả về ánh xạ đủ 7/7 module phân tích đã triển khai theo thứ tự `ACTIVE_ANALYSIS_MODULES`."""
     return {
         "corpus_stats": _run_corpus_stats_module,
         "transcript_stats": _run_transcript_stats_module,
@@ -560,6 +619,7 @@ def _build_module_registry() -> dict[str, ModuleRunner]:
         "audio_stats": _run_audio_stats_module,
         "dedup_audit": _run_dedup_audit_module,
         "asr_analysis": _run_asr_analysis_module,
+        "topic_discovery": _run_topic_discovery_module,
     }
 
 
@@ -904,6 +964,195 @@ def _validate_asr_output_against_corpus(
         )
 
 
+def _validate_topic_output_against_corpus(
+    *,
+    corpus: LoadedCorpus,
+    effective_config: AnalysisConfig,
+    validated_output: ModuleRunOutput,
+    effective_root: Path,
+    topic_stopwords_file: Path | str | None,
+    topic_templates_file: Path | str | None,
+    executed_outputs: Mapping[str, ModuleRunOutput],
+    topic_resources: TopicResourceSnapshot | None = None,
+) -> None:
+    """Đối soát kết quả Step 08 với corpus đã xác minh mà không fit lại mô hình hay đọc lại tệp tài nguyên."""
+    td_res = validated_output.result
+    if not isinstance(td_res, TopicDiscoveryResult):
+        raise PipelineExecutionError(
+            "topic_corpus_verification_failed",
+            "Completed topic_discovery output is missing TopicDiscoveryResult.",
+            exit_code=1,
+        )
+
+    try:
+        resolved_resources = (
+            topic_resources
+            if topic_resources is not None
+            else load_topic_resources(
+                use_vietnamese_word_segmentation=effective_config.topic_discovery.use_vietnamese_word_segmentation,
+                stopwords_file=topic_stopwords_file,
+                templates_file=topic_templates_file,
+                repo_root=effective_root,
+            )
+        )
+        expected_sel = select_cluster_representatives(
+            corpus,
+            text_preference=effective_config.topic_discovery.text_preference,
+            min_char_length=effective_config.topic_discovery.min_char_length,
+            use_vietnamese_word_segmentation=effective_config.topic_discovery.use_vietnamese_word_segmentation,
+            stopwords_file=topic_stopwords_file,
+            templates_file=topic_templates_file,
+            repo_root=effective_root,
+            resources=resolved_resources,
+        )
+        expected_fps = compute_topic_resource_fingerprints(
+            effective_config,
+            stopwords_file=topic_stopwords_file,
+            templates_file=topic_templates_file,
+            repo_root=effective_root,
+            resources=resolved_resources,
+        )
+    except TopicDiscoveryError:
+        raise PipelineExecutionError(
+            "topic_corpus_verification_failed",
+            "Topic discovery corpus/resource verification failed.",
+            exit_code=1,
+        ) from None
+
+    expected_g = int(corpus.summary_report.deduplication.total_clusters)
+    if (
+        int(td_res.total_clusters_input) != expected_g
+        or int(td_res.total_clusters_input) != expected_sel.total_clusters_input
+        or int(td_res.clusters_used) != expected_sel.clusters_used
+        or int(td_res.clusters_excluded) != expected_sel.clusters_excluded
+        or dict(td_res.exclusion_reasons) != dict(expected_sel.exclusion_reasons)
+    ):
+        raise PipelineExecutionError(
+            "topic_corpus_verification_failed",
+            "Topic discovery cluster counts or exclusion_reasons disagree with verified corpus.",
+            exit_code=1,
+        )
+
+    if dict(validated_output.resource_fingerprints) != expected_fps:
+        raise PipelineExecutionError(
+            "topic_corpus_verification_failed",
+            "Topic discovery resource_fingerprints disagree with verified resource digests.",
+            exit_code=1,
+        )
+
+    cs_out = executed_outputs.get("corpus_stats")
+    if (
+        cs_out is not None
+        and cs_out.status == ModuleRunState.COMPLETED
+        and isinstance(cs_out.result, CorpusStatsResult)
+    ):
+        exp_elig = int(td_res.clusters_used) + int(
+            td_res.exclusion_reasons["empty_after_template_removal"]
+        )
+        if cs_out.result.eligibility_counts.get("topic_discovery_clusters") != exp_elig:
+            raise PipelineExecutionError(
+                "topic_corpus_verification_failed",
+                "Step 08 eligible clusters disagree with executed Step 04 corpus_stats output.",
+                exit_code=1,
+            )
+
+    if validated_output._internal_evidence is not None:
+        sel_tbl = validated_output.tables.get("topic_model_selection.csv")
+        kw_tbl = validated_output.tables.get("topic_top_keywords.csv")
+        if sel_tbl is None or kw_tbl is None:
+            raise PipelineExecutionError(
+                "topic_corpus_verification_failed",
+                "Completed topic_discovery output is missing required public tables for fit-evidence check.",
+                exit_code=1,
+            )
+        actual_evidence = _compute_topic_output_evidence_digests(
+            sel_tbl, kw_tbl, validated_output.manual_review_tables
+        )
+        if actual_evidence != validated_output._internal_evidence:
+            raise PipelineExecutionError(
+                "topic_corpus_verification_failed",
+                "Topic discovery tables were mutated after in-memory fit verification.",
+                exit_code=1,
+            )
+
+    expected_review_cf = f"{TOPIC_MANUAL_REVIEW_TABLE_NAME}.csv".casefold()
+    review_df: pd.DataFrame | None = None
+    for raw_name, tbl_df in validated_output.manual_review_tables.items():
+        norm_name = (
+            raw_name if raw_name.casefold().endswith(".csv") else f"{raw_name}.csv"
+        )
+        if norm_name.casefold() == expected_review_cf:
+            review_df = tbl_df
+            break
+
+    if not effective_config.reporting.export_manual_review_bundles:
+        if review_df is not None:
+            raise PipelineExecutionError(
+                "topic_corpus_verification_failed",
+                "Topic manual review table cannot be emitted when export_manual_review_bundles=False.",
+                exit_code=1,
+            )
+        return
+
+    if not td_res.k_values_evaluated:
+        if review_df is not None and not review_df.empty:
+            raise PipelineExecutionError(
+                "topic_corpus_verification_failed",
+                "Topic manual review table must not be emitted when no K was evaluated.",
+                exit_code=1,
+            )
+        return
+
+    if review_df is None or tuple(review_df.columns) != TOPIC_REPRESENTATIVES_COLUMNS:
+        raise PipelineExecutionError(
+            "topic_corpus_verification_failed",
+            "Topic manual review table is missing or violates column contract.",
+            exit_code=1,
+        )
+
+    rep_by_row_no: dict[int, tuple[str, str]] = {}
+    for rep_rec in expected_sel.representatives_df.to_dict(orient="records"):
+        rep_by_row_no[int(rep_rec["row_no"])] = (
+            str(rep_rec["selected_variant"]),
+            str(rep_rec["raw_text"]),
+        )
+
+    max_exc = int(effective_config.sampling.max_manual_review_excerpt_chars)
+    ngram_range = (
+        int(effective_config.topic_discovery.tfidf_ngram_range[0]),
+        int(effective_config.topic_discovery.tfidf_ngram_range[1]),
+    )
+    for row in review_df.to_dict(orient="records"):
+        if row["row_kind"] == "keyword":
+            if not is_valid_tfidf_keyword(row["keyword"], ngram_range=ngram_range):
+                raise PipelineExecutionError(
+                    "topic_corpus_verification_failed",
+                    "Topic manual review keyword violates TF-IDF token grammar or formula guard.",
+                    exit_code=1,
+                )
+            continue
+        if row["row_kind"] != "representative":
+            continue
+        r_no = _coerce_strict_int(row["row_no"])
+        if r_no is None or r_no not in rep_by_row_no:
+            raise PipelineExecutionError(
+                "topic_corpus_verification_failed",
+                "Topic manual review representative row_no does not belong to selected cluster representatives.",
+                exit_code=1,
+            )
+        exp_variant, exp_raw_text = rep_by_row_no[r_no]
+        exp_excerpt = build_topic_representative_excerpt(
+            exp_raw_text,
+            max_manual_review_excerpt_chars=max_exc,
+        )
+        if row["variant"] != exp_variant or row["excerpt"] != exp_excerpt:
+            raise PipelineExecutionError(
+                "topic_corpus_verification_failed",
+                "Topic manual review representative variant or excerpt disagrees with verified corpus record.",
+                exit_code=1,
+            )
+
+
 def _validate_module_run_output(
     module_name: str,
     raw_output: object,
@@ -1135,6 +1384,7 @@ def _validate_module_run_output(
         resource_fingerprints=clean_fps,
         warnings=tuple(clean_warnings),
         public_table_schemas=clean_schemas,
+        _internal_evidence=raw_output._internal_evidence,
     )
 
 
@@ -1147,6 +1397,8 @@ def run_eda_pipeline(
     allow_trial_input: bool = False,
     force_overwrite: bool = False,
     repo_root: Path | str | None = None,
+    topic_stopwords_file: Path | str | None = None,
+    topic_templates_file: Path | str | None = None,
 ) -> EdaPipelineRunResult:
     """Điều phối chạy phân tích EDA Giai đoạn 03 từ xác thực lựa chọn tới xuất `partial`."""
     if not isinstance(config, AnalysisConfig):
@@ -1175,6 +1427,15 @@ def run_eda_pipeline(
         active_registry,
         dry_run=dry_run,
     )
+
+    if (topic_stopwords_file is not None or topic_templates_file is not None) and (
+        dry_run or "topic_discovery" not in selected_modules
+    ):
+        raise PipelineSelectionError(
+            "topic_resources_without_topic_discovery",
+            "Optional topic discovery resource flags require running 'topic_discovery' in execution mode.",
+            exit_code=2,
+        )
 
     effective_root = (
         Path(repo_root).resolve(strict=False)
@@ -1252,11 +1513,32 @@ def run_eda_pipeline(
         runner = run_registry[module_name]
         isolated_df = corpus.dataframe_copy()
         runner_config = effective_config.model_copy(deep=True)
+        topic_resources_snapshot: TopicResourceSnapshot | None = None
         t_start = time.monotonic()
         try:
             if module_name == "token_analysis":
                 _resolve_runner_relative_tokenizer_paths(runner_config, effective_root)
-            raw_output = runner(corpus, runner_config, isolated_df)
+            if module_name == "topic_discovery":
+                topic_resources_snapshot = load_topic_resources(
+                    use_vietnamese_word_segmentation=runner_config.topic_discovery.use_vietnamese_word_segmentation,
+                    stopwords_file=topic_stopwords_file,
+                    templates_file=topic_templates_file,
+                    repo_root=effective_root,
+                )
+                if runner is _run_topic_discovery_module:
+                    raw_output = _run_topic_discovery_module(
+                        corpus,
+                        runner_config,
+                        isolated_df,
+                        repo_root=effective_root,
+                        stopwords_file=topic_stopwords_file,
+                        templates_file=topic_templates_file,
+                        resources=topic_resources_snapshot,
+                    )
+                else:
+                    raw_output = runner(corpus, runner_config, isolated_df)
+            else:
+                raw_output = runner(corpus, runner_config, isolated_df)
         except CorpusStatsError as exc:
             if (
                 module_name == "corpus_stats"
@@ -1353,6 +1635,22 @@ def run_eda_pipeline(
                 f"Analysis module {module_name!r} raised an unexpected error during execution.",
                 exit_code=1,
             ) from None
+        except TopicDiscoveryError as exc:
+            if (
+                module_name == "topic_discovery"
+                and isinstance(exc.error_code, str)
+                and exc.error_code in ALLOWED_TOPIC_DISCOVERY_ERROR_CODES
+            ):
+                raise PipelineExecutionError(
+                    exc.error_code,
+                    "Topic discovery failed input contract, resource validation, or configuration check.",
+                    exit_code=1,
+                ) from None
+            raise PipelineExecutionError(
+                "module_execution_failed",
+                f"Analysis module {module_name!r} raised an unexpected error during execution.",
+                exit_code=1,
+            ) from None
         except Exception:  # noqa: BLE001 — Chặn mọi ngoại lệ từ runner (kể cả PipelineExecutionError tùy ý) để không rò rỉ dữ liệu/mã/exit_code; giữ nguyên KeyboardInterrupt
             raise PipelineExecutionError(
                 "module_execution_failed",
@@ -1372,6 +1670,20 @@ def run_eda_pipeline(
                 corpus=corpus,
                 effective_config=effective_config,
                 validated_output=validated_output,
+            )
+        if (
+            module_name == "topic_discovery"
+            and validated_output.status == ModuleRunState.COMPLETED
+        ):
+            _validate_topic_output_against_corpus(
+                corpus=corpus,
+                effective_config=effective_config,
+                validated_output=validated_output,
+                effective_root=effective_root,
+                topic_stopwords_file=topic_stopwords_file,
+                topic_templates_file=topic_templates_file,
+                executed_outputs=executed_outputs,
+                topic_resources=topic_resources_snapshot,
             )
         for raw_tbl_name, df in validated_output.tables.items():
             try:

@@ -45,7 +45,6 @@ from typing import Any, Literal
 import numpy as np
 import pandas as pd
 from pydantic import ValidationError
-from scipy import stats as scipy_stats
 
 from vov_data_analysis.schemas import (
     CANONICAL_ANALYSIS_MODULES,
@@ -438,6 +437,70 @@ _STEP07_FLOAT_TOL = 1e-6
 _STEP07_REL_TOL = 1e-9
 _STEP07_ABS_TOL = 1e-12
 _STEP07_FORMULA_PREFIX_CHARS: frozenset[str] = frozenset({"=", "+", "-", "@"})
+
+_CANONICAL_TOPIC_MODELS: frozenset[str] = frozenset({"kmeans", "nmf"})
+_CANONICAL_TOPIC_STATUSES: frozenset[str] = frozenset(
+    {"completed", "completed_with_caution", "degenerate", "skipped"}
+)
+_CANONICAL_TOPIC_DIAGNOSTIC_CODES: frozenset[str] = frozenset(
+    {
+        "no_usable_clusters",
+        "k_ge_clusters_used",
+        "k_ge_n_fit",
+        "nmf_nndsvda_k_gt_n_features",
+        "insufficient_distinct_vectors",
+        "kmeans_empty_cluster",
+        "kmeans_empty_topic_keywords",
+        "nmf_convergence_warning",
+        "nmf_stability_nonconvergence",
+        "nmf_zero_weight_unassigned",
+        "nmf_empty_argmax_topic",
+        "nmf_empty_topic_keywords",
+        "stability_insufficient_distinct_seeds",
+        "stability_insufficient_valid_seeds",
+    }
+)
+_CANONICAL_TOPIC_METRIC_NAMES: frozenset[str] = frozenset(
+    {"kmeans_silhouette", "nmf_frobenius_error"}
+)
+_CANONICAL_TOPIC_EXCLUSION_REASONS: frozenset[str] = frozenset(
+    {
+        "no_usable_text",
+        "below_min_char_length",
+        "empty_after_template_removal",
+    }
+)
+_STEP08_REQUIRED_RESOURCE_FP_KEYS: frozenset[str] = frozenset(
+    {
+        "default_stopwords_sha256",
+        "default_templates_sha256",
+        "effective_stopwords_sha256",
+        "effective_templates_sha256",
+        "segmentation_backend_sha256",
+    }
+)
+_STEP08_MANUAL_REVIEW_FILENAME = "topic_representatives.csv"
+_STEP08_MANUAL_REVIEW_COLUMNS: tuple[str, ...] = (
+    "row_kind",
+    "model",
+    "k",
+    "topic_no",
+    "keyword_rank",
+    "term_no",
+    "keyword",
+    "weight",
+    "sample_rank",
+    "row_no",
+    "variant",
+    "distance_or_score",
+    "excerpt",
+)
+_STEP08_EXCERPT_MAX_CHARS_CAP = 400
+_STEP08_EXCERPT_TOO_SHORT_INDICATOR = "[SHORT_TEXT_REDACTED]"
+_STEP08_TFIDF_TOKEN_FULLMATCH_RE = re.compile(r"(?u)\w\w+")
+_STEP08_REL_TOL = 1e-9
+_STEP08_ABS_TOL = 1e-12
+_STEP08_TIE_TOL = 1e-15
 
 
 @dataclass(frozen=True)
@@ -1085,6 +1148,85 @@ _CANONICAL_PUBLIC_TABLE_SPECS: Mapping[str, PublicTableSchema] = MappingProxyTyp
                 {
                     "variant": frozenset({"original", "edited"}),
                     "edge": frozenset({"prefix", "suffix"}),
+                }
+            ),
+        ),
+        "topic_model_selection.csv": PublicTableSchema(
+            expected_columns=(
+                "model",
+                "k",
+                "total_clusters_input",
+                "clusters_used",
+                "clusters_excluded",
+                "excluded_no_usable_text",
+                "excluded_below_min_char_length",
+                "excluded_empty_after_template_removal",
+                "n_fit",
+                "zero_vector_count",
+                "primary_seed",
+                "status",
+                "diagnostic_code",
+                "topic_no",
+                "topic_size",
+                "unassigned_count",
+                "metric_name",
+                "metric_value",
+                "stability_hungarian",
+            ),
+            column_kinds=MappingProxyType(
+                {
+                    "model": "code",
+                    "k": "int",
+                    "total_clusters_input": "int",
+                    "clusters_used": "int",
+                    "clusters_excluded": "int",
+                    "excluded_no_usable_text": "int",
+                    "excluded_below_min_char_length": "int",
+                    "excluded_empty_after_template_removal": "int",
+                    "n_fit": "int",
+                    "zero_vector_count": "int",
+                    "primary_seed": "int",
+                    "status": "code",
+                    "diagnostic_code": "nullable_code",
+                    "topic_no": "int",
+                    "topic_size": "int",
+                    "unassigned_count": "int",
+                    "metric_name": "code",
+                    "metric_value": "float",
+                    "stability_hungarian": "float",
+                }
+            ),
+            allowed_values=MappingProxyType(
+                {
+                    "model": _CANONICAL_TOPIC_MODELS,
+                    "status": _CANONICAL_TOPIC_STATUSES,
+                    "diagnostic_code": _CANONICAL_TOPIC_DIAGNOSTIC_CODES,
+                    "metric_name": _CANONICAL_TOPIC_METRIC_NAMES,
+                }
+            ),
+        ),
+        "topic_top_keywords.csv": PublicTableSchema(
+            expected_columns=(
+                "model",
+                "k",
+                "topic_no",
+                "rank",
+                "term_no",
+                "weight",
+            ),
+            column_kinds=MappingProxyType(
+                {
+                    "model": "code",
+                    "k": "int",
+                    "topic_no": "int",
+                    "rank": "int",
+                    "term_no": "int",
+                    "weight": "float",
+                }
+            ),
+            allowed_values=MappingProxyType(
+                {
+                    "model": _CANONICAL_TOPIC_MODELS,
                 }
             ),
         ),
@@ -2369,6 +2511,15 @@ def _validate_metadata_and_summary_dynamic_fields(
                 allowed_canonical=_CANONICAL_CER_STRATA_KEYS,
                 forbidden_cf=forbidden_cf,
                 field_label="asr_analysis.cer_stratum_counts key",
+            )
+
+    if validated_summary.topic_discovery is not None:
+        for reason_key in validated_summary.topic_discovery.exclusion_reasons:
+            _check_dynamic_domain_string(
+                reason_key,
+                allowed_canonical=_CANONICAL_TOPIC_EXCLUSION_REASONS,
+                forbidden_cf=forbidden_cf,
+                field_label="topic_discovery.exclusion_reasons key",
             )
 
 
@@ -4133,6 +4284,8 @@ def _compute_pure_pair_corr(
             return high
         return val if low <= val <= high else None
 
+    from scipy import stats as scipy_stats
+
     pr = scipy_stats.pearsonr(x_arr, y_arr, alternative="two-sided")
     r_val = _clamp(float(pr.statistic), -1.0, 1.0)
     p_pr = _clamp(float(pr.pvalue), 0.0, 1.0)
@@ -5869,6 +6022,1385 @@ def _validate_step07_manual_review_semantics(
                 )
 
 
+def _is_blank_or_null_review_cell(val: Any) -> bool:
+    if _is_null_scalar(val):
+        return True
+    return isinstance(val, str) and val == ""
+
+
+def _is_valid_step08_keyword(
+    keyword: object,
+    *,
+    ngram_range: tuple[int, int],
+) -> bool:
+    """Kiểm định từ khóa Step 08 đúng ngữ pháp token TF-IDF (`\\w\\w+`), `ngram_range`, NFC, không công thức/control."""
+    if not isinstance(keyword, str) or not keyword:
+        return False
+    if keyword != keyword.strip():
+        return False
+    if unicodedata.normalize("NFC", keyword) != keyword:
+        return False
+    if keyword[0] in _STEP07_FORMULA_PREFIX_CHARS:
+        return False
+    if any(
+        unicodedata.category(ch) in ("Cc", "Cf") or (ch.isspace() and ch != " ")
+        for ch in keyword
+    ):
+        return False
+    if "  " in keyword:
+        return False
+    tokens = keyword.split(" ")
+    min_n, max_n = ngram_range
+    if len(tokens) < min_n or len(tokens) > max_n:
+        return False
+    for tok in tokens:
+        if not _STEP08_TFIDF_TOKEN_FULLMATCH_RE.fullmatch(tok):
+            return False
+        if unicodedata.normalize("NFC", tok.lower()) != tok:
+            return False
+    return True
+
+
+def _is_valid_step08_excerpt(
+    excerpt: object,
+    *,
+    excerpt_cap: int,
+) -> bool:
+    """Kiểm định trích đoạn đại diện Step 08 an toàn: NFC, trong trần cứng, không công thức/control và có đánh dấu cắt/ẩn."""
+    if not isinstance(excerpt, str) or not excerpt:
+        return False
+    if excerpt != excerpt.strip() or len(excerpt) > excerpt_cap:
+        return False
+    if unicodedata.normalize("NFC", excerpt) != excerpt:
+        return False
+    if any(
+        unicodedata.category(ch) in ("Cc", "Cf") or (ch.isspace() and ch != " ")
+        for ch in excerpt
+    ):
+        return False
+    if "  " in excerpt:
+        return False
+    stripped_lead = excerpt.lstrip(" \t\r\n\ufeff")
+    if stripped_lead and stripped_lead[0] in _STEP07_FORMULA_PREFIX_CHARS:
+        return False
+    if excerpt == _STEP08_EXCERPT_TOO_SHORT_INDICATOR:
+        return True
+    if not excerpt.endswith("..."):
+        return False
+    body = excerpt[:-3].removeprefix("'")
+    return bool(body.strip())
+
+
+def _compare_optional_metric_float(
+    csv_val: float | None,
+    json_val: float | None,
+    *,
+    label: str,
+    min_bound: float | None = None,
+    max_bound: float | None = None,
+) -> None:
+    if json_val is None:
+        if csv_val is not None:
+            raise ReportExportError(
+                "public_table_schema_violation",
+                f"{label} must be null when TopicKMetrics field is null.",
+            )
+        return
+    if csv_val is None or not math.isfinite(csv_val):
+        raise ReportExportError(
+            "public_table_schema_violation",
+            f"{label} must be finite when TopicKMetrics field is populated.",
+        )
+    if min_bound is not None and csv_val < min_bound:
+        raise ReportExportError(
+            "public_table_schema_violation",
+            f"{label} fell below allowed lower bound.",
+        )
+    if max_bound is not None and csv_val > max_bound:
+        raise ReportExportError(
+            "public_table_schema_violation",
+            f"{label} exceeded allowed upper bound.",
+        )
+    if not math.isclose(
+        csv_val,
+        float(json_val),
+        rel_tol=_STEP08_REL_TOL,
+        abs_tol=_STEP08_ABS_TOL,
+    ):
+        raise ReportExportError(
+            "public_table_schema_violation",
+            f"{label} disagrees with TopicDiscoveryResult.k_metrics.",
+        )
+
+
+def _validate_required_step08_tables_presence(
+    validated_summary: EdaSummaryReport,
+    normalized_tables_by_cf: Mapping[str, str],
+    normalized_review_by_cf: Mapping[str, str],
+) -> None:
+    """Xác nhận sự hiện diện/vắng mặt hợp lệ, bucket và dấu vân tay tài nguyên bắt buộc của Step 08."""
+    exec_by_mod = {rec.module_name: rec for rec in validated_summary.module_executions}
+    td_exec = exec_by_mod.get("topic_discovery")
+    td_res = validated_summary.topic_discovery
+    export_csv = validated_summary.safe_config.export_csv_tables
+    export_manual = validated_summary.safe_config.export_manual_review_bundles
+
+    public_names = ("topic_model_selection.csv", "topic_top_keywords.csv")
+    if _STEP08_MANUAL_REVIEW_FILENAME in normalized_tables_by_cf:
+        raise ReportExportError(
+            "public_table_schema_violation",
+            "topic_representatives.csv must never be emitted inside the public tables/ bucket.",
+        )
+    for pub_tbl in public_names:
+        if pub_tbl in normalized_review_by_cf:
+            raise ReportExportError(
+                "public_table_schema_violation",
+                f"{pub_tbl} belongs to public tables/, not manual_review/.",
+            )
+
+    if td_exec is not None and td_exec.status == ModuleRunState.COMPLETED:
+        if td_res is None:
+            raise ReportExportError(
+                "invalid_report_contract",
+                "Completed topic_discovery execution requires EdaSummaryReport.topic_discovery.",
+            )
+        if not _STEP08_REQUIRED_RESOURCE_FP_KEYS.issubset(
+            td_exec.resource_fingerprints
+        ):
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "Completed topic_discovery execution is missing required resource_fingerprints digests.",
+            )
+        has_sel = public_names[0] in normalized_tables_by_cf
+        has_kw = public_names[1] in normalized_tables_by_cf
+        if has_sel != has_kw:
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "topic_model_selection.csv and topic_top_keywords.csv must always be emitted together.",
+            )
+        if export_csv and not (has_sel and has_kw):
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "Completed topic_discovery requires both public CSV tables when export_csv_tables=True.",
+            )
+        if (
+            not export_manual
+            and _STEP08_MANUAL_REVIEW_FILENAME in normalized_review_by_cf
+        ):
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "topic_representatives.csv cannot be emitted when export_manual_review_bundles=False.",
+            )
+    else:
+        if td_res is not None:
+            raise ReportExportError(
+                "invalid_report_contract",
+                "Non-completed topic_discovery execution must keep EdaSummaryReport.topic_discovery=None.",
+            )
+        for forb_tbl in public_names:
+            if forb_tbl in normalized_tables_by_cf:
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    f"{forb_tbl} cannot be emitted when topic_discovery did not complete.",
+                )
+        if _STEP08_MANUAL_REVIEW_FILENAME in normalized_review_by_cf:
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "topic_representatives.csv cannot be emitted when topic_discovery did not complete.",
+            )
+
+
+def _validate_step08_topic_semantics(
+    validated_summary: EdaSummaryReport,
+    raw_tables_by_cf: Mapping[str, pd.DataFrame],
+) -> None:
+    """Kiểm định bất biến JSON (kể cả khi `tables={}`) và đối soát chéo 2 bảng công khai Step 08."""
+    td_res = validated_summary.topic_discovery
+    has_sel = "topic_model_selection.csv" in raw_tables_by_cf
+    has_kw = "topic_top_keywords.csv" in raw_tables_by_cf
+    if has_sel != has_kw:
+        raise ReportExportError(
+            "public_table_schema_violation",
+            "topic_model_selection.csv and topic_top_keywords.csv must always be emitted together.",
+        )
+    if td_res is None:
+        return
+
+    safe_cfg = validated_summary.safe_config
+    total_n = int(validated_summary.input_fingerprints.phase02_total_records)
+    g_input = int(td_res.total_clusters_input)
+    g_used = int(td_res.clusters_used)
+    g_excl = int(td_res.clusters_excluded)
+
+    if g_input < 0 or g_input > total_n:
+        raise ReportExportError(
+            "public_table_schema_violation",
+            "TopicDiscoveryResult.total_clusters_input must lie within [0, phase02_total_records].",
+        )
+    if set(td_res.exclusion_reasons) != _CANONICAL_TOPIC_EXCLUSION_REASONS:
+        raise ReportExportError(
+            "public_table_schema_violation",
+            "TopicDiscoveryResult.exclusion_reasons must contain all 3 canonical exclusion reason keys.",
+        )
+    if g_input != g_used + g_excl or sum(td_res.exclusion_reasons.values()) != g_excl:
+        raise ReportExportError(
+            "public_table_schema_violation",
+            "TopicDiscoveryResult cluster counts and exclusion_reasons failed conservation check.",
+        )
+
+    if validated_summary.corpus_stats is not None:
+        cs_res = validated_summary.corpus_stats
+        if int(cs_res.total_clusters) != g_input:
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "TopicDiscoveryResult.total_clusters_input disagrees with CorpusStatsResult.total_clusters.",
+            )
+        if "topic_discovery_clusters" in cs_res.eligibility_counts:
+            exp_elig = g_used + int(
+                td_res.exclusion_reasons["empty_after_template_removal"]
+            )
+            if int(cs_res.eligibility_counts["topic_discovery_clusters"]) != exp_elig:
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "Step 08 eligible cluster count disagrees with Step 04 topic_discovery_clusters.",
+                )
+
+    cfg_k = [int(k) for k in safe_cfg.k_values]
+    eval_k = [int(k) for k in td_res.k_values_evaluated]
+    skip_k = [int(k) for k in td_res.k_values_skipped]
+    if (
+        len(eval_k) != len(set(eval_k))
+        or len(skip_k) != len(set(skip_k))
+        or not set(eval_k).isdisjoint(skip_k)
+        or (set(eval_k) | set(skip_k)) != set(cfg_k)
+        or [k for k in cfg_k if k in set(eval_k)] != eval_k
+        or [k for k in cfg_k if k in set(skip_k)] != skip_k
+    ):
+        raise ReportExportError(
+            "public_table_schema_violation",
+            "k_values_evaluated and k_values_skipped must be disjoint, order-preserving, and cover safe_config.k_values.",
+        )
+
+    for k_val in eval_k:
+        if k_val < 2 or k_val >= g_used:
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "Evaluated K must satisfy 2 <= K < clusters_used.",
+            )
+
+    if [int(m.k) for m in td_res.k_metrics] != eval_k:
+        raise ReportExportError(
+            "public_table_schema_violation",
+            "TopicDiscoveryResult.k_metrics must match k_values_evaluated 1-to-1 in order.",
+        )
+
+    distinct_stab_seeds = set(safe_cfg.stability_seeds)
+    warnings_set = set(validated_summary.warnings)
+    has_zero_vec_warn = "tfidf_zero_vectors_excluded_from_fit" in warnings_set
+    has_km_degen_warn = "kmeans_degenerate_cluster_detected" in warnings_set
+    max_features_cap = int(safe_cfg.tfidf_max_features)
+    k_metrics_by_k = {int(m.k): m for m in td_res.k_metrics}
+
+    json_nfit_lo: int | None = None
+    json_nfit_hi: int | None = None
+    if g_used == 0:
+        if eval_k or has_zero_vec_warn:
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "When clusters_used=0, no K can be evaluated and zero-vector warning cannot be present.",
+            )
+    elif not eval_k:
+        if min(cfg_k) < g_used:
+            if not has_zero_vec_warn or min(min(cfg_k), g_used - 1) < 1:
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "All K below clusters_used cannot be skipped without tfidf_zero_vectors_excluded_from_fit.",
+                )
+        elif has_zero_vec_warn:
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "Early skip before TF-IDF (all K >= clusters_used) cannot emit zero-vector warning.",
+            )
+    else:
+        nfit_lo = 1 if has_zero_vec_warn else g_used
+        nfit_hi = (g_used - 1) if has_zero_vec_warn else g_used
+        nfit_lo = max(nfit_lo, max(eval_k) + 1)
+        if skip_k:
+            nfit_hi = min(nfit_hi, min(skip_k))
+
+        nmf_fitted_ks: list[int] = []
+        nmf_skipped_ks: list[int] = []
+        for m in td_res.k_metrics:
+            k_m = int(m.k)
+            mn = int(m.min_cluster_size)
+            mx = int(m.max_cluster_size)
+            if mn < 0 or mx < mn or mx > g_used:
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "TopicKMetrics cluster size bounds violate [0, clusters_used].",
+                )
+            nfit_lo = max(nfit_lo, (k_m - 1) * mn + mx)
+            nfit_hi = min(nfit_hi, mn + (k_m - 1) * mx)
+
+            if len(distinct_stab_seeds) < 2 and (
+                m.kmeans_stability_hungarian is not None
+                or m.nmf_stability_hungarian is not None
+            ):
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "Stability must be null when stability_seeds contains fewer than 2 distinct seeds.",
+                )
+            if mn == 0:
+                if m.kmeans_stability_hungarian is not None:
+                    raise ReportExportError(
+                        "public_table_schema_violation",
+                        "K-Means stability must be null when primary K-Means has an empty cluster.",
+                    )
+                if not has_km_degen_warn:
+                    raise ReportExportError(
+                        "public_table_schema_violation",
+                        "Warning 'kmeans_degenerate_cluster_detected' is required when min_cluster_size=0.",
+                    )
+            if m.kmeans_silhouette is None:
+                # Trên K đã đánh giá (K < n_fit), Silhouette chỉ null khi chỉ có đúng 1 cụm khác rỗng (mx == n_fit, mn == 0).
+                if mn != 0:
+                    raise ReportExportError(
+                        "public_table_schema_violation",
+                        "K-Means Silhouette must be finite when all K clusters are non-empty (min_cluster_size > 0).",
+                    )
+                nfit_lo = max(nfit_lo, mx)
+                nfit_hi = min(nfit_hi, mx)
+            else:
+                nfit_lo = max(nfit_lo, mx + 1)
+
+            if m.nmf_reconstruction_error is None:
+                if m.nmf_stability_hungarian is not None:
+                    raise ReportExportError(
+                        "public_table_schema_violation",
+                        "nmf_stability_hungarian must be null when nmf_reconstruction_error is null.",
+                    )
+                nmf_skipped_ks.append(k_m)
+            else:
+                if k_m > max_features_cap:
+                    raise ReportExportError(
+                        "public_table_schema_violation",
+                        "NMF cannot be fitted when K exceeds configured tfidf_max_features.",
+                    )
+                nmf_fitted_ks.append(k_m)
+
+        if (
+            nmf_fitted_ks
+            and nmf_skipped_ks
+            and max(nmf_fitted_ks) >= min(nmf_skipped_ks)
+        ):
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "NMF feature-count skipping across K must be monotonic on a shared TF-IDF matrix.",
+            )
+        if nfit_lo > nfit_hi:
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "TopicDiscoveryResult k_metrics, evaluated/skipped K, and cluster sizes admit no feasible common n_fit.",
+            )
+        json_nfit_lo = nfit_lo
+        json_nfit_hi = nfit_hi
+
+    if not has_sel:
+        return
+
+    # 1. Đối soát bảng topic_model_selection.csv
+    sel_df = raw_tables_by_cf["topic_model_selection.csv"]
+    sel_rows = sel_df.to_dict(orient="records")
+    if not sel_rows:
+        raise ReportExportError(
+            "public_table_schema_violation",
+            "topic_model_selection.csv must contain at least one row for configured k_values.",
+        )
+
+    grouped_sel: dict[tuple[str, int], list[Mapping[str, Any]]] = {}
+    observed_n_fits: set[int | None] = set()
+    observed_zeros: set[int | None] = set()
+    observed_diags: set[str | None] = set()
+
+    for row in sel_rows:
+        m_name = str(row["model"])
+        k_val = _require_non_null_int(row["k"], non_negative=True)
+        if m_name not in _CANONICAL_TOPIC_MODELS or k_val not in cfg_k:
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "topic_model_selection.csv contains an unknown model or unconfigured K.",
+            )
+        if (
+            _require_non_null_int(row["total_clusters_input"]) != g_input
+            or _require_non_null_int(row["clusters_used"]) != g_used
+            or _require_non_null_int(row["clusters_excluded"]) != g_excl
+            or _require_non_null_int(row["excluded_no_usable_text"])
+            != int(td_res.exclusion_reasons["no_usable_text"])
+            or _require_non_null_int(row["excluded_below_min_char_length"])
+            != int(td_res.exclusion_reasons["below_min_char_length"])
+            or _require_non_null_int(row["excluded_empty_after_template_removal"])
+            != int(td_res.exclusion_reasons["empty_after_template_removal"])
+            or _require_non_null_int(row["primary_seed"]) != int(safe_cfg.seed)
+        ):
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "topic_model_selection.csv corpus/seed metadata columns disagree with summary or safe_config.",
+            )
+
+        expected_mname = (
+            "kmeans_silhouette" if m_name == "kmeans" else "nmf_frobenius_error"
+        )
+        if str(row["metric_name"]) != expected_mname:
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "topic_model_selection.csv metric_name disagrees with model.",
+            )
+
+        nf_val = _as_optional_int(row["n_fit"])
+        zv_val = _as_optional_int(row["zero_vector_count"])
+        diag_val = (
+            None
+            if _is_null_scalar(row["diagnostic_code"])
+            else str(row["diagnostic_code"])
+        )
+        observed_n_fits.add(nf_val)
+        observed_zeros.add(zv_val)
+        observed_diags.add(diag_val)
+        grouped_sel.setdefault((m_name, k_val), []).append(row)
+
+    expected_model_k_pairs = {
+        (m_name, k_val) for k_val in cfg_k for m_name in ("kmeans", "nmf")
+    }
+    if set(grouped_sel) != expected_model_k_pairs:
+        raise ReportExportError(
+            "public_table_schema_violation",
+            "topic_model_selection.csv must cover every (model, k) pair in safe_config.k_values.",
+        )
+
+    if len(observed_n_fits) != 1 or len(observed_zeros) != 1:
+        raise ReportExportError(
+            "public_table_schema_violation",
+            "n_fit and zero_vector_count must be constant across all rows of topic_model_selection.csv.",
+        )
+    common_n_fit = next(iter(observed_n_fits))
+    common_zero_cnt = next(iter(observed_zeros))
+
+    if g_used == 0:
+        if eval_k or common_n_fit != 0 or common_zero_cnt != 0:
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "When clusters_used=0, n_fit and zero_vector_count must be 0 and no K can be evaluated.",
+            )
+        expected_skip_diag = "no_usable_clusters"
+    elif not eval_k and common_n_fit is None and common_zero_cnt is None:
+        if not all(k >= g_used for k in cfg_k) or observed_diags != {
+            "k_ge_clusters_used"
+        }:
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "Early skip before TF-IDF requires all K >= clusters_used and diagnostic 'k_ge_clusters_used'.",
+            )
+        expected_skip_diag = "k_ge_clusters_used"
+    else:
+        if (
+            common_n_fit is None
+            or common_zero_cnt is None
+            or common_n_fit < 1
+            or common_zero_cnt < 0
+            or common_n_fit + common_zero_cnt != g_used
+        ):
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "n_fit + zero_vector_count must equal clusters_used with n_fit >= 1 when TF-IDF is fitted.",
+            )
+        if (common_zero_cnt > 0) != has_zero_vec_warn:
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "Warning 'tfidf_zero_vectors_excluded_from_fit' must match (zero_vector_count > 0).",
+            )
+        if (
+            json_nfit_lo is not None
+            and json_nfit_hi is not None
+            and not (json_nfit_lo <= common_n_fit <= json_nfit_hi)
+        ):
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "CSV n_fit disagrees with feasible JSON n_fit interval.",
+            )
+        for k_val in cfg_k:
+            if (k_val in eval_k) != (2 <= k_val < common_n_fit):
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "Evaluated vs skipped K partition disagrees with 2 <= K < n_fit.",
+                )
+        expected_skip_diag = "k_ge_n_fit"
+
+    fitted_topic_sizes: dict[tuple[str, int], dict[int, int]] = {}
+    fitted_status_by_mk: dict[tuple[str, int], str] = {}
+    fitted_diag_by_mk: dict[tuple[str, int], str | None] = {}
+    nmf_skipped_feature_ks: list[int] = []
+
+    for k_val in skip_k:
+        for m_name in ("kmeans", "nmf"):
+            rows_mk = grouped_sel[(m_name, k_val)]
+            if len(rows_mk) != 1 or str(rows_mk[0]["status"]) != "skipped":
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "Skipped K must emit exactly 1 status='skipped' row per model.",
+                )
+            r0 = rows_mk[0]
+            diag0 = (
+                None
+                if _is_null_scalar(r0["diagnostic_code"])
+                else str(r0["diagnostic_code"])
+            )
+            if diag0 != expected_skip_diag:
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    f"Skipped K row requires exact branch diagnostic_code {expected_skip_diag!r}.",
+                )
+            _assert_all_null(
+                r0,
+                (
+                    "topic_no",
+                    "topic_size",
+                    "unassigned_count",
+                    "metric_value",
+                    "stability_hungarian",
+                ),
+            )
+
+    for k_val in eval_k:
+        assert common_n_fit is not None
+        km_json = k_metrics_by_k[k_val]
+
+        # Kiểm định K-Means cho K đã đánh giá
+        km_rows = grouped_sel[("kmeans", k_val)]
+        if len(km_rows) != k_val:
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "Evaluated K-Means must emit exactly K topic rows.",
+            )
+        km_statuses = {str(r["status"]) for r in km_rows}
+        if len(km_statuses) != 1 or next(iter(km_statuses)) not in {
+            "completed",
+            "degenerate",
+        }:
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "Evaluated K-Means rows must share status 'completed' or 'degenerate'.",
+            )
+        km_status = next(iter(km_statuses))
+        km_diags = {
+            None if _is_null_scalar(r["diagnostic_code"]) else str(r["diagnostic_code"])
+            for r in km_rows
+        }
+        if len(km_diags) != 1:
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "Evaluated K-Means rows for a single K must share an identical diagnostic_code.",
+            )
+        km_diag = next(iter(km_diags))
+        fitted_status_by_mk[("kmeans", k_val)] = km_status
+        fitted_diag_by_mk[("kmeans", k_val)] = km_diag
+
+        km_sizes: dict[int, int] = {}
+        for exp_tno, r_item in enumerate(km_rows, start=1):
+            tno = _require_non_null_int(r_item["topic_no"], non_negative=True)
+            tsz = _require_non_null_int(r_item["topic_size"], non_negative=True)
+            unass = _require_non_null_int(r_item["unassigned_count"], non_negative=True)
+            if tno != exp_tno or unass != 0:
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "K-Means topic_no must be 1..K and unassigned_count must be 0.",
+                )
+            _compare_optional_metric_float(
+                _as_optional_float(r_item["metric_value"]),
+                km_json.kmeans_silhouette,
+                label="kmeans.metric_value",
+                min_bound=-1.0,
+                max_bound=1.0,
+            )
+            _compare_optional_metric_float(
+                _as_optional_float(r_item["stability_hungarian"]),
+                km_json.kmeans_stability_hungarian,
+                label="kmeans.stability_hungarian",
+                min_bound=0.0,
+                max_bound=1.0,
+            )
+            km_sizes[tno] = tsz
+
+        if sum(km_sizes.values()) != common_n_fit:
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "Sum of K-Means topic_size must equal n_fit.",
+            )
+        if (
+            min(km_sizes.values()) != km_json.min_cluster_size
+            or max(km_sizes.values()) != km_json.max_cluster_size
+        ):
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "K-Means min/max topic_size disagrees with TopicKMetrics min_cluster_size/max_cluster_size.",
+            )
+        nonempty_km = sum(1 for sz in km_sizes.values() if sz > 0)
+        if nonempty_km < k_val and km_status != "degenerate":
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "K-Means with an empty cluster must report status='degenerate'.",
+            )
+        if 2 <= nonempty_km < common_n_fit:
+            if km_json.kmeans_silhouette is None:
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "K-Means Silhouette must be finite when 2 <= nonempty_clusters < n_fit.",
+                )
+        elif km_json.kmeans_silhouette is not None:
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "K-Means Silhouette must be null unless 2 <= nonempty_clusters < n_fit.",
+            )
+
+        if km_status == "completed":
+            if km_json.kmeans_stability_hungarian is not None:
+                if km_diag is not None:
+                    raise ReportExportError(
+                        "public_table_schema_violation",
+                        "Completed K-Means with finite stability must keep diagnostic_code null.",
+                    )
+            else:
+                exp_km_stab_diag = (
+                    "stability_insufficient_distinct_seeds"
+                    if len(distinct_stab_seeds) < 2
+                    else "stability_insufficient_valid_seeds"
+                )
+                if km_diag != exp_km_stab_diag:
+                    raise ReportExportError(
+                        "public_table_schema_violation",
+                        "Completed K-Means with null stability requires matching stability diagnostic_code.",
+                    )
+        else:
+            if km_diag not in {
+                "insufficient_distinct_vectors",
+                "kmeans_empty_cluster",
+                "kmeans_empty_topic_keywords",
+            }:
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "Degenerate K-Means requires a valid K-Means degeneracy diagnostic_code.",
+                )
+            if km_json.kmeans_stability_hungarian is not None or not has_km_degen_warn:
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "Degenerate K-Means requires null stability and 'kmeans_degenerate_cluster_detected' warning.",
+                )
+            if km_diag == "kmeans_empty_cluster" and nonempty_km >= k_val:
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "Diagnostic 'kmeans_empty_cluster' requires at least one empty K-Means cluster.",
+                )
+        fitted_topic_sizes[("kmeans", k_val)] = km_sizes
+
+        # Kiểm định NMF cho K đã đánh giá
+        nmf_rows = grouped_sel[("nmf", k_val)]
+        nmf_statuses = {str(r["status"]) for r in nmf_rows}
+        if len(nmf_statuses) != 1:
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "NMF rows for a single K must share an identical status.",
+            )
+        nmf_status = next(iter(nmf_statuses))
+        nmf_diags = {
+            None if _is_null_scalar(r["diagnostic_code"]) else str(r["diagnostic_code"])
+            for r in nmf_rows
+        }
+        if len(nmf_diags) != 1:
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "NMF rows for a single K must share an identical diagnostic_code.",
+            )
+        nmf_diag = next(iter(nmf_diags))
+
+        if nmf_status == "skipped":
+            if (
+                len(nmf_rows) != 1
+                or nmf_diag != "nmf_nndsvda_k_gt_n_features"
+                or km_json.nmf_reconstruction_error is not None
+                or km_json.nmf_stability_hungarian is not None
+            ):
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "Skipped NMF on evaluated K requires diagnostic 'nmf_nndsvda_k_gt_n_features' and null JSON NMF metrics.",
+                )
+            _assert_all_null(
+                nmf_rows[0],
+                (
+                    "topic_no",
+                    "topic_size",
+                    "unassigned_count",
+                    "metric_value",
+                    "stability_hungarian",
+                ),
+            )
+            nmf_skipped_feature_ks.append(k_val)
+        else:
+            if (
+                nmf_status not in {"completed", "completed_with_caution"}
+                or len(nmf_rows) != k_val
+                or km_json.nmf_reconstruction_error is None
+            ):
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "Fitted NMF must emit K topic rows and a non-null reconstruction error.",
+                )
+            fitted_status_by_mk[("nmf", k_val)] = nmf_status
+            fitted_diag_by_mk[("nmf", k_val)] = nmf_diag
+            nmf_sizes: dict[int, int] = {}
+            nmf_unass_set: set[int] = set()
+            for exp_tno, r_item in enumerate(nmf_rows, start=1):
+                tno = _require_non_null_int(r_item["topic_no"], non_negative=True)
+                tsz = _require_non_null_int(r_item["topic_size"], non_negative=True)
+                unass = _require_non_null_int(
+                    r_item["unassigned_count"], non_negative=True
+                )
+                if tno != exp_tno:
+                    raise ReportExportError(
+                        "public_table_schema_violation",
+                        "NMF topic_no must be sequential 1..K.",
+                    )
+                _compare_optional_metric_float(
+                    _as_optional_float(r_item["metric_value"]),
+                    km_json.nmf_reconstruction_error,
+                    label="nmf.metric_value",
+                    min_bound=0.0,
+                )
+                _compare_optional_metric_float(
+                    _as_optional_float(r_item["stability_hungarian"]),
+                    km_json.nmf_stability_hungarian,
+                    label="nmf.stability_hungarian",
+                    min_bound=0.0,
+                    max_bound=1.0,
+                )
+                nmf_sizes[tno] = tsz
+                nmf_unass_set.add(unass)
+
+            if len(nmf_unass_set) != 1:
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "NMF unassigned_count must be identical across all K rows.",
+                )
+            nmf_unass = next(iter(nmf_unass_set))
+            if sum(nmf_sizes.values()) + nmf_unass != common_n_fit:
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "Sum of NMF topic_size plus unassigned_count must equal n_fit.",
+                )
+            if (
+                nmf_unass > 0 or any(sz == 0 for sz in nmf_sizes.values())
+            ) and nmf_status != "completed_with_caution":
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "NMF with unassigned documents or empty argmax topics must report status='completed_with_caution'.",
+                )
+
+            if nmf_status == "completed":
+                if km_json.nmf_stability_hungarian is not None:
+                    if nmf_diag is not None:
+                        raise ReportExportError(
+                            "public_table_schema_violation",
+                            "Completed NMF with finite stability must keep diagnostic_code null.",
+                        )
+                else:
+                    exp_nmf_stab_diag = (
+                        "stability_insufficient_distinct_seeds"
+                        if len(distinct_stab_seeds) < 2
+                        else "stability_insufficient_valid_seeds"
+                    )
+                    if nmf_diag != exp_nmf_stab_diag:
+                        raise ReportExportError(
+                            "public_table_schema_violation",
+                            "Completed NMF with null stability requires matching stability diagnostic_code.",
+                        )
+            else:
+                if nmf_diag not in {
+                    "nmf_convergence_warning",
+                    "nmf_stability_nonconvergence",
+                    "nmf_zero_weight_unassigned",
+                    "nmf_empty_argmax_topic",
+                    "nmf_empty_topic_keywords",
+                }:
+                    raise ReportExportError(
+                        "public_table_schema_violation",
+                        "NMF completed_with_caution requires a valid NMF caution diagnostic_code.",
+                    )
+                if (
+                    nmf_diag
+                    in {
+                        "nmf_convergence_warning",
+                        "nmf_stability_nonconvergence",
+                    }
+                    and "nmf_convergence_warning_detected" not in warnings_set
+                ):
+                    raise ReportExportError(
+                        "public_table_schema_violation",
+                        "NMF convergence diagnostic requires 'nmf_convergence_warning_detected' warning.",
+                    )
+                if (
+                    nmf_diag == "nmf_stability_nonconvergence"
+                    and km_json.nmf_stability_hungarian is not None
+                ):
+                    raise ReportExportError(
+                        "public_table_schema_violation",
+                        "NMF stability must be null when diagnostic_code is 'nmf_stability_nonconvergence'.",
+                    )
+                if (
+                    nmf_diag == "nmf_convergence_warning"
+                    and int(safe_cfg.seed) in distinct_stab_seeds
+                    and km_json.nmf_stability_hungarian is not None
+                ):
+                    raise ReportExportError(
+                        "public_table_schema_violation",
+                        "NMF stability must be null when non-converged primary seed belongs to stability_seeds.",
+                    )
+                if nmf_diag == "nmf_zero_weight_unassigned" and nmf_unass == 0:
+                    raise ReportExportError(
+                        "public_table_schema_violation",
+                        "Diagnostic 'nmf_zero_weight_unassigned' requires unassigned_count > 0.",
+                    )
+                if nmf_diag == "nmf_empty_argmax_topic" and all(
+                    sz > 0 for sz in nmf_sizes.values()
+                ):
+                    raise ReportExportError(
+                        "public_table_schema_violation",
+                        "Diagnostic 'nmf_empty_argmax_topic' requires at least one topic with topic_size=0.",
+                    )
+                if (
+                    nmf_diag == "nmf_empty_topic_keywords"
+                    and km_json.nmf_stability_hungarian is not None
+                ):
+                    raise ReportExportError(
+                        "public_table_schema_violation",
+                        "Diagnostic 'nmf_empty_topic_keywords' requires null nmf_stability_hungarian.",
+                    )
+            fitted_topic_sizes[("nmf", k_val)] = nmf_sizes
+
+    # 2. Đối soát bảng topic_top_keywords.csv
+    kw_df = raw_tables_by_cf["topic_top_keywords.csv"]
+    kw_rows = kw_df.to_dict(orient="records")
+    top_k_limit = int(safe_cfg.top_k_keywords)
+    max_allowed_term_no = (
+        min(max_features_cap, min(nmf_skipped_feature_ks) - 1)
+        if nmf_skipped_feature_ks
+        else max_features_cap
+    )
+    kw_by_mkt: dict[tuple[str, int, int], list[Mapping[str, Any]]] = {}
+
+    for row in kw_rows:
+        m_name = str(row["model"])
+        k_val = _require_non_null_int(row["k"], non_negative=True)
+        tno = _require_non_null_int(row["topic_no"], non_negative=True)
+        if (m_name, k_val) not in fitted_topic_sizes or not (1 <= tno <= k_val):
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "topic_top_keywords.csv references a skipped or invalid (model, k, topic_no).",
+            )
+        kw_by_mkt.setdefault((m_name, k_val, tno), []).append(row)
+
+    for (m_name, k_val), size_map in fitted_topic_sizes.items():
+        m_status = fitted_status_by_mk[(m_name, k_val)]
+        m_diag = fitted_diag_by_mk[(m_name, k_val)]
+        empty_kw_topics = 0
+        for tno, tsz in size_map.items():
+            t_rows = kw_by_mkt.get((m_name, k_val, tno), [])
+            if not t_rows:
+                empty_kw_topics += 1
+            if m_name == "kmeans" and tsz == 0 and t_rows:
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "Empty K-Means cluster cannot emit phantom centroid keywords.",
+                )
+            if m_status == "completed" and not t_rows:
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "Completed topic model requires at least one positive keyword per topic.",
+                )
+            if len(t_rows) > top_k_limit:
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "topic_top_keywords.csv exceeded configured top_k_keywords.",
+                )
+
+            seen_terms: set[int] = set()
+            prev_weight: float | None = None
+            prev_term_no: int | None = None
+            for exp_rank, r_kw in enumerate(t_rows, start=1):
+                rk = _require_non_null_int(r_kw["rank"], non_negative=True)
+                term_no = _require_non_null_int(r_kw["term_no"], non_negative=True)
+                w_val = _as_optional_float(r_kw["weight"])
+                if (
+                    rk != exp_rank
+                    or term_no < 1
+                    or term_no > max_allowed_term_no
+                    or term_no in seen_terms
+                    or w_val is None
+                    or not math.isfinite(w_val)
+                    or w_val <= 0.0
+                ):
+                    raise ReportExportError(
+                        "public_table_schema_violation",
+                        "topic_top_keywords.csv rank, term_no bounds, or positive weight violated contract.",
+                    )
+                seen_terms.add(term_no)
+                if prev_weight is not None and prev_term_no is not None:
+                    if w_val > prev_weight + _STEP08_ABS_TOL:
+                        raise ReportExportError(
+                            "public_table_schema_violation",
+                            "topic_top_keywords.csv weights must be sorted in descending order.",
+                        )
+                    if w_val == prev_weight and term_no <= prev_term_no:
+                        raise ReportExportError(
+                            "public_table_schema_violation",
+                            "Tied keyword weights must break ties by ascending NFC term_no.",
+                        )
+                prev_weight = w_val
+                prev_term_no = term_no
+
+        if (
+            m_name == "kmeans"
+            and m_diag == "kmeans_empty_topic_keywords"
+            and empty_kw_topics == 0
+        ):
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "Diagnostic 'kmeans_empty_topic_keywords' requires at least one K-Means topic with zero keywords.",
+            )
+        if m_name == "nmf":
+            if empty_kw_topics > 0 and (
+                m_status != "completed_with_caution"
+                or k_metrics_by_k[k_val].nmf_stability_hungarian is not None
+            ):
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "NMF topic with zero keywords requires status='completed_with_caution' and null stability.",
+                )
+            if m_diag == "nmf_empty_topic_keywords" and empty_kw_topics == 0:
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "Diagnostic 'nmf_empty_topic_keywords' requires at least one NMF topic with zero keywords.",
+                )
+
+
+def _validate_step08_manual_review_semantics(
+    validated_summary: EdaSummaryReport,
+    raw_tables_by_cf: Mapping[str, pd.DataFrame],
+    raw_review_tables_by_cf: Mapping[str, pd.DataFrame],
+) -> None:
+    """Kiểm định bảng `manual_review/topic_representatives.csv` và đối chiếu khớp 1-1 với bảng công khai."""
+    td_res = validated_summary.topic_discovery
+    safe_cfg = validated_summary.safe_config
+    has_manual = _STEP08_MANUAL_REVIEW_FILENAME in raw_review_tables_by_cf
+
+    if td_res is None:
+        if has_manual:
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "topic_representatives.csv cannot be emitted without TopicDiscoveryResult.",
+            )
+        return
+
+    if (
+        safe_cfg.export_manual_review_bundles
+        and td_res.k_values_evaluated
+        and not has_manual
+    ):
+        raise ReportExportError(
+            "public_table_schema_violation",
+            "Completed topic_discovery with evaluated K requires topic_representatives.csv when export_manual_review_bundles=True.",
+        )
+
+    if not has_manual:
+        return
+
+    if not safe_cfg.export_manual_review_bundles:
+        raise ReportExportError(
+            "public_table_schema_violation",
+            "topic_representatives.csv cannot be emitted when export_manual_review_bundles=False.",
+        )
+
+    df = raw_review_tables_by_cf[_STEP08_MANUAL_REVIEW_FILENAME]
+    if tuple(df.columns) != _STEP08_MANUAL_REVIEW_COLUMNS:
+        raise ReportExportError(
+            "public_table_schema_violation",
+            "topic_representatives.csv columns must match exact 13-column Step 08 contract.",
+        )
+    rows = df.to_dict(orient="records")
+    if not rows:
+        raise ReportExportError(
+            "public_table_schema_violation",
+            "topic_representatives.csv must not be emitted as an empty manual review table.",
+        )
+
+    eval_k_set = {int(k) for k in td_res.k_values_evaluated}
+    if not eval_k_set:
+        raise ReportExportError(
+            "public_table_schema_violation",
+            "topic_representatives.csv must not contain rows when no K was evaluated.",
+        )
+
+    total_n = int(validated_summary.input_fingerprints.phase02_total_records)
+    top_k_limit = int(safe_cfg.top_k_keywords)
+    rep_quota = int(safe_cfg.representatives_per_cluster)
+    ngram_range = (
+        int(safe_cfg.tfidf_ngram_range[0]),
+        int(safe_cfg.tfidf_ngram_range[1]),
+    )
+    k_metrics_by_k = {int(m.k): m for m in td_res.k_metrics}
+    nmf_skipped_ks_json = [
+        int(m.k) for m in td_res.k_metrics if m.nmf_reconstruction_error is None
+    ]
+    max_allowed_term_no = (
+        min(int(safe_cfg.tfidf_max_features), min(nmf_skipped_ks_json) - 1)
+        if nmf_skipped_ks_json
+        else int(safe_cfg.tfidf_max_features)
+    )
+    excerpt_cap = min(
+        int(safe_cfg.max_manual_review_excerpt_chars),
+        _STEP08_EXCERPT_MAX_CHARS_CAP,
+    )
+
+    fitted_sizes_lookup: dict[tuple[str, int, int], int] = {}
+    fitted_mk_set: set[tuple[str, int]] = set()
+    has_sel_csv = "topic_model_selection.csv" in raw_tables_by_cf
+    if has_sel_csv:
+        for s_row in raw_tables_by_cf["topic_model_selection.csv"].to_dict(
+            orient="records"
+        ):
+            if str(s_row["status"]) != "skipped":
+                mk_pair = (str(s_row["model"]), _require_non_null_int(s_row["k"]))
+                tno_s = _require_non_null_int(s_row["topic_no"])
+                tsz_s = _require_non_null_int(s_row["topic_size"])
+                fitted_mk_set.add(mk_pair)
+                fitted_sizes_lookup[(*mk_pair, tno_s)] = tsz_s
+
+    keyword_rows: list[Mapping[str, Any]] = []
+    rep_rows: list[Mapping[str, Any]] = []
+    for row in rows:
+        rk = row["row_kind"]
+        if rk == "keyword":
+            keyword_rows.append(row)
+        elif rk == "representative":
+            rep_rows.append(row)
+        else:
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "topic_representatives.csv row_kind must be 'keyword' or 'representative'.",
+            )
+
+    # 1. Kiểm định dòng row_kind == 'keyword' & ánh xạ toàn cục 1-1 term_no <-> keyword
+    term_no_to_kw: dict[int, str] = {}
+    kw_to_term_no: dict[str, int] = {}
+    man_kw_by_mkt: dict[tuple[str, int, int], list[tuple[int, int, str, float]]] = {}
+
+    for row in keyword_rows:
+        for null_num_col in ("sample_rank", "row_no", "distance_or_score"):
+            if not _is_null_scalar(row[null_num_col]):
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    f"Keyword row in topic_representatives.csv must keep {null_num_col} null.",
+                )
+        for null_str_col in ("variant", "excerpt"):
+            if not _is_blank_or_null_review_cell(row[null_str_col]):
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    f"Keyword row in topic_representatives.csv must keep {null_str_col} blank.",
+                )
+
+        m_name = str(row["model"])
+        k_val = _require_non_null_int(row["k"], non_negative=True)
+        tno = _require_non_null_int(row["topic_no"], non_negative=True)
+        kw_rank = _require_non_null_int(row["keyword_rank"], non_negative=True)
+        term_no = _require_non_null_int(row["term_no"], non_negative=True)
+        w_val = _as_optional_float(row["weight"])
+        kw_str = row["keyword"]
+
+        if (
+            m_name not in _CANONICAL_TOPIC_MODELS
+            or k_val not in eval_k_set
+            or not (1 <= tno <= k_val)
+            or (has_sel_csv and (m_name, k_val) not in fitted_mk_set)
+            or (
+                m_name == "nmf"
+                and k_metrics_by_k[k_val].nmf_reconstruction_error is None
+            )
+            or term_no < 1
+            or term_no > max_allowed_term_no
+            or w_val is None
+            or not math.isfinite(w_val)
+            or w_val <= 0.0
+            or not _is_valid_step08_keyword(kw_str, ngram_range=ngram_range)
+        ):
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "Invalid keyword row fields, term_no bounds, or vectorizer token grammar in topic_representatives.csv.",
+            )
+
+        if term_no in term_no_to_kw and term_no_to_kw[term_no] != kw_str:
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "Inconsistent term_no -> keyword mapping in topic_representatives.csv.",
+            )
+        if kw_str in kw_to_term_no and kw_to_term_no[kw_str] != term_no:
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "Inconsistent keyword -> term_no mapping in topic_representatives.csv.",
+            )
+        term_no_to_kw[term_no] = kw_str
+        kw_to_term_no[kw_str] = term_no
+        man_kw_by_mkt.setdefault((m_name, k_val, tno), []).append(
+            (kw_rank, term_no, kw_str, w_val)
+        )
+
+    ordered_term_pairs = sorted(term_no_to_kw.items(), key=lambda item: item[0])
+    for left_pair, right_pair in itertools.pairwise(ordered_term_pairs):
+        if left_pair[1] >= right_pair[1]:
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "term_no order disagrees with NFC lexicographical vocabulary order.",
+            )
+
+    for entries in man_kw_by_mkt.values():
+        if len(entries) > top_k_limit:
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "Manual keyword count exceeded top_k_keywords.",
+            )
+        prev_w: float | None = None
+        prev_kw: str | None = None
+        for exp_rk, (rk, _tno, kw_s, w_v) in enumerate(entries, start=1):
+            if rk != exp_rk:
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "Manual keyword_rank must be sequential 1..m.",
+                )
+            if prev_w is not None and prev_kw is not None:
+                if w_v > prev_w + _STEP08_ABS_TOL:
+                    raise ReportExportError(
+                        "public_table_schema_violation",
+                        "Manual keyword weights must be sorted descending.",
+                    )
+                if w_v == prev_w and kw_s <= prev_kw:
+                    raise ReportExportError(
+                        "public_table_schema_violation",
+                        "Manual tied keywords must break ties by ascending NFC keyword.",
+                    )
+            prev_w = w_v
+            prev_kw = kw_s
+
+    if "topic_top_keywords.csv" in raw_tables_by_cf:
+        pub_kw_rows = raw_tables_by_cf["topic_top_keywords.csv"].to_dict(
+            orient="records"
+        )
+        if len(pub_kw_rows) != len(keyword_rows):
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "Keyword row count in topic_representatives.csv disagrees with topic_top_keywords.csv.",
+            )
+        pub_tuples = [
+            (
+                str(r["model"]),
+                _require_non_null_int(r["k"]),
+                _require_non_null_int(r["topic_no"]),
+                _require_non_null_int(r["rank"]),
+                _require_non_null_int(r["term_no"]),
+                float(_as_optional_float(r["weight"]) or 0.0),
+            )
+            for r in pub_kw_rows
+        ]
+        man_tuples = [
+            (
+                str(r["model"]),
+                _require_non_null_int(r["k"]),
+                _require_non_null_int(r["topic_no"]),
+                _require_non_null_int(r["keyword_rank"]),
+                _require_non_null_int(r["term_no"]),
+                float(_as_optional_float(r["weight"]) or 0.0),
+            )
+            for r in keyword_rows
+        ]
+        for pub_t, man_t in zip(pub_tuples, man_tuples, strict=True):
+            if pub_t[:5] != man_t[:5] or not math.isclose(
+                pub_t[5],
+                man_t[5],
+                rel_tol=_STEP08_REL_TOL,
+                abs_tol=_STEP08_ABS_TOL,
+            ):
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "topic_top_keywords.csv disagrees with manual_review keyword rows on key, term_no, or weight.",
+                )
+
+    # 2. Kiểm định dòng row_kind == 'representative'
+    reps_by_mkt: dict[tuple[str, int, int], list[tuple[int, int, float]]] = {}
+    seen_rows_by_mk: dict[tuple[str, int], set[int]] = {}
+
+    for row in rep_rows:
+        for null_num_col in ("keyword_rank", "term_no", "weight"):
+            if not _is_null_scalar(row[null_num_col]):
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    f"Representative row in topic_representatives.csv must keep {null_num_col} null.",
+                )
+        if not _is_blank_or_null_review_cell(row["keyword"]):
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "Representative row in topic_representatives.csv must keep keyword blank.",
+            )
+
+        m_name = str(row["model"])
+        k_val = _require_non_null_int(row["k"], non_negative=True)
+        tno = _require_non_null_int(row["topic_no"], non_negative=True)
+        s_rank = _require_non_null_int(row["sample_rank"], non_negative=True)
+        r_no = _require_non_null_int(row["row_no"], non_negative=True)
+        variant = row["variant"]
+        score_val = _as_optional_float(row["distance_or_score"])
+        excerpt = row["excerpt"]
+
+        if (
+            m_name not in _CANONICAL_TOPIC_MODELS
+            or k_val not in eval_k_set
+            or not (1 <= tno <= k_val)
+            or (has_sel_csv and (m_name, k_val) not in fitted_mk_set)
+            or (
+                m_name == "nmf"
+                and k_metrics_by_k[k_val].nmf_reconstruction_error is None
+            )
+            or r_no < 1
+            or r_no > total_n
+            or variant not in ("original", "edited")
+            or score_val is None
+            or not math.isfinite(score_val)
+            or (m_name == "kmeans" and score_val < 0.0)
+            or (m_name == "nmf" and score_val <= 0.0)
+        ):
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "Invalid representative row fields, row_no bounds, or score sign in topic_representatives.csv.",
+            )
+
+        if not _is_valid_step08_excerpt(excerpt, excerpt_cap=excerpt_cap):
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "Invalid, over-length, un-truncated, formula-prefixed, or control-contaminated excerpt in topic_representatives.csv.",
+            )
+
+        mk_seen = seen_rows_by_mk.setdefault((m_name, k_val), set())
+        if r_no in mk_seen:
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "Duplicate representative row_no across topics for the same (model, k).",
+            )
+        mk_seen.add(r_no)
+        reps_by_mkt.setdefault((m_name, k_val, tno), []).append(
+            (s_rank, r_no, score_val)
+        )
+
+    for (m_name, k_val, tno), entries in reps_by_mkt.items():
+        if len(entries) > rep_quota:
+            raise ReportExportError(
+                "public_table_schema_violation",
+                "Representative sample count exceeded representatives_per_cluster.",
+            )
+        prev_sc: float | None = None
+        prev_rn: int | None = None
+        for exp_sr, (sr, rn, sc) in enumerate(entries, start=1):
+            if sr != exp_sr:
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "Representative sample_rank must be sequential 1..q.",
+                )
+            if prev_sc is not None and prev_rn is not None:
+                if m_name == "kmeans":
+                    if sc < prev_sc - _STEP08_ABS_TOL:
+                        raise ReportExportError(
+                            "public_table_schema_violation",
+                            "K-Means representatives must be ordered by non-decreasing centroid distance.",
+                        )
+                else:
+                    if sc > prev_sc + _STEP08_ABS_TOL:
+                        raise ReportExportError(
+                            "public_table_schema_violation",
+                            "NMF representatives must be ordered by non-increasing component weight.",
+                        )
+                if sc == prev_sc and rn <= prev_rn:
+                    raise ReportExportError(
+                        "public_table_schema_violation",
+                        "Tied representatives must break ties by ascending row_no.",
+                    )
+            prev_sc = sc
+            prev_rn = rn
+
+    if has_sel_csv:
+        for (m_name, k_val, tno), tsz in fitted_sizes_lookup.items():
+            actual_rep_cnt = len(reps_by_mkt.get((m_name, k_val, tno), ()))
+            expected_rep_cnt = min(rep_quota, tsz)
+            if actual_rep_cnt != expected_rep_cnt:
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "Representative count in topic_representatives.csv disagrees with min(quota, topic_size).",
+                )
+    else:
+        # Chế độ manual-only (không có bảng công khai): chỉ kiểm tra các bất biến suy ra chắc chắn từ JSON.
+        for k_val in sorted(eval_k_set):
+            km_json = k_metrics_by_k[k_val]
+            km_min_rep = min(rep_quota, int(km_json.min_cluster_size))
+            km_max_rep = min(rep_quota, int(km_json.max_cluster_size))
+            km_rep_counts: list[int] = []
+            for tno in range(1, k_val + 1):
+                cnt = len(reps_by_mkt.get(("kmeans", k_val, tno), ()))
+                kw_cnt = len(man_kw_by_mkt.get(("kmeans", k_val, tno), ()))
+                if cnt < km_min_rep or cnt > km_max_rep:
+                    raise ReportExportError(
+                        "public_table_schema_violation",
+                        "Manual-only K-Means representative count violates bounds deduced from TopicKMetrics.",
+                    )
+                if cnt > 0 and kw_cnt == 0:
+                    raise ReportExportError(
+                        "public_table_schema_violation",
+                        "Manual-only non-empty K-Means topic requires at least one positive keyword.",
+                    )
+                if cnt == 0 and kw_cnt > 0:
+                    raise ReportExportError(
+                        "public_table_schema_violation",
+                        "Manual-only empty K-Means cluster cannot emit phantom centroid keywords.",
+                    )
+                km_rep_counts.append(cnt)
+            if min(km_rep_counts) != km_min_rep or max(km_rep_counts) != km_max_rep:
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "Manual-only K-Means representative extrema disagree with TopicKMetrics min/max cluster sizes.",
+                )
+            if km_json.kmeans_silhouette is not None and (
+                sum(1 for c in km_rep_counts if c > 0) < 2
+            ):
+                raise ReportExportError(
+                    "public_table_schema_violation",
+                    "Manual-only K-Means with finite Silhouette requires at least two non-empty topics.",
+                )
+
+            # Không suy diễn mọi topic NMF đều có đại diện (vì thành phần NMF có thể size=0),
+            # nhưng nếu NMF có stability hữu hạn thì mọi topic 1..K đều phải có >= 1 từ khóa dương.
+            if (
+                km_json.nmf_reconstruction_error is not None
+                and km_json.nmf_stability_hungarian is not None
+            ):
+                for tno in range(1, k_val + 1):
+                    if not man_kw_by_mkt.get(("nmf", k_val, tno)):
+                        raise ReportExportError(
+                            "public_table_schema_violation",
+                            "Manual-only NMF with finite stability requires at least one keyword per topic.",
+                        )
+
+
 def _sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
@@ -6287,6 +7819,14 @@ def publish_partial_outputs(
     )
     _validate_step07_asr_semantics(validated_summary, raw_tables_by_cf)
     _validate_step07_manual_review_semantics(validated_summary, raw_review_tables_by_cf)
+
+    _validate_required_step08_tables_presence(
+        validated_summary, normalized_tables_by_cf, normalized_review_by_cf
+    )
+    _validate_step08_topic_semantics(validated_summary, raw_tables_by_cf)
+    _validate_step08_manual_review_semantics(
+        validated_summary, raw_tables_by_cf, raw_review_tables_by_cf
+    )
 
     summary_bytes = _serialize_json_bytes(validated_summary.model_dump(mode="json"))
     staged_payloads.append(
