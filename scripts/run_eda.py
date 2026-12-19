@@ -74,6 +74,11 @@ class _SanitizedArgumentParser(argparse.ArgumentParser):
                 "(--topic-stopwords-file / --topic-templates-file) chỉ được truyền tối đa một lần.",
                 file=sys.stderr,
             )
+        elif self._last_error_code == "duplicate_from_artifacts_flag":
+            print(
+                "Lỗi CLI [duplicate_from_artifacts_flag]: cờ --from-artifacts chỉ được truyền tối đa một lần.",
+                file=sys.stderr,
+            )
         else:
             print(
                 "Lỗi CLI [invalid_cli_arguments]: cú pháp, cờ hoặc tham số dòng lệnh không hợp lệ.",
@@ -118,20 +123,37 @@ class _SingleUseTopicResourceAction(argparse.Action):
         setattr(namespace, self.dest, values)
 
 
+class _SingleUseFromArtifactsAction(argparse.Action):
+    """Action cho `--from-artifacts`: chỉ chấp nhận tối đa 1 lần trong một lệnh CLI."""
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: Any,
+        option_string: str | None = None,
+    ) -> None:
+        if getattr(namespace, self.dest, None) is not None:
+            if isinstance(parser, _SanitizedArgumentParser):
+                parser._last_error_code = "duplicate_from_artifacts_flag"
+            parser.error("duplicate_from_artifacts_flag")
+        setattr(namespace, self.dest, values)
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Khởi tạo bộ phân tích tham số CLI cho Phase 03 (tắt viết tắt cờ bất định)."""
     parser = _SanitizedArgumentParser(
         description=(
-            "CLI phân tích khám phá dữ liệu Giai đoạn 03 (Step 08: corpus_stats, transcript_stats, token_analysis, audio_stats, dedup_audit, asr_analysis, topic_discovery) — VOV-TopicLens. "
-            "Chọn một chế độ: --validate-config, --verify-inputs, --dry-run hoặc thực thi --modules."
+            "CLI phân tích khám phá dữ liệu Giai đoạn 03 (Step 09: 7 module hoạt động + 8 hình + báo cáo + tái sử dụng 4 lớp) — VOV-TopicLens. "
+            "Chọn chế độ: --validate-config, --verify-inputs, --dry-run, --modules (partial), --report-only --from-artifacts, hoặc --config ... (full)."
         ),
         allow_abbrev=False,
     )
     parser.add_argument(
         "--config",
         type=Path,
-        default=DEFAULT_ANALYSIS_CONFIG_PATH,
-        help="Đường dẫn tệp YAML cấu hình gốc (mặc định: configs/analysis.example.yaml).",
+        default=None,
+        help="Đường dẫn tệp YAML cấu hình gốc (mặc định: configs/analysis.example.yaml khi chọn chế độ hợp lệ).",
     )
     parser.add_argument(
         "--local-config",
@@ -178,10 +200,24 @@ def build_parser() -> argparse.ArgumentParser:
         help="Danh sách module phân tích thuộc phạm vi để chạy chế độ partial (chỉ truyền 1 lần; cấm category_audit).",
     )
     parser.add_argument(
+        "--report-only",
+        action="store_true",
+        default=False,
+        help="Dựng lại eda_report.md từ bộ kết quả complete đã xác minh đủ 4 lớp (yêu cầu --from-artifacts).",
+    )
+    parser.add_argument(
+        "--from-artifacts",
+        type=str,
+        action=_SingleUseFromArtifactsAction,
+        default=None,
+        metavar="ARTIFACTS_DIR",
+        help="Thư mục nguồn chứa eda_manifest.json hợp lệ (chỉ dùng cùng --report-only).",
+    )
+    parser.add_argument(
         "--force-overwrite",
         action="store_true",
         default=False,
-        help="Cho phép ghi đè thư mục kết quả partial đã có eda_manifest.json do publisher quản lý.",
+        help="Cho phép thay thế bộ kết quả hợp lệ đã có eda_manifest.json do publisher quản lý (không bỏ qua xác minh).",
     )
     parser.add_argument(
         "--topic-stopwords-file",
@@ -213,8 +249,19 @@ def build_cli_overrides(args: argparse.Namespace) -> dict[str, Any]:
 def main(argv: list[str] | None = None, *, repo_root: Path | None = None) -> int:
     """Điều phối CLI Phase 03 (`0` thành công, `1` lỗi thực thi/dữ liệu, `2` CLI/cấu hình, `130` Ctrl+C)."""
     parser = build_parser()
+    effective_argv = list(sys.argv[1:] if argv is None else argv)
+    if not effective_argv:
+        print(
+            "Lỗi CLI [empty_cli_invocation]: vui lòng truyền ít nhất một cờ chế độ "
+            "(--validate-config, --verify-inputs, --dry-run, --modules, --report-only --from-artifacts) "
+            "hoặc chỉ định tường minh --config <yaml> để chạy full.",
+            file=sys.stderr,
+        )
+        parser.print_usage(sys.stderr)
+        return 2
+
     try:
-        args = parser.parse_args(argv)
+        args = parser.parse_args(effective_argv)
     except SystemExit as exc:
         if exc.code in (None, 0):
             return 0
@@ -230,15 +277,8 @@ def main(argv: list[str] | None = None, *, repo_root: Path | None = None) -> int
         if enabled
     ]
     has_modules = args.modules is not None
-
-    if not read_only_modes and not has_modules:
-        print(
-            "Lỗi CLI: yêu cầu chọn đúng một chế độ trong "
-            "{--validate-config, --verify-inputs, --dry-run} hoặc truyền --modules để chạy partial.",
-            file=sys.stderr,
-        )
-        parser.print_usage(sys.stderr)
-        return 2
+    has_report_only = bool(args.report_only)
+    has_from_artifacts = args.from_artifacts is not None
 
     if len(read_only_modes) > 1:
         print(
@@ -255,20 +295,71 @@ def main(argv: list[str] | None = None, *, repo_root: Path | None = None) -> int
         )
         return 2
 
-    if args.force_overwrite and (read_only_modes or not has_modules):
+    if read_only_modes and (has_report_only or has_from_artifacts):
         print(
-            "Lỗi CLI: --force-overwrite chỉ được dùng cùng chế độ thực thi --modules.",
+            "Lỗi CLI [conflicting_modes]: không thể kết hợp --report-only/--from-artifacts "
+            f"với chế độ chỉ kiểm tra {read_only_modes[0]}.",
             file=sys.stderr,
         )
+        return 2
+
+    if has_report_only and has_modules:
+        print(
+            "Lỗi CLI [conflicting_modes]: không thể kết hợp --report-only với --modules.",
+            file=sys.stderr,
+        )
+        return 2
+
+    if has_report_only and not has_from_artifacts:
+        print(
+            "Lỗi CLI [missing_from_artifacts]: --report-only bắt buộc đi kèm --from-artifacts.",
+            file=sys.stderr,
+        )
+        return 2
+
+    if has_from_artifacts and not has_report_only:
+        print(
+            "Lỗi CLI [unexpected_from_artifacts]: --from-artifacts chỉ hợp lệ khi đi kèm --report-only.",
+            file=sys.stderr,
+        )
+        return 2
+
+    if args.force_overwrite and read_only_modes:
+        print(
+            "Lỗi CLI: --force-overwrite chỉ được dùng cùng chế độ thực thi (full, --modules hoặc --report-only).",
+            file=sys.stderr,
+        )
+        return 2
+
+    has_explicit_config = args.config is not None
+    has_explicit_full_intent = (
+        has_explicit_config
+        or args.local_config is not None
+        or (bool(args.allow_trial_input) and args.output_dir is not None)
+    )
+    if (
+        not read_only_modes
+        and not has_modules
+        and not has_report_only
+        and not has_from_artifacts
+        and not has_explicit_full_intent
+    ):
+        print(
+            "Lỗi CLI [missing_explicit_execution_mode]: cờ bổ trợ không thể tự khởi chạy full; "
+            "hãy truyền tường minh --config <yaml> (hoặc --allow-trial-input --output-dir <dir>) "
+            "hoặc một chế độ (--validate-config, --verify-inputs, --dry-run, --modules, --report-only --from-artifacts).",
+            file=sys.stderr,
+        )
+        parser.print_usage(sys.stderr)
         return 2
 
     has_topic_resources = (
         args.topic_stopwords_file is not None or args.topic_templates_file is not None
     )
-    if has_topic_resources and (read_only_modes or not has_modules):
+    if has_topic_resources and read_only_modes:
         print(
             "Lỗi CLI [topic_resources_without_topic_discovery]: "
-            "--topic-stopwords-file và --topic-templates-file chỉ được dùng cùng --modules topic_discovery.",
+            "--topic-stopwords-file và --topic-templates-file không dùng cho chế độ chỉ kiểm tra.",
             file=sys.stderr,
         )
         return 2
@@ -276,9 +367,12 @@ def main(argv: list[str] | None = None, *, repo_root: Path | None = None) -> int
     effective_root = _REPO_ROOT if repo_root is None else Path(repo_root)
     cli_overrides = build_cli_overrides(args)
 
+    effective_config_path = (
+        args.config if args.config is not None else DEFAULT_ANALYSIS_CONFIG_PATH
+    )
     try:
         config = load_analysis_config(
-            config_path=args.config,
+            config_path=effective_config_path,
             local_config_path=args.local_config,
             cli_overrides=cli_overrides,
             auto_discover_local=False,
@@ -353,7 +447,9 @@ def main(argv: list[str] | None = None, *, repo_root: Path | None = None) -> int
             config,
             modules=args.modules,
             dry_run=bool(args.dry_run),
-            report_only=False,
+            report_only=has_report_only,
+            from_artifacts=args.from_artifacts,
+            output_dir=args.output_dir if has_report_only else None,
             allow_trial_input=bool(args.allow_trial_input),
             force_overwrite=bool(args.force_overwrite),
             repo_root=effective_root,
@@ -391,6 +487,33 @@ def main(argv: list[str] | None = None, *, repo_root: Path | None = None) -> int
             f"planned_modules=[{plan_text}], "
             f"excluded_scope=[{excl_text}], "
             f"output_dir={plan.output_dir}"
+        )
+        return 0
+
+    out_display = (
+        result.output_dir.name
+        if result.output_dir is not None
+        else config.paths.output_dir
+    )
+    if result.mode == "full":
+        print(
+            f"[FULL-RUN] Hoàn tất xuất báo cáo EDA đầy đủ: run_id={result.run_id}, "
+            f"technical_status={result.technical_status.value if result.technical_status else 'none'}, "
+            f"review_status={result.review_status.value if result.review_status else 'none'}, "
+            f"executed={list(result.executed_modules)}, "
+            f"skipped={list(result.skipped_modules)}, "
+            f"figures={len(result.figures)}, "
+            f"output_dir={config.paths.output_dir}"
+        )
+        return 0
+
+    if result.mode == "report_only":
+        print(
+            f"[REPORT-ONLY] Hoàn tất dựng lại báo cáo sau xác minh 4 lớp: run_id={result.run_id}, "
+            f"technical_status={result.technical_status.value if result.technical_status else 'none'}, "
+            f"review_status={result.review_status.value if result.review_status else 'none'}, "
+            f"figures={len(result.figures)}, "
+            f"output_dir={args.output_dir if args.output_dir is not None else out_display}"
         )
         return 0
 

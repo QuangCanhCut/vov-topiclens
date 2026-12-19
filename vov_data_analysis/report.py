@@ -33,11 +33,12 @@ import stat
 import tempfile
 import unicodedata
 import uuid
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from decimal import Decimal
 from fractions import Fraction
+from io import BytesIO
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from types import MappingProxyType
 from typing import Any, Literal
@@ -51,13 +52,16 @@ from vov_data_analysis.schemas import (
     EDA_PIPELINE_VERSION,
     EDA_SCHEMA_VERSION,
     REPO_ROOT,
+    DistributionSummary,
     EdaOutputManifest,
     EdaSummaryReport,
+    InputFingerprints,
     ManifestArtifactItem,
     ModuleExecutionRecord,
     ModuleRunState,
     ReviewStatus,
     RunMetadata,
+    SafeAnalysisConfigSnapshot,
     TechnicalStatus,
     _is_within_directory,
     _same_resolved_path,
@@ -66,15 +70,23 @@ from vov_data_analysis.schemas import (
     validate_gate3_report_evidence,
     validate_safe_revision,
 )
+from vov_data_analysis.visualization import (
+    CANONICAL_FIGURE_FILENAMES,
+    GeneratedFigure,
+    VisualizationError,
+)
 from vov_data_preprocessing.schemas import QualityFlag
 
 SUMMARY_FILENAME = "eda_summary.json"
 RUN_METADATA_FILENAME = "run_metadata.json"
 MANIFEST_FILENAME = "eda_manifest.json"
+REPORT_MARKDOWN_FILENAME = "eda_report.md"
 TABLES_DIRNAME = "tables"
+FIGURES_DIRNAME = "figures"
 MANUAL_REVIEW_DIRNAME = "manual_review"
 OFFICIAL_FULL_REPORT_SUBDIR = "eda_v1"
 EXCLUDED_SCOPE_REASON = "excluded_by_project_scope"
+_PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
 _DRIVE_LETTER_RE = re.compile(r"\A[A-Za-z]:")
 _TABLE_STEM_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9_-]{0,127}\Z")
@@ -99,7 +111,9 @@ _WINDOWS_RESERVED_STEMS = frozenset(
         *(f"lpt{i}" for i in range(1, 10)),
     }
 )
-_RESERVED_SYSTEM_STEMS = frozenset({"eda_summary", "run_metadata", "eda_manifest"})
+_RESERVED_SYSTEM_STEMS = frozenset(
+    {"eda_summary", "run_metadata", "eda_manifest", "eda_report"}
+)
 _SENSITIVE_PUBLIC_COLUMN_NAMES = frozenset(
     {
         "local_key",
@@ -1527,10 +1541,19 @@ def _is_reserved_eda_v1_target(
     return False
 
 
-def validate_partial_output_dir(
-    output_dir: Path | str, *, repo_root: Path | str | None = None
+def _validate_reports_subdir(
+    output_dir: Path | str,
+    *,
+    repo_root: Path | str | None = None,
+    forbid_eda_v1: bool,
+    reserved_error_code: str = "reserved_partial_output_dir",
+    reserved_message: str = (
+        "Partial runs must use a dedicated artifacts/reports/<run_tag>/ directory "
+        "and must not write into artifacts/reports/eda_v1/."
+    ),
+    label: str = "Partial report",
 ) -> Path:
-    """Xác thực thư mục đích cho lượt chạy `partial` thuộc `artifacts/reports/<run_tag>/`."""
+    """Xác thực thư mục an toàn dưới `artifacts/reports/<sub/>`, dùng chung cho partial/full/source."""
     raw_str = str(output_dir)
     if (
         not raw_str
@@ -1639,16 +1662,13 @@ def validate_partial_output_dir(
         ) or _same_resolved_path(resolved_target, expected_reports_root):
             raise ReportExportError(
                 "unsafe_output_dir",
-                "Partial report output directory must resolve to a dedicated subdirectory under artifacts/reports/.",
+                f"{label} output directory must resolve to a dedicated subdirectory under artifacts/reports/.",
             )
 
-        if _is_reserved_eda_v1_target(
+        if forbid_eda_v1 and _is_reserved_eda_v1_target(
             resolved_target, expected_reports_root, raw_posix_parts
         ):
-            raise ReportExportError(
-                "reserved_partial_output_dir",
-                "Partial runs must use a dedicated artifacts/reports/<run_tag>/ directory and must not write into artifacts/reports/eda_v1/.",
-            )
+            raise ReportExportError(reserved_error_code, reserved_message)
 
         if _is_reparse_or_link(resolved_target):
             raise ReportExportError(
@@ -1669,10 +1689,82 @@ def validate_partial_output_dir(
     except OSError:
         raise ReportExportError(
             "unsafe_output_dir",
-            "Failed to validate partial output directory safely due to filesystem error.",
+            f"Failed to validate {label.lower()} output directory safely due to filesystem error.",
         ) from None
 
     return resolved_target
+
+
+def validate_partial_output_dir(
+    output_dir: Path | str, *, repo_root: Path | str | None = None
+) -> Path:
+    """Xác thực thư mục đích cho lượt chạy `partial` thuộc `artifacts/reports/<run_tag>/`."""
+    return _validate_reports_subdir(
+        output_dir,
+        repo_root=repo_root,
+        forbid_eda_v1=True,
+        reserved_error_code="reserved_partial_output_dir",
+        reserved_message=(
+            "Partial runs must use a dedicated artifacts/reports/<run_tag>/ directory "
+            "and must not write into artifacts/reports/eda_v1/."
+        ),
+        label="Partial report",
+    )
+
+
+def validate_full_output_dir(
+    output_dir: Path | str,
+    *,
+    repo_root: Path | str | None = None,
+    is_trial_input: bool = False,
+) -> Path:
+    """Xác thực thư mục đích cho lượt chạy `full` (chặn `eda_v1` khi `is_trial_input=True`)."""
+    return _validate_reports_subdir(
+        output_dir,
+        repo_root=repo_root,
+        forbid_eda_v1=bool(is_trial_input),
+        reserved_error_code="reserved_official_output_dir_for_trial",
+        reserved_message=(
+            "Trial runs (is_trial_input=True) must not write into the official artifacts/reports/eda_v1/ directory."
+        ),
+        label="Full report",
+    )
+
+
+def validate_source_artifacts_dir(
+    source_dir: Path | str, *, repo_root: Path | str | None = None
+) -> Path:
+    """Xác thực thư mục nguồn artifact cho `--report-only` (nằm dưới `artifacts/reports/<sub/>`)."""
+    return _validate_reports_subdir(
+        source_dir,
+        repo_root=repo_root,
+        forbid_eda_v1=False,
+        label="Source artifacts",
+    )
+
+
+def validate_report_only_dirs(
+    source_dir: Path | str,
+    target_dir: Path | str,
+    *,
+    repo_root: Path | str | None = None,
+    is_trial_input: bool = False,
+) -> tuple[Path, Path]:
+    """Xác thực cặp (nguồn, đích) cho `--report-only`, cấm trùng hoặc lồng nhau kể cả alias."""
+    resolved_src = validate_source_artifacts_dir(source_dir, repo_root=repo_root)
+    resolved_dst = validate_full_output_dir(
+        target_dir, repo_root=repo_root, is_trial_input=is_trial_input
+    )
+    if (
+        _same_resolved_path(resolved_src, resolved_dst)
+        or _is_within_directory(resolved_src, resolved_dst)
+        or _is_within_directory(resolved_dst, resolved_src)
+    ):
+        raise ReportExportError(
+            "source_target_overlap",
+            "report_only source and target directories must be disjoint and non-nested.",
+        )
+    return resolved_src, resolved_dst
 
 
 def validate_table_name(
@@ -2674,6 +2766,8 @@ def _validate_partial_report_consistency(
     run_metadata: RunMetadata,
     *,
     forbidden_values: Collection[str] | None = None,
+    expected_technical_status: TechnicalStatus = TechnicalStatus.PARTIAL,
+    allow_preserved_review_status: bool = False,
 ) -> tuple[EdaSummaryReport, RunMetadata]:
     """Kiểm định tính nhất quán chéo của summary, metadata, `seed`, chuẩn UTC và mã chẩn đoán."""
     if not isinstance(summary, EdaSummaryReport) or not isinstance(
@@ -2696,15 +2790,26 @@ def _validate_partial_report_consistency(
             "Summary report or run metadata failed schema validation.",
         ) from None
 
-    if validated_summary.technical_status != TechnicalStatus.PARTIAL:
-        raise ReportExportError(
-            "invalid_partial_status",
-            "Partial publisher requires summary.technical_status='partial'.",
+    if validated_summary.technical_status != expected_technical_status:
+        code = (
+            "invalid_partial_status"
+            if expected_technical_status == TechnicalStatus.PARTIAL
+            else "invalid_full_status"
         )
-    if validated_summary.review_status != ReviewStatus.PENDING_HUMAN_REVIEW:
+        raise ReportExportError(
+            code,
+            f"Publisher requires summary.technical_status='{expected_technical_status.value}'.",
+        )
+    if allow_preserved_review_status:
+        if validated_summary.review_status == ReviewStatus.RERUN_REQUIRED:
+            raise ReportExportError(
+                "invalid_review_status",
+                "Cannot republish artifacts whose review_status is 'rerun_required'.",
+            )
+    elif validated_summary.review_status != ReviewStatus.PENDING_HUMAN_REVIEW:
         raise ReportExportError(
             "invalid_review_status",
-            "Partial publisher requires summary.review_status='pending_human_review'.",
+            "Publisher requires summary.review_status='pending_human_review'.",
         )
     if validated_summary.run_id != validated_meta.run_id:
         raise ReportExportError(
@@ -7912,11 +8017,31 @@ def publish_partial_outputs(
             "Failed while staging partial report artifacts; existing target output was not modified.",
         ) from None
 
-    # Xác thực lại đường dẫn đích tại thời điểm chuyển giao để chặn alias/chuyển hướng muộn.
-    try:
-        revalidated_target = validate_partial_output_dir(
+    _handoff_staging_to_target(
+        staging_dir=staging_dir,
+        resolved_target=resolved_target,
+        initial_state=initial_state,
+        revalidate_target=lambda: validate_partial_output_dir(
             output_dir, repo_root=repo_root
-        )
+        ),
+        force_overwrite=force_overwrite,
+        label="partial report",
+    )
+    return manifest
+
+
+def _handoff_staging_to_target(
+    *,
+    staging_dir: Path,
+    resolved_target: Path,
+    initial_state: _TargetInspectionState,
+    revalidate_target: Callable[[], Path],
+    force_overwrite: bool,
+    label: str = "report",
+) -> None:
+    """Chuyển giao nguyên tử `staging_dir -> resolved_target`, chống TOCTOU và rollback khi lỗi/ngắt."""
+    try:
+        revalidated_target = revalidate_target()
     except ReportExportError:
         _safe_rmtree(staging_dir)
         raise
@@ -7944,11 +8069,11 @@ def publish_partial_outputs(
             _safe_rmtree(staging_dir)
             raise ReportExportError(
                 "atomic_publish_failed",
-                "Failed to publish staged partial report directory into target location.",
+                f"Failed to publish staged {label} directory into target location.",
             ) from None
-        return manifest
+        return
 
-    # Với đích đã tồn tại: di chuyển đích ra backup trước để đóng băng trạng thái, sau đó mới đối chiếu TOCTOU.
+    _ = force_overwrite
     backup_dir = (
         resolved_target.parent / f".{resolved_target.name}.backup.{uuid.uuid4().hex}"
     )
@@ -7972,7 +8097,6 @@ def publish_partial_outputs(
             "Failed to move existing output directory to backup; previous output remains untouched.",
         ) from None
 
-    # Từ điểm này `resolved_target` đã được chuyển sang `backup_dir`.
     moved_staging = False
     try:
         try:
@@ -8013,8 +8137,2585 @@ def publish_partial_outputs(
         )
         raise ReportExportError(
             "atomic_publish_failed",
-            "Failed to publish staged partial report; previous valid output was restored.",
+            f"Failed to publish staged {label}; previous valid output was restored.",
         ) from None
 
     _safe_rmtree(backup_dir)
+
+
+def _validate_stage_and_write_manifest(
+    *,
+    staging_dir: Path,
+    validated_summary: EdaSummaryReport,
+    validated_meta: RunMetadata,
+    resource_fps: Mapping[str, str],
+    artifact_items: Sequence[ManifestArtifactItem],
+) -> EdaOutputManifest:
+    """Kiểm chứng byte & SHA-256 mọi artifact trên staging rồi ghi `eda_manifest.json` sau cùng."""
+    manifest = EdaOutputManifest(
+        eda_schema_version=validated_summary.eda_schema_version,
+        run_id=validated_summary.run_id,
+        technical_status=validated_summary.technical_status,
+        review_status=validated_summary.review_status,
+        input_fingerprints=validated_summary.input_fingerprints,
+        config_snapshot_sha256=validated_meta.config_snapshot_sha256,
+        resource_fingerprints=dict(resource_fps),
+        artifacts=sorted(artifact_items, key=lambda item: item.relative_path),
+    )
+    for item in manifest.artifacts:
+        disk_path = staging_dir / PurePosixPath(item.relative_path)
+        disk_bytes = disk_path.read_bytes()
+        if len(disk_bytes) != item.bytes or _sha256_bytes(disk_bytes) != item.sha256:
+            raise ReportExportError(
+                "atomic_write_verification_failed",
+                "Staged artifact verification failed prior to writing eda_manifest.json.",
+            )
+    manifest_bytes = _serialize_json_bytes(manifest.model_dump(mode="json"))
+    _atomic_write_bytes(staging_dir / MANIFEST_FILENAME, manifest_bytes)
     return manifest
+
+
+# ==============================================================================
+# Step 09: Báo cáo Markdown tiếng Việt, Xuất Full nguyên tử & Kiểm tra 4 lớp
+# ==============================================================================
+
+_CANONICAL_MARKDOWN_LINK_PATH_RE = re.compile(
+    r"\]\(((?:figures|tables)/[A-Za-z0-9._-]+)\)"
+)
+
+_EXPECTED_TABLES_BY_MODULE: Mapping[str, tuple[str, ...]] = MappingProxyType(
+    {
+        "corpus_stats": (
+            "corpus_modality_matrix.csv",
+            "corpus_usability_matrix.csv",
+            "quality_flags.csv",
+            "eligibility.csv",
+        ),
+        "transcript_stats": ("transcript_lengths.csv",),
+        "audio_stats": ("audio_summary.csv", "audio_correlations.csv"),
+        "dedup_audit": (
+            "dedup_multi_clusters.csv",
+            "dedup_intercluster_summary.csv",
+        ),
+        "asr_analysis": (
+            "asr_divergence_summary.csv",
+            "asr_template_patterns.csv",
+        ),
+        "topic_discovery": (
+            "topic_model_selection.csv",
+            "topic_top_keywords.csv",
+        ),
+    }
+)
+
+
+def _fmt_ratio(num: int, den: int) -> str:
+    if den <= 0:
+        return "N/A"
+    return f"{num}/{den} ({100.0 * float(num) / float(den):.1f}%)"
+
+
+def _fmt_pct_opt(val: float | None) -> str:
+    if val is None or not math.isfinite(float(val)):
+        return "N/A"
+    return f"{100.0 * float(val):.2f}%"
+
+
+def _fmt_float_opt(val: float | None, digits: int = 3) -> str:
+    if val is None or not math.isfinite(float(val)):
+        return "N/A"
+    return f"{float(val):.{digits}f}"
+
+
+def _fmt_dist_row(label: str, unit: str, dist: DistributionSummary | None) -> str:
+    if dist is None or dist.count == 0:
+        return f"| {label} | {unit} | 0 | N/A | N/A | N/A | N/A | N/A | N/A | N/A |"
+    return (
+        f"| {label} | {unit} | {dist.count} | {dist.min:.2f} | {dist.p50:.2f} | "
+        f"{dist.mean:.2f} | {dist.p90:.2f} | {dist.p95:.2f} | {dist.p99:.2f} | {dist.max:.2f} |"
+    )
+
+
+def _validate_markdown_public_safety(
+    markdown_text: str,
+    *,
+    forbidden_values: Collection[str] | None = None,
+) -> None:
+    """Chặn dữ liệu nguồn nhạy cảm và đường dẫn máy cá nhân lọt vào `eda_report.md`."""
+    if not isinstance(markdown_text, str) or not markdown_text.strip():
+        raise ReportExportError(
+            "invalid_markdown_report",
+            "Markdown report must be a non-empty UTF-8 string.",
+        )
+    if "\x00" in markdown_text:
+        raise ReportExportError(
+            "invalid_markdown_report",
+            "Markdown report must not contain NUL bytes.",
+        )
+    sanitized_for_path_scan = _CANONICAL_MARKDOWN_LINK_PATH_RE.sub("]()", markdown_text)
+    if _SENSITIVE_PATH_PATTERN.search(sanitized_for_path_scan):
+        raise ReportExportError(
+            "source_data_leak_detected",
+            "Markdown report contained a disallowed machine path or URL pattern.",
+        )
+    forbidden_cf = _normalize_forbidden_values(forbidden_values)
+    if forbidden_cf and _contains_forbidden_source_value(markdown_text, forbidden_cf):
+        raise ReportExportError(
+            "source_data_leak_detected",
+            "Markdown report matched protected source data and was blocked.",
+        )
+
+
+def _validate_png_bytes(data: bytes, rel_path: str) -> None:
+    """Xác minh header PNG và giải mã cơ bản bằng Pillow (nếu có) cho mọi tệp hình."""
+    if len(data) < 24 or not data.startswith(_PNG_SIGNATURE):
+        raise ReportExportError(
+            "artifact_checksum_mismatch",
+            f"Figure artifact {rel_path} is not a valid PNG file.",
+        )
+    try:
+        from PIL import Image
+
+        with Image.open(BytesIO(data)) as img:
+            if img.format != "PNG":
+                raise ReportExportError(
+                    "artifact_checksum_mismatch",
+                    f"Figure artifact {rel_path} decoded format is not PNG.",
+                )
+            img.verify()
+    except ReportExportError:
+        raise
+    except ImportError:
+        return
+    except (OSError, ValueError, SyntaxError, TypeError, RuntimeError):
+        raise ReportExportError(
+            "artifact_checksum_mismatch",
+            f"Figure artifact {rel_path} failed PNG integrity decoding.",
+        ) from None
+
+
+def _expected_public_table_names(summary: EdaSummaryReport) -> set[str]:
+    """Suy ra tập tên CSV công khai bắt buộc dựa trên các module `completed` và `token_analysis`."""
+    expected: set[str] = set()
+    if not summary.safe_config.export_csv_tables:
+        return expected
+
+    exec_by_mod = {rec.module_name: rec for rec in summary.module_executions}
+    for mod_name, table_names in _EXPECTED_TABLES_BY_MODULE.items():
+        rec = exec_by_mod.get(mod_name)
+        if rec is not None and rec.status == ModuleRunState.COMPLETED:
+            expected.update(table_names)
+
+    tok_rec = exec_by_mod.get("token_analysis")
+    ta = summary.token_analysis
+    if (
+        tok_rec is not None
+        and tok_rec.status == ModuleRunState.COMPLETED
+        and ta is not None
+    ):
+        if any(m.status == "completed" for m in ta.models):
+            expected.add("token_lengths.csv")
+            expected.add("token_overflow.csv")
+        if ta.tfidf is not None and ta.tfidf.status == "completed":
+            expected.add("tfidf_ngrams.csv")
+        if ta.qwen3_8b is not None and ta.qwen3_8b.raw_status == "completed":
+            expected.add("qwen_prompt_budget.csv")
+
+    return expected
+
+
+_DEDUP_CODE_COLUMNS: Mapping[str, frozenset[str]] = MappingProxyType(
+    {
+        "dedup_multi_clusters.csv": frozenset(
+            {"duplicate_cluster_id", "duplicate_match_type"}
+        ),
+        "dedup_intercluster_summary.csv": frozenset({"inter_scan_mode"}),
+    }
+)
+
+
+def _read_public_csv_for_verification(raw_data: bytes, csv_name: str) -> pd.DataFrame:
+    """Đọc CSV công khai giữ nguyên mã chuỗi (`000`..`111`, `none`) và không biến `NaN`/`None` chữ thành NA."""
+    canon_spec = get_canonical_public_table_schema(csv_name)
+    dtype_map: dict[str, str] = {}
+    if canon_spec is not None:
+        for col, kind in canon_spec.column_kinds.items():
+            if kind in ("code", "nullable_code"):
+                dtype_map[col] = "object"
+            elif kind == "bool":
+                dtype_map[col] = "boolean"
+            elif kind == "int":
+                dtype_map[col] = "Int64"
+            elif kind == "float":
+                dtype_map[col] = "float64"
+    else:
+        for col in _DEDUP_CODE_COLUMNS.get(csv_name.casefold(), ()):
+            dtype_map[col] = "object"
+    return pd.read_csv(
+        BytesIO(raw_data),
+        dtype=dtype_map or None,
+        keep_default_na=False,
+        na_values=[""],
+        float_precision="round_trip",
+    )
+
+
+def _expected_figure_names(summary: EdaSummaryReport) -> set[str]:
+    """Suy ra tất định tập biểu đồ PNG bắt buộc từ `EdaSummaryReport`."""
+    expected: set[str] = set()
+    exec_by_mod = {rec.module_name: rec for rec in summary.module_executions}
+
+    cs_rec = exec_by_mod.get("corpus_stats")
+    if (
+        cs_rec is not None
+        and cs_rec.status == ModuleRunState.COMPLETED
+        and summary.corpus_stats is not None
+        and summary.corpus_stats.total_records > 0
+    ):
+        expected.add("01_modality_coverage.png")
+        expected.add("02_quality_flags_and_cooccurrence.png")
+
+    ts_rec = exec_by_mod.get("transcript_stats")
+    if (
+        ts_rec is not None
+        and ts_rec.status == ModuleRunState.COMPLETED
+        and summary.transcript_stats is not None
+        and (
+            summary.transcript_stats.original_char_stats is not None
+            or summary.transcript_stats.edited_char_stats is not None
+        )
+    ):
+        expected.add("03_transcript_length_distribution.png")
+
+    tok_rec = exec_by_mod.get("token_analysis")
+    if (
+        tok_rec is not None
+        and tok_rec.status == ModuleRunState.COMPLETED
+        and summary.token_analysis is not None
+        and any(
+            m.model_name in ("phobert_base_v2", "bamibert")
+            and m.is_exact
+            and m.status == "completed"
+            and m.chunk_count_stats is not None
+            and m.chunk_count_stats.count > 0
+            for m in summary.token_analysis.models
+        )
+    ):
+        expected.add("04_token_overflow_comparison.png")
+
+    au_rec = exec_by_mod.get("audio_stats")
+    if (
+        au_rec is not None
+        and au_rec.status == ModuleRunState.COMPLETED
+        and summary.audio_stats is not None
+        and summary.audio_stats.probed_success_count > 0
+    ):
+        expected.add("05_audio_duration_and_correlation.png")
+
+    dd_rec = exec_by_mod.get("dedup_audit")
+    if (
+        dd_rec is not None
+        and dd_rec.status == ModuleRunState.COMPLETED
+        and summary.dedup_audit is not None
+        and summary.input_fingerprints.phase02_total_records > 0
+    ):
+        expected.add("06_dedup_cluster_and_similarity.png")
+
+    asr_rec = exec_by_mod.get("asr_analysis")
+    if (
+        asr_rec is not None
+        and asr_rec.status == ModuleRunState.COMPLETED
+        and summary.asr_analysis is not None
+        and summary.asr_analysis.paired_transcript_count > 0
+    ):
+        expected.add("07_asr_divergence_distribution.png")
+
+    td_rec = exec_by_mod.get("topic_discovery")
+    if (
+        td_rec is not None
+        and td_rec.status == ModuleRunState.COMPLETED
+        and summary.topic_discovery is not None
+        and len(summary.topic_discovery.k_values_evaluated) > 0
+    ):
+        expected.add("08_topic_k_selection_and_sizes.png")
+
+    return expected
+
+
+def infer_figure_skip_reasons_from_summary(
+    summary: EdaSummaryReport,
+) -> dict[str, str]:
+    """Suy ra lý do bỏ qua cụ thể cho các hình không xuất hiện khi dựng lại Markdown `report_only`."""
+    expected = _expected_figure_names(summary)
+    exec_by_mod = {rec.module_name: rec for rec in summary.module_executions}
+    reasons: dict[str, str] = {}
+
+    def _mod_reason(mod_name: str, empty_msg: str) -> str:
+        rec = exec_by_mod.get(mod_name)
+        if rec is None or rec.status != ModuleRunState.COMPLETED:
+            return f"{mod_name} bị bỏ qua ({rec.reason if rec and rec.reason else 'skipped'})"
+        return empty_msg
+
+    if "01_modality_coverage.png" not in expected:
+        reasons["01_modality_coverage.png"] = _mod_reason(
+            "corpus_stats", "total_records = 0"
+        )
+    if "02_quality_flags_and_cooccurrence.png" not in expected:
+        reasons["02_quality_flags_and_cooccurrence.png"] = _mod_reason(
+            "corpus_stats", "total_records = 0"
+        )
+    if "03_transcript_length_distribution.png" not in expected:
+        reasons["03_transcript_length_distribution.png"] = _mod_reason(
+            "transcript_stats", "không có bản ghi transcript khả dụng"
+        )
+    if "04_token_overflow_comparison.png" not in expected:
+        tok_rec = exec_by_mod.get("token_analysis")
+        if tok_rec is None or tok_rec.status != ModuleRunState.COMPLETED:
+            reasons["04_token_overflow_comparison.png"] = _mod_reason(
+                "token_analysis", "không có encoder exact ưu tiên nào hoàn tất"
+            )
+        else:
+            skip_bits = []
+            if summary.token_analysis is not None:
+                for m in summary.token_analysis.models:
+                    if (
+                        m.model_name in ("phobert_base_v2", "bamibert")
+                        and m.status != "completed"
+                    ):
+                        skip_bits.append(
+                            f"{m.model_name}: {m.skip_reason or 'skipped'}"
+                        )
+            reasons["04_token_overflow_comparison.png"] = (
+                "không có encoder exact ưu tiên nào có mẫu hợp lệ C > 0"
+                + (f" ({'; '.join(skip_bits)})" if skip_bits else "")
+            )
+    if "05_audio_duration_and_correlation.png" not in expected:
+        reasons["05_audio_duration_and_correlation.png"] = _mod_reason(
+            "audio_stats", "không có tệp audio nào probe thành công (S = 0)"
+        )
+    if "06_dedup_cluster_and_similarity.png" not in expected:
+        reasons["06_dedup_cluster_and_similarity.png"] = _mod_reason(
+            "dedup_audit", "total_records = 0"
+        )
+    if "07_asr_divergence_distribution.png" not in expected:
+        reasons["07_asr_divergence_distribution.png"] = _mod_reason(
+            "asr_analysis", "không có cặp transcript hợp lệ (P = 0)"
+        )
+    if "08_topic_k_selection_and_sizes.png" not in expected:
+        reasons["08_topic_k_selection_and_sizes.png"] = _mod_reason(
+            "topic_discovery", "không có giá trị K khả thi nào được đánh giá"
+        )
+    return reasons
+
+
+def _expected_manual_review_names(summary: EdaSummaryReport) -> set[str]:
+    """Suy ra tập tệp `manual_review/*.csv` bắt buộc khi `export_manual_review_bundles=True`."""
+    expected: set[str] = set()
+    if not summary.safe_config.export_manual_review_bundles:
+        return expected
+    exec_by_mod = {rec.module_name: rec for rec in summary.module_executions}
+
+    cs_rec = exec_by_mod.get("corpus_stats")
+    if (
+        cs_rec is not None
+        and cs_rec.status == ModuleRunState.COMPLETED
+        and summary.corpus_stats is not None
+        and summary.corpus_stats.unique_anomaly_union_count > 0
+    ):
+        expected.add("quality_anomaly_review.csv")
+
+    dd_rec = exec_by_mod.get("dedup_audit")
+    if (
+        dd_rec is not None
+        and dd_rec.status == ModuleRunState.COMPLETED
+        and summary.dedup_audit is not None
+    ):
+        if summary.dedup_audit.mandatory_review_cluster_count > 0:
+            expected.add("dedup_mandatory_clusters.csv")
+        if (
+            summary.dedup_audit.lower_band_pair_count
+            + summary.dedup_audit.suspected_missed_pair_count
+        ) > 0:
+            expected.add("dedup_intercluster_review.csv")
+
+    asr_rec = exec_by_mod.get("asr_analysis")
+    if (
+        asr_rec is not None
+        and asr_rec.status == ModuleRunState.COMPLETED
+        and summary.asr_analysis is not None
+        and summary.asr_analysis.paired_transcript_count > 0
+    ):
+        expected.add(_STEP07_MANUAL_REVIEW_FILENAME)
+
+    td_rec = exec_by_mod.get("topic_discovery")
+    if (
+        td_rec is not None
+        and td_rec.status == ModuleRunState.COMPLETED
+        and summary.topic_discovery is not None
+        and len(summary.topic_discovery.k_values_evaluated) > 0
+    ):
+        expected.add(_STEP08_MANUAL_REVIEW_FILENAME)
+
+    return expected
+
+
+def _validate_manifest_artifact_completeness(
+    manifest: EdaOutputManifest,
+    summary: EdaSummaryReport,
+    *,
+    require_full_bundle: bool = True,
+) -> None:
+    """Ngăn xóa đồng thời cả tệp trên đĩa lẫn dòng khai báo tương ứng trong `eda_manifest.json`."""
+    by_path = {item.relative_path: item for item in manifest.artifacts}
+    if SUMMARY_FILENAME not in by_path:
+        raise ReportExportError(
+            "incomplete_manifest",
+            "Manifest is missing required eda_summary.json entry.",
+        )
+    if by_path[SUMMARY_FILENAME].kind != "summary" or (
+        by_path[SUMMARY_FILENAME].sensitivity != "public_aggregate"
+    ):
+        raise ReportExportError(
+            "incomplete_manifest",
+            "eda_summary.json has invalid kind or sensitivity in manifest.",
+        )
+    if RUN_METADATA_FILENAME not in by_path:
+        raise ReportExportError(
+            "incomplete_manifest",
+            "Manifest is missing required run_metadata.json entry.",
+        )
+    if by_path[RUN_METADATA_FILENAME].kind != "metadata" or (
+        by_path[RUN_METADATA_FILENAME].sensitivity != "public_aggregate"
+    ):
+        raise ReportExportError(
+            "incomplete_manifest",
+            "run_metadata.json has invalid kind or sensitivity in manifest.",
+        )
+
+    if require_full_bundle and summary.safe_config.export_markdown:
+        if REPORT_MARKDOWN_FILENAME not in by_path:
+            raise ReportExportError(
+                "incomplete_manifest",
+                "Manifest is missing required eda_report.md entry while export_markdown=True.",
+            )
+        if by_path[REPORT_MARKDOWN_FILENAME].kind != "report" or (
+            by_path[REPORT_MARKDOWN_FILENAME].sensitivity != "public_aggregate"
+        ):
+            raise ReportExportError(
+                "incomplete_manifest",
+                "eda_report.md has invalid kind or sensitivity in manifest.",
+            )
+    elif (
+        not summary.safe_config.export_markdown and REPORT_MARKDOWN_FILENAME in by_path
+    ):
+        raise ReportExportError(
+            "incomplete_manifest",
+            "Manifest unexpectedly includes eda_report.md while export_markdown=False.",
+        )
+
+    expected_tables = _expected_public_table_names(summary)
+    present_tables = {
+        PurePosixPath(item.relative_path).name
+        for item in manifest.artifacts
+        if item.kind == "table"
+    }
+    if not summary.safe_config.export_csv_tables and present_tables:
+        raise ReportExportError(
+            "incomplete_manifest",
+            "Manifest includes CSV tables while export_csv_tables=False.",
+        )
+    if summary.safe_config.export_csv_tables:
+        missing_tables = expected_tables - present_tables
+        if missing_tables:
+            raise ReportExportError(
+                "incomplete_manifest",
+                "Manifest is missing one or more required public CSV table entries.",
+            )
+
+    if not summary.safe_config.export_manual_review_bundles and any(
+        item.kind == "manual_review" for item in manifest.artifacts
+    ):
+        raise ReportExportError(
+            "incomplete_manifest",
+            "Manifest includes manual_review bundles while export_manual_review_bundles=False.",
+        )
+
+    if require_full_bundle:
+        expected_figs = _expected_figure_names(summary)
+        present_figs = {
+            PurePosixPath(item.relative_path).name
+            for item in manifest.artifacts
+            if item.kind == "figure"
+        }
+        if present_figs != expected_figs:
+            raise ReportExportError(
+                "incomplete_manifest",
+                "Manifest figure set does not match expected figures derived from EdaSummaryReport.",
+            )
+        if summary.safe_config.export_manual_review_bundles:
+            expected_mr = _expected_manual_review_names(summary)
+            present_mr = {
+                PurePosixPath(item.relative_path).name
+                for item in manifest.artifacts
+                if item.kind == "manual_review"
+            }
+            if not expected_mr.issubset(present_mr):
+                raise ReportExportError(
+                    "incomplete_manifest",
+                    "Manifest is missing one or more required manual_review CSV entries.",
+                )
+
+    for item in manifest.artifacts:
+        if item.kind == "figure":
+            parts = PurePosixPath(item.relative_path).parts
+            if (
+                len(parts) != 2
+                or parts[0] != FIGURES_DIRNAME
+                or parts[1] not in CANONICAL_FIGURE_FILENAMES
+                or item.sensitivity != "public_aggregate"
+            ):
+                raise ReportExportError(
+                    "incomplete_manifest",
+                    "Manifest contains an invalid or unexpected figure artifact entry.",
+                )
+        elif item.kind == "table":
+            parts = PurePosixPath(item.relative_path).parts
+            if (
+                len(parts) != 2
+                or parts[0] != TABLES_DIRNAME
+                or item.sensitivity != "public_aggregate"
+            ):
+                raise ReportExportError(
+                    "incomplete_manifest",
+                    "Manifest contains an invalid table artifact entry.",
+                )
+        elif item.kind == "manual_review":
+            parts = PurePosixPath(item.relative_path).parts
+            if (
+                len(parts) != 2
+                or parts[0] != MANUAL_REVIEW_DIRNAME
+                or item.sensitivity != "local_only_sensitive"
+            ):
+                raise ReportExportError(
+                    "incomplete_manifest",
+                    "Manifest contains an invalid manual_review artifact entry.",
+                )
+
+
+def _validate_full_report_consistency(
+    summary: EdaSummaryReport,
+    run_metadata: RunMetadata,
+    *,
+    forbidden_values: Collection[str] | None = None,
+    allow_preserved_review_status: bool = False,
+) -> tuple[EdaSummaryReport, RunMetadata]:
+    """Kiểm định tính nhất quán đầy đủ cho lượt `full` (`technical_status='complete'`)."""
+    validated_summary, validated_meta = _validate_partial_report_consistency(
+        summary,
+        run_metadata,
+        forbidden_values=forbidden_values,
+        expected_technical_status=TechnicalStatus.COMPLETE,
+        allow_preserved_review_status=allow_preserved_review_status,
+    )
+    active_completed = 0
+    for rec in validated_summary.module_executions:
+        if rec.status in (ModuleRunState.NOT_RUN, ModuleRunState.FAILED):
+            raise ReportExportError(
+                "invalid_full_status",
+                f"Complete report cannot contain module {rec.module_name!r} in status {rec.status.value!r}.",
+            )
+        if (
+            rec.module_name != "category_audit"
+            and rec.status == ModuleRunState.COMPLETED
+        ):
+            active_completed += 1
+        if rec.status == ModuleRunState.SKIPPED and not rec.reason:
+            raise ReportExportError(
+                "invalid_full_status",
+                f"Skipped module {rec.module_name!r} in complete report must include a reason code.",
+            )
+    if active_completed == 0:
+        raise ReportExportError(
+            "invalid_full_status",
+            "Complete report requires at least one completed active analysis module.",
+        )
+    return validated_summary, validated_meta
+
+
+def build_eda_markdown_report(
+    summary: EdaSummaryReport,
+    run_metadata: RunMetadata,
+    *,
+    public_tables: Mapping[str, pd.DataFrame] | None = None,
+    generated_figures: Sequence[GeneratedFigure] = (),
+    figure_skip_reasons: Mapping[str, str] | None = None,
+    available_table_files: Collection[str] | None = None,
+    available_manual_review_files: Collection[str] | None = None,
+    supplementary_notes: Mapping[str, str] | None = None,
+    mode_label: Literal["full", "report_only"] = "full",
+    source_run_id: str | None = None,
+    forbidden_values: Collection[str] | None = None,
+) -> str:
+    """Dựng `eda_report.md` tiếng Việt UTF-8 từ đúng nguồn số liệu tổng hợp an toàn."""
+    skip_map = dict(figure_skip_reasons or {})
+    notes_map = dict(supplementary_notes or {})
+    figs_by_name = {fig.filename: fig for fig in generated_figures}
+    tables_set = {
+        (name if name.endswith(".csv") else f"{name}.csv")
+        for name in (available_table_files or ())
+    }
+    manual_set = {
+        (name if name.endswith(".csv") else f"{name}.csv")
+        for name in (available_manual_review_files or ())
+    }
+    pub_tables_cf: dict[str, pd.DataFrame] = {}
+    if public_tables:
+        for t_name, t_df in public_tables.items():
+            norm_t = t_name if t_name.endswith(".csv") else f"{t_name}.csv"
+            pub_tables_cf[norm_t.casefold()] = t_df
+    exec_by_mod = {rec.module_name: rec for rec in summary.module_executions}
+
+    n_total = summary.input_fingerprints.phase02_total_records
+    n_clusters = (
+        summary.corpus_stats.total_clusters
+        if summary.corpus_stats is not None
+        else (
+            summary.topic_discovery.total_clusters_input
+            if summary.topic_discovery is not None
+            else None
+        )
+    )
+    is_mock_tok = any(
+        w in ("mock_tokenizer_detected", "unverified_tokenizer_backend")
+        for w in summary.warnings
+    )
+
+    def _fig_block(filename: str) -> list[str]:
+        if filename in figs_by_name:
+            fig = figs_by_name[filename]
+            return [
+                f"**Biểu đồ:** [{filename}](figures/{filename}) — {fig.description}",
+                "",
+                f"![{fig.title or filename}](figures/{filename})",
+                "",
+            ]
+        stem = filename.removesuffix(".png")
+        reason = (
+            skip_map.get(filename)
+            or skip_map.get(stem)
+            or "không có đủ dữ liệu hợp lệ hoặc module bị bỏ qua"
+        )
+        return [f"**Biểu đồ `{filename}`:** Bỏ qua — {reason}.", ""]
+
+    def _table_links(names: Sequence[str]) -> str:
+        if not summary.safe_config.export_csv_tables:
+            return "_Không xuất tệp CSV (`export_csv_tables = false`)._"
+        links = [f"[tables/{n}](tables/{n})" for n in names if (n in tables_set)]
+        if not links:
+            return "_Không có bảng CSV công khai tương ứng trong lần chạy này._"
+        return "Bảng CSV công khai: " + ", ".join(links) + "."
+
+    lines: list[str] = []
+    lines.append(
+        "# Báo cáo Phân tích Dữ liệu Khám phá (EDA) — VOV-TopicLens (Phase 03)"
+    )
+    lines.append("")
+
+    # 1. Tóm tắt điều hành & giới hạn
+    lines.append("## 1. Tóm tắt điều hành & Giới hạn diễn giải")
+    lines.append("")
+    if summary.is_trial_input:
+        lines.append(
+            "> **CẢNH BÁO DỮ LIỆU THỬ / TỔNG HỢP (`is_trial_input = true`):** "
+            "Báo cáo này được sinh trên dữ liệu thử nghiệm/synthetic, **không phải** "
+            "kết quả EDA chính thức trên kho phát thanh VOV thật."
+        )
+        lines.append("")
+    if is_mock_tok:
+        lines.append(
+            "> **CẢNH BÁO TOKENIZER MÔ PHỎNG / CHƯA XÁC THỰC:** "
+            "Một hoặc nhiều encoder sử dụng tokenizer/backend chưa xác thực thực tế; "
+            "tỷ lệ tràn token chỉ mang tính kiểm thử kỹ thuật, **Gate 3 vẫn ở trạng thái `pending`**."
+        )
+        lines.append("")
+    if mode_label == "report_only":
+        prov_note = (
+            f" từ bộ kết quả đã xác minh 4 lớp (nguồn `run_id = {source_run_id}`)"
+            if source_run_id
+            else " từ bộ kết quả đã xác minh 4 lớp"
+        )
+        lines.append(
+            f"- Chế độ xuất: **`report_only`** — dựng lại nội dung Markdown{prov_note}; "
+            "không chạy lại 7 module phân tích, không fit lại mô hình, không probe lại audio và không vẽ lại biểu đồ."
+        )
+    else:
+        lines.append(
+            "- Chế độ xuất: **`full`** — điều phối toàn tuyến 7 module hoạt động + "
+            "1 bản ghi tương thích `category_audit` (`skipped`, `excluded_by_project_scope`)."
+        )
+    lines.append(
+        f"- Trạng thái kỹ thuật: **`{summary.technical_status.value}`** | "
+        f"Trạng thái rà soát con người: **`{summary.review_status.value}`**."
+    )
+    lines.append(
+        f"- Quy mô đầu vào Phase 02: **`N = {n_total}`** bản ghi (`record`), "
+        f"**`G = {n_clusters if n_clusters is not None else 'N/A'}`** cụm trùng lặp (`duplicate_cluster_id`)."
+    )
+    lines.append(
+        "- Các ngưỡng heuristic trong báo cáo này đều được đánh dấu **`[PRELIMINARY / EXPERIMENTAL]`** "
+        "và không được diễn giải thành kết luận chính thức hay taxonomy đóng băng (`taxonomy_frozen = false`)."
+    )
+    lines.append(
+        "- Báo cáo không sử dụng lại nhãn cũ `existing_category` (Gate 1: **`N/A — đã loại khỏi phạm vi nghiên cứu`**) "
+        "và không chứa bất kỳ tiêu đề, `local_key`, `record_id`, trích đoạn transcript hay đường dẫn máy nào."
+    )
+    if summary.warnings:
+        lines.append(
+            "- Cảnh báo kỹ thuật ghi nhận: "
+            + ", ".join(f"`{w}`" for w in sorted(set(summary.warnings)))
+            + "."
+        )
+    lines.append("")
+
+    # 2. Định danh lượt chạy & trạng thái 7+1 module
+    lines.append("## 2. Định danh lượt chạy & Trạng thái 7+1 module")
+    lines.append("")
+    lines.append("| Thuộc tính | Giá trị |")
+    lines.append("| --- | --- |")
+    lines.append(f"| `run_id` | `{summary.run_id}` |")
+    lines.append(f"| `technical_status` | `{summary.technical_status.value}` |")
+    lines.append(f"| `review_status` | `{summary.review_status.value}` |")
+    lines.append(f"| `eda_schema_version` | `{summary.eda_schema_version}` |")
+    lines.append(f"| `eda_pipeline_version` | `{run_metadata.eda_pipeline_version}` |")
+    lines.append(f"| `seed` | `{run_metadata.seed}` |")
+    lines.append(f"| `started_at_utc` | `{run_metadata.started_at_utc.isoformat()}` |")
+    lines.append(
+        f"| `completed_at_utc` | `{run_metadata.completed_at_utc.isoformat() if run_metadata.completed_at_utc else 'N/A'}` |"
+    )
+    lines.append(f"| `git_commit` | `{run_metadata.git_commit or 'N/A'}` |")
+    lines.append(
+        f"| `config_snapshot_sha256` | `{run_metadata.config_snapshot_sha256}` |"
+    )
+    lines.append(f"| `is_trial_input` | `{summary.is_trial_input}` |")
+    lines.append("")
+
+    lines.append(
+        "| # | Module | Trạng thái | Thời gian (s) | Lý do / Ghi chú | Số khóa fingerprint |"
+    )
+    lines.append("| --- | --- | --- | --- | --- | --- |")
+    for idx, rec in enumerate(summary.module_executions, start=1):
+        dur_txt = f"{rec.duration_sec:.4f}" if rec.duration_sec is not None else "N/A"
+        reason_txt = f"`{rec.reason}`" if rec.reason else "—"
+        lines.append(
+            f"| {idx} | `{rec.module_name}` | `{rec.status.value}` | {dur_txt} | {reason_txt} | {len(rec.resource_fingerprints)} |"
+        )
+    lines.append("")
+
+    # 3. Toàn vẹn đầu vào & Quy tắc mẫu số
+    fp = summary.input_fingerprints
+    lines.append("## 3. Toàn vẹn đầu vào Phase 02 & Quy tắc mẫu số")
+    lines.append("")
+    lines.append("| Dấu vân tay đầu vào | Giá trị |")
+    lines.append("| --- | --- |")
+    lines.append(f"| `phase02_schema_version` | `{fp.phase02_schema_version}` |")
+    lines.append(f"| `phase02_total_records` | `{fp.phase02_total_records}` |")
+    lines.append(f"| `phase02_from_interim` | `{fp.phase02_from_interim}` |")
+    lines.append(f"| `is_trial_input` | `{fp.is_trial_input}` |")
+    lines.append(f"| `processed_summary_sha256` | `{fp.processed_summary_sha256}` |")
+    lines.append(f"| `processed_records_sha256` | `{fp.processed_records_sha256}` |")
+    lines.append(f"| `interim_meta_sha256` | `{fp.interim_meta_sha256}` |")
+    lines.append("")
+    lines.append(
+        "**Quy tắc mẫu số:** tỷ lệ độ phủ phương thức dùng `N = total_records`; "
+        "tỷ lệ cấp cụm (chủ đề, trùng lặp cụm) dùng `G = total_clusters`; "
+        "chỉ số audio dùng `S = probed_success_count` (thời lượng) và `Pc` (tương quan cùng hàng hợp lệ); "
+        "chỉ số ASR proxy dùng `P = paired_transcript_count`. Mẫu số bằng `0` luôn được ghi **`N/A`** (không thay bằng `0.0`)."
+    )
+    lines.append("")
+
+    # 4. Kết quả 7 module hoạt động
+    lines.append("## 4. Kết quả phân tích chi tiết (7 module hoạt động)")
+    lines.append("")
+
+    # 4.1 Corpus Stats
+    lines.append(
+        "### 4.1. `corpus_stats` — Độ phủ phương thức, Cờ chất lượng & Tính khả dụng"
+    )
+    lines.append("")
+    lines.append(
+        "*Câu hỏi nghiên cứu:* Kho dữ liệu có bao nhiêu bản ghi đủ phương thức (original/edited/audio), mức độ chồng lấp cờ `QualityFlag` và bao nhiêu bản ghi/cụm đủ điều kiện cho từng nhánh phân tích?"
+    )
+    lines.append("")
+    cs_rec = exec_by_mod.get("corpus_stats")
+    if (
+        summary.corpus_stats is None
+        or cs_rec is None
+        or cs_rec.status != ModuleRunState.COMPLETED
+    ):
+        lines.append(
+            f"_Module bị bỏ qua (`{cs_rec.reason if cs_rec else 'unknown'}`)._"
+        )
+        lines.append("")
+    else:
+        cs = summary.corpus_stats
+        lines.append(
+            f"- Tổng bản ghi: **`{cs.total_records}`** | Tổng cụm trùng lặp: **`{cs.total_clusters}`**."
+        )
+        lines.append(
+            f"- Bản ghi có cờ bất thường `too_short_*`: **`{_fmt_ratio(cs.too_short_unique_count, cs.total_records)}`** | "
+            f"`high_non_vn_ratio_*`: **`{_fmt_ratio(cs.high_non_vn_unique_count, cs.total_records)}`** | "
+            f"Hợp duy nhất: **`{_fmt_ratio(cs.unique_anomaly_union_count, cs.total_records)}`**."
+        )
+        lines.append("")
+        lines.append("| Nhánh eligibility | Số lượng |")
+        lines.append("| --- | --- |")
+        for k in sorted(cs.eligibility_counts):
+            lines.append(f"| `{k}` | `{cs.eligibility_counts[k]}` |")
+        lines.append("")
+        lines.append(_table_links(_EXPECTED_TABLES_BY_MODULE["corpus_stats"]))
+        lines.append("")
+        lines.extend(_fig_block("01_modality_coverage.png"))
+        lines.extend(_fig_block("02_quality_flags_and_cooccurrence.png"))
+        lines.append(
+            "*Diễn giải thận trọng:* Các cờ `QualityFlag` **không loại trừ nhau**; tuyệt đối không cộng tỷ lệ từng cờ thành 100%."
+        )
+        lines.append("")
+
+    # 4.2 Transcript Stats
+    lines.append(
+        "### 4.2. `transcript_stats` — Phân bố độ dài ký tự và từ tách khoảng trắng"
+    )
+    lines.append("")
+    lines.append(
+        "*Câu hỏi nghiên cứu:* Phân bố độ dài bản tin `original` và `edited` như thế nào, có phần đuôi dài hay ngoại lệ Tukey cần lưu ý khi chọn chiến lược chunking?"
+    )
+    lines.append("")
+    ts_rec = exec_by_mod.get("transcript_stats")
+    if (
+        summary.transcript_stats is None
+        or ts_rec is None
+        or ts_rec.status != ModuleRunState.COMPLETED
+    ):
+        lines.append(
+            f"_Module bị bỏ qua (`{ts_rec.reason if ts_rec else 'unknown'}`)._"
+        )
+        lines.append("")
+    else:
+        ts = summary.transcript_stats
+        lines.append(
+            f"- Chế độ tách từ thống kê độ dài: **`{ts.word_segmentation_mode}`** | Số bản ghi ngoại lệ Tukey: **`{ts.outlier_record_count}`**."
+        )
+        lines.append("")
+        lines.append(
+            "| Lát cắt / Chỉ số | Đơn vị | n | Min | P50 | Mean | P90 | P95 | P99 | Max |"
+        )
+        lines.append("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
+        lines.append(
+            _fmt_dist_row("record / original (char)", "ký tự", ts.original_char_stats)
+        )
+        lines.append(
+            _fmt_dist_row("record / edited (char)", "ký tự", ts.edited_char_stats)
+        )
+        lines.append(
+            _fmt_dist_row(
+                "record / original (word)", "từ whitespace", ts.original_word_stats
+            )
+        )
+        lines.append(
+            _fmt_dist_row(
+                "record / edited (word)", "từ whitespace", ts.edited_word_stats
+            )
+        )
+        lines.append(
+            _fmt_dist_row(
+                "cluster_rep / preferred (char)", "ký tự", ts.cluster_rep_char_stats
+            )
+        )
+        lines.append(
+            _fmt_dist_row(
+                "cluster_rep / preferred (word)",
+                "từ whitespace",
+                ts.cluster_rep_word_stats,
+            )
+        )
+        lines.append("")
+        lines.append(_table_links(_EXPECTED_TABLES_BY_MODULE["transcript_stats"]))
+        lines.append("")
+        lines.extend(_fig_block("03_transcript_length_distribution.png"))
+
+    # 4.3 Token Analysis
+    lines.append(
+        "### 4.3. `token_analysis` — Ba nhánh độc lập (TF-IDF, Encoder exact, Qwen3-8B proxy)"
+    )
+    lines.append("")
+    lines.append(
+        "*Câu hỏi nghiên cứu:* Độ dài đặc trưng n-gram, tỷ lệ tràn giới hạn `L = C + S > t` của các encoder ưu tiên và ngân sách prompt proxy của Qwen3-8B ra sao?"
+    )
+    lines.append("")
+    tok_rec = exec_by_mod.get("token_analysis")
+    if summary.token_analysis is None:
+        lines.append(
+            f"_Module bị bỏ qua (`{tok_rec.reason if tok_rec else 'unknown'}`)._"
+        )
+        lines.append("")
+    else:
+        ta = summary.token_analysis
+        lines.append(
+            f"- `priority_models_exact_ready`: **`{ta.priority_models_exact_ready}`** | "
+            f"`encoder_comparison_aligned`: **`{ta.encoder_comparison_aligned}`** | "
+            f"`gate3_ready_for_decision`: **`{ta.gate3_ready_for_decision}`** (không tự động duyệt Gate 3)."
+        )
+        if "fig04_extra_counting_cost" in notes_map:
+            lines.append(
+                f"- Chi phí lượt đếm bổ sung phục vụ Hình 04: {notes_map['fig04_extra_counting_cost']}."
+            )
+        lines.append("")
+        lines.append(
+            "#### A. Nhánh Encoder (`PhoBERT-base-v2` M=256 + `pyvi`; `BamiBERT` M=2048 + `none`)"
+        )
+        lines.append("")
+        lines.append(
+            "| Mô hình | Trạng thái | Exact | Tách từ | M | Lý do skip | Tổng content token |"
+        )
+        lines.append("| --- | --- | --- | --- | --- | --- | --- |")
+        for m in ta.models:
+            lines.append(
+                f"| `{m.model_name}` | `{m.status}` | `{m.is_exact}` | `{m.word_segmentation}` | "
+                f"`{m.checkpoint_max_length}` | `{m.skip_reason or '—'}` | `{m.total_content_tokens}` |"
+            )
+        lines.append("")
+        completed_exact = [
+            m for m in ta.models if m.status == "completed" and m.is_exact
+        ]
+        completed_estimators = [
+            m for m in ta.models if m.status == "completed" and not m.is_exact
+        ]
+
+        # Bảng số mẫu & ước lượng chunking (tách encoder exact khỏi estimator, lấy n_zero_content từ Step 05 khi có).
+        tok_len_df = pub_tables_cf.get("token_lengths.csv")
+
+        def _lookup_n_zero_content(model_name: str) -> str:
+            if tok_len_df is None or tok_len_df.empty:
+                return "N/A"
+            try:
+                sub = tok_len_df[
+                    (tok_len_df["model_name"] == model_name)
+                    & (tok_len_df["scope"] == "cluster_rep")
+                    & (tok_len_df["variant"] == "preferred")
+                    & (tok_len_df["metric"] == "total_tokens")
+                ]
+                if len(sub) == 1 and not pd.isna(sub.iloc[0]["n_zero_content"]):
+                    return str(int(sub.iloc[0]["n_zero_content"]))
+            except (KeyError, TypeError, ValueError):
+                return "N/A"
+            return "N/A"
+
+        def _chunk_row(m: Any) -> str:
+            cs_stats = m.chunk_count_stats
+            if cs_stats is None:
+                return f"| `{m.model_name}` | `{m.word_segmentation}` | `{m.checkpoint_max_length}` | 0 | {_lookup_n_zero_content(m.model_name)} | N/A | N/A | N/A |"
+            return (
+                f"| `{m.model_name}` | `{m.word_segmentation}` | `{m.checkpoint_max_length}` | "
+                f"{cs_stats.count} | {_lookup_n_zero_content(m.model_name)} | "
+                f"{cs_stats.p50:.2f} | {cs_stats.p95:.2f} | {cs_stats.max:.0f} |"
+            )
+
+        if completed_exact:
+            thr_cols = list(summary.safe_config.comparison_thresholds)
+            header = "| Encoder | " + " | ".join(f"L > {t}" for t in thr_cols) + " |"
+            sep = "| --- | " + " | ".join("---" for _ in thr_cols) + " |"
+            lines.append(header)
+            lines.append(sep)
+            for m in completed_exact:
+                vals = [
+                    _fmt_pct_opt(m.overflow_rates_by_threshold.get(t)) for t in thr_cols
+                ]
+                lines.append(f"| `{m.model_name}` | " + " | ".join(vals) + " |")
+            lines.append("")
+            lines.append(
+                "| Encoder exact (`cluster_rep/preferred`) | Tách từ | M | n_valid | n_zero_content | P50 chunk | P95 chunk | Max chunk |"
+            )
+            lines.append("| --- | --- | --- | --- | --- | --- | --- | --- |")
+            for m in completed_exact:
+                lines.append(_chunk_row(m))
+            lines.append("")
+        if completed_estimators:
+            lines.append(
+                "**Estimator (tách riêng — KHÔNG gộp vào bảng encoder exact / Gate 3):**"
+            )
+            lines.append("")
+            lines.append(
+                "| Estimator (`cluster_rep/preferred`) | Tách từ | M | n_valid | n_zero_content | P50 chunk | P95 chunk | Max chunk |"
+            )
+            lines.append("| --- | --- | --- | --- | --- | --- | --- | --- |")
+            for m in completed_estimators:
+                lines.append(_chunk_row(m))
+            lines.append("")
+
+        lines.append(
+            "#### B. Nhánh TF-IDF + Linear SVM (đặc trưng n-gram trước học từ vựng)"
+        )
+        lines.append("")
+        if ta.tfidf is None:
+            lines.append("- Trạng thái: chưa cấu hình / không có dữ liệu.")
+        else:
+            tf = ta.tfidf
+            lines.append(
+                f"- Trạng thái: **`{tf.status}`** (lý do: `{tf.skip_reason or '—'}`), "
+                f"cấu hình `{tf.profile}`, `n_measured = {tf.n_measured}/{tf.n_input}`, "
+                f"tài liệu `F = 0`: `{tf.n_zero_feature_docs}` ({_fmt_pct_opt(tf.zero_feature_ratio)})."
+            )
+        lines.append("")
+
+        lines.append(
+            "#### C. Nhánh Qwen3-8B (ngân sách prompt proxy — KHÔNG gộp vào giới hạn encoder)"
+        )
+        lines.append("")
+        if ta.qwen3_8b is None:
+            lines.append("- Trạng thái: tắt hoặc chưa cấu hình (`qwen3_8b = None`).")
+        else:
+            qw = ta.qwen3_8b
+            lines.append(
+                f"- Trạng thái prompt: **`{qw.status}`** (`raw_status = {qw.raw_status}`, lý do: `{qw.skip_reason or '—'}`), "
+                f"`native_context = {qw.native_context}`, `runtime_context = {qw.runtime_context or 'N/A'}`, "
+                f"`reserved_output_tokens = {qw.reserved_output_tokens}`."
+            )
+        lines.append("")
+        lines.append(
+            _table_links(
+                (
+                    "token_lengths.csv",
+                    "token_overflow.csv",
+                    "tfidf_ngrams.csv",
+                    "qwen_prompt_budget.csv",
+                )
+            )
+        )
+        lines.append("")
+        lines.extend(_fig_block("04_token_overflow_comparison.png"))
+        lines.append(
+            "*Diễn giải thận trọng:* Không trộn TF-IDF n-gram, Qwen3-8B prompt proxy hay estimator vào đường cong encoder. "
+            "Không suy ra độ chính xác phân loại hay độ trễ CPU từ số đếm token."
+        )
+        lines.append("")
+
+    # 4.4 Audio Stats
+    lines.append(
+        "### 4.4. `audio_stats` — Thời lượng audio & Tương quan với độ dài văn bản"
+    )
+    lines.append("")
+    lines.append(
+        "*Câu hỏi nghiên cứu:* Bao nhiêu tệp audio đọc được metadata hợp lệ, phân bố thời lượng ra sao và tương quan giữa thời lượng với `char_count_original` có dấu hiệu bất thường cần rà soát?"
+    )
+    lines.append("")
+    au_rec = exec_by_mod.get("audio_stats")
+    if (
+        summary.audio_stats is None
+        or au_rec is None
+        or au_rec.status != ModuleRunState.COMPLETED
+    ):
+        lines.append(
+            f"_Module bị bỏ qua (`{au_rec.reason if au_rec else 'unknown'}`)._"
+        )
+        lines.append("")
+    else:
+        au = summary.audio_stats
+        lines.append(
+            f"- Ứng viên đủ điều kiện `E = {au.eligible_audio_count}` | Probe thành công `S = {au.probed_success_count}` | "
+            f"Lỗi probe: `{au.probed_error_count}` | Thiếu/không đủ điều kiện: `{au.missing_or_ineligible_count}` | "
+            f"Fallback ffprobe: `{au.fallback_ffprobe_count}` | Ngoại lệ Tukey: `{au.outlier_count}`."
+        )
+        lines.append(
+            f"- Tương quan sàng lọc (`duration_sec` vs `char_count_original`, cùng hàng hợp lệ `Pc = {au.cps_original_stats.count if au.cps_original_stats else 0}`): "
+            f"Pearson `r = {_fmt_float_opt(au.pearson_duration_char_r)}` (`p = {_fmt_float_opt(au.pearson_p_value, 4)}`), "
+            f"Spearman `ρ = {_fmt_float_opt(au.spearman_duration_char_rho)}` (`p = {_fmt_float_opt(au.spearman_p_value, 4)}`)."
+        )
+        lines.append("")
+        lines.append(
+            "| Chỉ số | Đơn vị | n | Min | P50 | Mean | P90 | P95 | P99 | Max |"
+        )
+        lines.append("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
+        lines.append(_fmt_dist_row("duration_sec", "giây", au.duration_sec_stats))
+        lines.append(_fmt_dist_row("words_per_minute", "WPM", au.wpm_original_stats))
+        lines.append(_fmt_dist_row("chars_per_second", "CPS", au.cps_original_stats))
+        lines.append("")
+        lines.append(_table_links(_EXPECTED_TABLES_BY_MODULE["audio_stats"]))
+        lines.append("")
+        lines.extend(_fig_block("05_audio_duration_and_correlation.png"))
+        lines.append(
+            "*Diễn giải thận trọng:* Thời lượng/WPM/CPS và tương quan chỉ là tín hiệu sàng lọc, không thay thế kiểm định nội dung audio thủ công."
+        )
+        lines.append("")
+
+    # 4.5 Dedup Audit
+    lines.append("### 4.5. `dedup_audit` — Kiểm toán cụm trùng lặp & Nguy cơ rò rỉ")
+    lines.append("")
+    lines.append(
+        "*Câu hỏi nghiên cứu:* Các cụm `duplicate_cluster_id` từ Phase 02 có dấu hiệu chaining hoặc bỏ sót cặp tương đồng cao liên cụm ở dải `[review_lower_bound, tau_verify)` và `>= tau_verify`?"
+    )
+    lines.append("")
+    dd_rec = exec_by_mod.get("dedup_audit")
+    if (
+        summary.dedup_audit is None
+        or dd_rec is None
+        or dd_rec.status != ModuleRunState.COMPLETED
+    ):
+        lines.append(
+            f"_Module bị bỏ qua (`{dd_rec.reason if dd_rec else 'unknown'}`)._"
+        )
+        lines.append("")
+    else:
+        dd = summary.dedup_audit
+        lines.append(
+            f"- Ngưỡng kế thừa từ Phase 02: `lsh_threshold = {dd.lsh_threshold_from_phase02}`, "
+            f"`tau_verify = {dd.tau_verify_from_phase02}`, cận dưới rà soát `[PRELIMINARY]` = `{dd.review_lower_bound}`."
+        )
+        lines.append(
+            f"- Cụm nhiều thành viên: **`{dd.total_multi_clusters}`** | Tổng cặp nội cụm: **`{dd.total_intra_cluster_pairs}`** | "
+            f"Cụm nghi chaining: **`{dd.chaining_suspected_cluster_count}`** | Cụm bắt buộc rà soát: **`{dd.mandatory_review_cluster_count}`**."
+        )
+        lines.append(
+            f"- Quét liên cụm (`{dd.inter_scan_mode}`, độ phủ `{_fmt_pct_opt(dd.inter_coverage_ratio)}`): "
+            f"lý thuyết `{dd.theoretical_inter_pairs}`, cắt nhánh Indel `{dd.indel_pruned_pairs}`, "
+            f"đã tính `{dd.computed_inter_pairs}`, dải rà soát `[{dd.review_lower_bound}, {dd.tau_verify_from_phase02})` = **`{dd.lower_band_pair_count}`** cặp, "
+            f"nghi bỏ sót `>= {dd.tau_verify_from_phase02}` = **`{dd.suspected_missed_pair_count}`** cặp."
+        )
+        lines.append("")
+        lines.append(_table_links(_EXPECTED_TABLES_BY_MODULE["dedup_audit"]))
+        lines.append("")
+        lines.extend(_fig_block("06_dedup_cluster_and_similarity.png"))
+        lines.append(
+            "*Diễn giải thận trọng:* Ngưỡng `tau_verify` chỉ áp cho Normalized Indel Similarity (`fuzz.ratio/100`), "
+            "không áp sang Exact Shingle Jaccard. Gói mẫu rà soát chỉ lưu cục bộ trong `manual_review/`."
+        )
+        lines.append("")
+
+    # 4.6 ASR Analysis
+    lines.append(
+        "### 4.6. `asr_analysis` — Phân tích độ lệch transcript (tín hiệu proxy)"
+    )
+    lines.append("")
+    lines.append(
+        "*Câu hỏi nghiên cứu:* Phân bố độ lệch giữa `original` (giả thuyết ASR) và `edited` (tham chiếu biên tập) theo 5 dải CER proxy và tỷ lệ độ dài ra sao?"
+    )
+    lines.append("")
+    asr_rec = exec_by_mod.get("asr_analysis")
+    if (
+        summary.asr_analysis is None
+        or asr_rec is None
+        or asr_rec.status != ModuleRunState.COMPLETED
+    ):
+        lines.append(
+            f"_Module bị bỏ qua (`{asr_rec.reason if asr_rec else 'unknown'}`)._"
+        )
+        lines.append("")
+    else:
+        asr = summary.asr_analysis
+        lines.append(
+            f"- Số cặp hợp lệ **`P = {asr.paired_transcript_count}`** | `is_screening_signal_only = {asr.is_screening_signal_only}` | "
+            f"Cặp lệch độ dài cực đoan `[PRELIMINARY]`: **`{asr.extreme_length_ratio_count}`** | "
+            f"Ứng viên mẫu mở đầu/kết thúc (template): **`{asr.template_candidate_count}`**."
+        )
+        lines.append("")
+        lines.append(
+            "| Chỉ số | Đơn vị | n | Min | P50 | Mean | P90 | P95 | P99 | Max |"
+        )
+        lines.append("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
+        lines.append(
+            _fmt_dist_row("pair_cer_proxy", "tỷ lệ (không chặn 1)", asr.cer_proxy_stats)
+        )
+        lines.append(
+            _fmt_dist_row("pair_wer_proxy", "tỷ lệ (không chặn 1)", asr.wer_proxy_stats)
+        )
+        lines.append(
+            _fmt_dist_row(
+                "pair_length_ratio", "len(orig)/len(edit)", asr.length_ratio_stats
+            )
+        )
+        lines.append("")
+        lines.append("| Tầng CER proxy `[PRELIMINARY]` | Số cặp | Tỷ lệ trên P |")
+        lines.append("| --- | --- | --- |")
+        for stratum in _STEP07_CER_STRATA_ORDER:
+            cnt = int(asr.cer_stratum_counts.get(stratum, 0))
+            lines.append(
+                f"| `{stratum}` | {cnt} | {_fmt_ratio(cnt, asr.paired_transcript_count)} |"
+            )
+        lines.append("")
+        lines.append(_table_links(_EXPECTED_TABLES_BY_MODULE["asr_analysis"]))
+        lines.append("")
+        lines.extend(_fig_block("07_asr_divergence_distribution.png"))
+        lines.append(
+            "*Diễn giải thận trọng:* CER/WER proxy **không phải** tỷ lệ lỗi của engine ASR đã xác minh vì "
+            "`edited` có thể chứa biên tập nội dung/viết lại."
+        )
+        lines.append("")
+
+    # 4.7 Topic Discovery
+    lines.append("### 4.7. `topic_discovery` — Khám phá chủ đề không giám sát cấp cụm")
+    lines.append("")
+    lines.append(
+        "*Câu hỏi nghiên cứu:* Không gian nội dung ở cấp cụm đại diện phân tách như thế nào theo K-Means và NMF qua các giá trị `K`?"
+    )
+    lines.append("")
+    td_rec = exec_by_mod.get("topic_discovery")
+    if (
+        summary.topic_discovery is None
+        or td_rec is None
+        or td_rec.status != ModuleRunState.COMPLETED
+    ):
+        lines.append(
+            f"_Module bị bỏ qua (`{td_rec.reason if td_rec else 'unknown'}`)._"
+        )
+        lines.append("")
+    else:
+        td = summary.topic_discovery
+        lines.append(
+            f"- Cụm đầu vào: **`{td.total_clusters_input}`** | Đưa vào phân tích: **`{td.clusters_used}`** | "
+            f"Bị loại: **`{td.clusters_excluded}`** (`{dict(td.exclusion_reasons)}`)."
+        )
+        lines.append(
+            f"- Các giá trị `K` đã đánh giá: **`{td.k_values_evaluated}`** | `K` bị bỏ qua: **`{td.k_values_skipped}`** | "
+            f"Phương pháp ổn định: `{td.stability_method}` | **`taxonomy_frozen = {td.taxonomy_frozen}`**."
+        )
+        lines.append("")
+        if td.k_metrics:
+            lines.append(
+                "| K | K-Means Silhouette | NMF Frobenius error | K-Means Stability | NMF Stability | Min size | Max size |"
+            )
+            lines.append("| --- | --- | --- | --- | --- | --- | --- |")
+            for km in td.k_metrics:
+                lines.append(
+                    f"| {km.k} | {_fmt_float_opt(km.kmeans_silhouette, 4)} | "
+                    f"{_fmt_float_opt(km.nmf_reconstruction_error, 4)} | "
+                    f"{_fmt_float_opt(km.kmeans_stability_hungarian, 4)} | "
+                    f"{_fmt_float_opt(km.nmf_stability_hungarian, 4)} | "
+                    f"{km.min_cluster_size} | {km.max_cluster_size} |"
+                )
+            lines.append("")
+        lines.append(_table_links(_EXPECTED_TABLES_BY_MODULE["topic_discovery"]))
+        lines.append("")
+        lines.extend(_fig_block("08_topic_k_selection_and_sizes.png"))
+        lines.append(
+            "*Diễn giải thận trọng:* Không tự động chọn `K` tối ưu từ biểu đồ. Cụm chủ đề khám phá chỉ dùng "
+            "tham khảo thiết kế taxonomy độc lập ở Phase 04; cần tách rõ **`primary_topic`** với **`content_type`**."
+        )
+        lines.append("")
+
+    # 5. Bảng Decision Gates & Rà soát thủ công ASR (không trỏ tới file chưa xuất)
+    csv_on = bool(summary.safe_config.export_csv_tables)
+    mr_on = bool(summary.safe_config.export_manual_review_bundles)
+    regen_hint = (
+        "chạy lại lượt `full` mới với cờ tương ứng bật (`report_only` không sinh thêm CSV/manual mới)"
+        if mode_label == "report_only"
+        else "bật `export_csv_tables = true` / `export_manual_review_bundles = true` rồi chạy lại lượt `full`"
+    )
+
+    dedup_pub_present = [
+        fn
+        for fn in ("dedup_multi_clusters.csv", "dedup_intercluster_summary.csv")
+        if fn in tables_set
+    ]
+    dedup_mr_present = [
+        fn
+        for fn in ("dedup_mandatory_clusters.csv", "dedup_intercluster_review.csv")
+        if fn in manual_set
+    ]
+    gate2_parts: list[str] = []
+    if dedup_pub_present:
+        gate2_parts.append(
+            "Rà soát " + ", ".join(f"`tables/{fn}`" for fn in dedup_pub_present)
+        )
+    elif not csv_on:
+        gate2_parts.append("Bảng CSV công khai chưa xuất (`export_csv_tables = false`)")
+    else:
+        gate2_parts.append("Chưa có bảng CSV công khai của `dedup_audit`")
+    if dedup_mr_present:
+        gate2_parts.append(
+            "và gói cục bộ "
+            + ", ".join(f"`manual_review/{fn}`" for fn in dedup_mr_present)
+        )
+    elif not mr_on:
+        gate2_parts.append(
+            "gói `manual_review/` chưa xuất (`export_manual_review_bundles = false`)"
+        )
+    else:
+        gate2_parts.append("không phát sinh tệp `manual_review/` cho `dedup_audit`")
+    gate2_action = "; ".join(gate2_parts)
+    if not dedup_pub_present or (not mr_on and not dedup_mr_present):
+        gate2_action += f" (cần {regen_hint})."
+    else:
+        gate2_action += "."
+
+    topic_pub_present = [
+        fn
+        for fn in ("topic_model_selection.csv", "topic_top_keywords.csv")
+        if fn in tables_set
+    ]
+    topic_mr_present = (
+        [_STEP08_MANUAL_REVIEW_FILENAME]
+        if _STEP08_MANUAL_REVIEW_FILENAME in manual_set
+        else []
+    )
+    gate4_parts: list[str] = []
+    if topic_pub_present:
+        gate4_parts.append(
+            "Rà soát " + ", ".join(f"`tables/{fn}`" for fn in topic_pub_present)
+        )
+    elif not csv_on:
+        gate4_parts.append("Bảng CSV công khai chưa xuất (`export_csv_tables = false`)")
+    else:
+        gate4_parts.append("Chưa có bảng CSV công khai của `topic_discovery`")
+    if topic_mr_present:
+        gate4_parts.append(f"và gói cục bộ `manual_review/{topic_mr_present[0]}`")
+    elif not mr_on:
+        gate4_parts.append(
+            "gói `manual_review/` chưa xuất (`export_manual_review_bundles = false`)"
+        )
+    else:
+        gate4_parts.append("không phát sinh gói mẫu đại diện chủ đề")
+    gate4_action = "; ".join(gate4_parts)
+    if not topic_pub_present or (not mr_on and not topic_mr_present):
+        gate4_action += f" (cần {regen_hint})."
+    else:
+        gate4_action += "."
+
+    lines.append("## 5. Bảng kiểm soát Decision Gates & Rà soát thủ công")
+    lines.append("")
+    lines.append("| Gate | Nội dung | Trạng thái | Điều kiện / Hành động tiếp theo |")
+    lines.append("| --- | --- | --- | --- |")
+    lines.append(
+        "| **Gate 1** | Kiểm toán nhãn cũ `existing_category` | **`N/A`** | Chủ dự án đã loại nhãn cũ khỏi phạm vi; không probe `manifest.jsonl`. |"
+    )
+    lines.append(
+        f"| **Gate 2** | Kiểm toán cụm trùng lặp (`dedup_audit`) | **`pending`** | {gate2_action} |"
+    )
+    lines.append(
+        "| **Gate 3** | Ngân sách token & chunking (`token_analysis`) | **`pending`** | Cần exact tokenizer thật đã xác thực cho PhoBERT (256 + PyVi) & BamiBERT (2048 + raw) trên cùng tập mẫu; xem bảng chunking `n_valid` / `P50` / `P95` / `Max` ở Mục 4.3 (không suy ra F1 hay latency). |"
+    )
+    lines.append(
+        f"| **Gate 4** | Khám phá chủ đề ứng viên (`topic_discovery`) | **`pending`** | {gate4_action} |"
+    )
+    lines.append("")
+    if _STEP07_MANUAL_REVIEW_FILENAME in manual_set:
+        lines.append(
+            f"**Rà soát thủ công riêng cho Step 07 (`asr_analysis`):** xem gói `manual_review/{_STEP07_MANUAL_REVIEW_FILENAME}` "
+            "(chỉ cục bộ, git-ignored) để phân biệt lỗi ASR thực với biên tập/viết lại bản tin trước khi thiết kế kiểm thử độ bền Phase 08."
+        )
+    elif not mr_on:
+        lines.append(
+            "**Rà soát thủ công riêng cho Step 07 (`asr_analysis`):** gói rà soát cục bộ chưa xuất "
+            f"(`export_manual_review_bundles = false`); để sinh gói phân tầng ASR, hãy {regen_hint}."
+        )
+    else:
+        lines.append(
+            "**Rà soát thủ công riêng cho Step 07 (`asr_analysis`):** không phát sinh gói mẫu rà soát ASR trong lượt chạy này "
+            "(chưa có cặp transcript hợp lệ hoặc `asr_analysis` bị bỏ qua)."
+        )
+    lines.append("")
+
+    # 6. Ý nghĩa cho các Phase sau & RQ1-RQ5
+    lines.append("## 6. Ý nghĩa cho Phases 04–08 & Câu hỏi nghiên cứu (RQ1–RQ5)")
+    lines.append("")
+    lines.append(
+        "- **Phase 04 (`vov_taxonomy`) / RQ1:** dùng danh sách cụm & từ khóa khám phá để đề xuất `primary_topic` tách biệt `content_type`, `UNKNOWN` và `INSUFFICIENT_INFORMATION`; không đóng băng taxonomy tại Phase 03."
+    )
+    lines.append(
+        "- **Phase 05 (`vov_dataset`) / Chống rò rỉ:** dùng `duplicate_cluster_id` làm **khóa nhóm (group key)** để tránh một cụm trải trên nhiều tập train/val/test — **không** nhầm lẫn với biến phân tầng (**stratification**)."
+    )
+    lines.append(
+        "- **Phase 06 (`vov_teacher`) / RQ2–RQ3:** tham khảo riêng nhánh `qwen3_8b` (ngân sách prompt proxy) tách biệt khỏi giới hạn encoder."
+    )
+    lines.append(
+        "- **Phase 07 (`vov_student`) / RQ2–RQ4:** tách rõ đặc trưng n-gram (`TF-IDF + Linear SVM`), chiến lược chunking (`PhoBERT-base-v2`, `BamiBERT`) và ngân sách prompt (`Qwen3-8B`). Không suy đoán chất lượng phân loại hoặc CPU latency từ số đếm token."
+    )
+    lines.append(
+        "- **Phase 08 (`vov_evaluation`) / RQ5:** dùng 5 tầng CER proxy và cảnh báo audio làm đầu vào chọn mẫu đánh giá độ bền ASR, sau khi con người rà soát mẫu thực tế."
+    )
+    lines.append("")
+
+    # 7. Mối đe dọa hiệu lực
+    lines.append("## 7. Hạn chế & Mối đe dọa hiệu lực (Threats to Validity)")
+    lines.append("")
+    lines.append(
+        "- Các tham số `[PRELIMINARY / EXPERIMENTAL]` chưa được hiệu chỉnh cố định nếu chạy trên dữ liệu thử/synthetic."
+    )
+    lines.append(
+        "- Khám phá chủ đề trên toàn tập cụm có thể tạo *conceptual leakage* nhẹ nếu dùng trực tiếp cho thiết kế luật trên `Gold Test`."
+    )
+    lines.append(
+        "- `CER/WER proxy` đo sai khác giữa `original` và `edited` nên bao gồm cả chỉnh sửa biên tập tự nhiên lẫn lỗi nhận dạng âm thanh."
+    )
+    lines.append(
+        "- Chế độ `--report-only` chỉ tái sử dụng kết quả đã xác minh đủ 4 lớp (Đầu ra, Đầu vào Phase 02, Cấu hình snapshot và Tài nguyên thực tế gồm hash luồng audio đủ điều kiện)."
+    )
+    lines.append("")
+
+    # 8. Danh mục đầu ra
+    lines.append("## 8. Danh mục đầu ra (Artifact Catalog)")
+    lines.append("")
+    lines.append(
+        "- `eda_summary.json` — Tóm tắt JSON chuẩn hóa theo `schemas/eda_report.schema.json`."
+    )
+    lines.append(
+        "- `run_metadata.json` — Siêu dữ liệu tái lập, seed, UTC timestamps, `config_snapshot_sha256` và bản ghi 7+1 module."
+    )
+    lines.append(
+        "- `eda_manifest.json` — Danh sách kích thước byte và SHA-256 của toàn bộ artifact (không tự băm chính nó)."
+    )
+    if summary.safe_config.export_markdown:
+        lines.append("- `eda_report.md` — Báo cáo tiếng Việt tổng hợp này.")
+    if summary.safe_config.export_csv_tables:
+        lines.append(
+            f"- `tables/*.csv` — {len(tables_set)} bảng tổng hợp công khai an toàn."
+        )
+    else:
+        lines.append("- `tables/` — Đã tắt (`export_csv_tables = false`).")
+    lines.append(
+        f"- `figures/*.png` — {len(figs_by_name)} biểu đồ PNG ({summary.safe_config.visualization_dpi} DPI, `DejaVu Sans`)."
+    )
+    if summary.safe_config.export_manual_review_bundles:
+        lines.append(
+            "- `manual_review/*.csv` — Gói rà soát cục bộ nhạy cảm (`local_only_sensitive`, không trích nội dung sang Markdown)."
+        )
+    else:
+        lines.append(
+            "- `manual_review/` — Đã tắt (`export_manual_review_bundles = false`)."
+        )
+    lines.append("")
+
+    markdown_text = "\n".join(lines)
+    _validate_markdown_public_safety(markdown_text, forbidden_values=forbidden_values)
+    return markdown_text
+
+
+def _validate_immutable_artifacts_prewrite(
+    immutable_artifacts: Mapping[
+        str,
+        tuple[
+            bytes,
+            Literal[
+                "summary", "metadata", "table", "figure", "report", "manual_review"
+            ],
+            Literal["public_aggregate", "local_only_sensitive"],
+        ],
+    ],
+    *,
+    validated_summary: EdaSummaryReport,
+    validated_meta: RunMetadata,
+    forbidden_values: Collection[str] | None = None,
+) -> tuple[
+    list[
+        tuple[
+            str,
+            bytes,
+            Literal[
+                "summary", "metadata", "table", "figure", "report", "manual_review"
+            ],
+            Literal["public_aggregate", "local_only_sensitive"],
+        ]
+    ],
+    list[str],
+]:
+    """R5: kiểm tra toàn diện danh mục `immutable_artifacts` trước khi tạo staging hay ghi bất kỳ byte nào."""
+    if not isinstance(immutable_artifacts, Mapping):
+        raise ReportExportError(
+            "invalid_report_contract",
+            "immutable_artifacts must be a mapping.",
+        )
+
+    staged_payloads: list[
+        tuple[
+            str,
+            bytes,
+            Literal[
+                "summary", "metadata", "table", "figure", "report", "manual_review"
+            ],
+            Literal["public_aggregate", "local_only_sensitive"],
+        ]
+    ] = []
+    available_table_files: list[str] = []
+    seen_cf: set[str] = set()
+    synthetic_items: list[ManifestArtifactItem] = []
+    loaded_tables_by_cf: dict[str, pd.DataFrame] = {}
+    loaded_review_by_cf: dict[str, pd.DataFrame] = {}
+
+    for rel_path in sorted(immutable_artifacts, key=lambda x: str(x)):
+        if not isinstance(rel_path, str) or not rel_path or "\x00" in rel_path:
+            raise ReportExportError(
+                "invalid_report_contract",
+                "immutable_artifacts contains an invalid relative path key.",
+            )
+        if rel_path.startswith(("/", "\\")) or "\\" in rel_path or ":" in rel_path:
+            raise ReportExportError(
+                "unsafe_artifact_path",
+                "immutable_artifacts path must be a normalized POSIX relative path.",
+            )
+        posix_p = PurePosixPath(rel_path)
+        if (
+            posix_p.is_absolute()
+            or ".." in posix_p.parts
+            or "." in posix_p.parts
+            or str(posix_p) != rel_path
+        ):
+            raise ReportExportError(
+                "unsafe_artifact_path",
+                "immutable_artifacts path escapes staging root or is not normalized.",
+            )
+        rel_cf = rel_path.casefold()
+        if rel_cf in seen_cf:
+            raise ReportExportError(
+                "duplicate_artifact_path",
+                "immutable_artifacts contains duplicate or case-colliding relative paths.",
+            )
+        seen_cf.add(rel_cf)
+
+        if rel_cf in (
+            MANIFEST_FILENAME.casefold(),
+            REPORT_MARKDOWN_FILENAME.casefold(),
+        ):
+            raise ReportExportError(
+                "invalid_report_contract",
+                "immutable_artifacts must not include eda_manifest.json or old eda_report.md.",
+            )
+
+        entry = immutable_artifacts[rel_path]
+        if not isinstance(entry, tuple) or len(entry) != 3:
+            raise ReportExportError(
+                "invalid_report_contract",
+                "Every immutable_artifacts entry must be a (bytes, kind, sensitivity) tuple.",
+            )
+        payload, kind, sensitivity = entry
+        if not isinstance(payload, (bytes, bytearray)):
+            raise ReportExportError(
+                "invalid_report_contract",
+                "immutable_artifacts payload must be raw bytes.",
+            )
+        raw_bytes = bytes(payload)
+        parts = posix_p.parts
+
+        if kind == "report":
+            raise ReportExportError(
+                "invalid_report_contract",
+                "immutable_artifacts must not carry an old report artifact.",
+            )
+        if kind == "summary":
+            if rel_path != SUMMARY_FILENAME or sensitivity != "public_aggregate":
+                raise ReportExportError(
+                    "invalid_report_contract",
+                    "Summary artifact entry violates canonical path or sensitivity.",
+                )
+            try:
+                disk_summary = EdaSummaryReport.model_validate_json(
+                    raw_bytes.decode("utf-8")
+                )
+            except (ValidationError, ValueError, UnicodeDecodeError):
+                raise ReportExportError(
+                    "metadata_summary_mismatch",
+                    "immutable_artifacts eda_summary.json failed schema validation.",
+                ) from None
+            if disk_summary != validated_summary:
+                raise ReportExportError(
+                    "metadata_summary_mismatch",
+                    "immutable_artifacts eda_summary.json disagrees with validated summary.",
+                )
+        elif kind == "metadata":
+            if rel_path != RUN_METADATA_FILENAME or sensitivity != "public_aggregate":
+                raise ReportExportError(
+                    "invalid_report_contract",
+                    "Metadata artifact entry violates canonical path or sensitivity.",
+                )
+            try:
+                disk_meta = RunMetadata.model_validate_json(raw_bytes.decode("utf-8"))
+            except (ValidationError, ValueError, UnicodeDecodeError):
+                raise ReportExportError(
+                    "metadata_summary_mismatch",
+                    "immutable_artifacts run_metadata.json failed schema validation.",
+                ) from None
+            if disk_meta != validated_meta:
+                raise ReportExportError(
+                    "metadata_summary_mismatch",
+                    "immutable_artifacts run_metadata.json disagrees with validated run_metadata.",
+                )
+        elif kind == "figure":
+            if (
+                len(parts) != 2
+                or parts[0] != FIGURES_DIRNAME
+                or parts[1] not in CANONICAL_FIGURE_FILENAMES
+                or sensitivity != "public_aggregate"
+            ):
+                raise ReportExportError(
+                    "invalid_report_contract",
+                    "Figure artifact entry violates canonical location or sensitivity.",
+                )
+            _validate_png_bytes(raw_bytes, rel_path)
+        elif kind == "table":
+            if (
+                len(parts) != 2
+                or parts[0] != TABLES_DIRNAME
+                or sensitivity != "public_aggregate"
+            ):
+                raise ReportExportError(
+                    "invalid_report_contract",
+                    "Table artifact entry violates canonical location or sensitivity.",
+                )
+            csv_name = validate_table_name(
+                parts[1], bucket=TABLES_DIRNAME, forbidden_values=forbidden_values
+            )
+            if csv_name != parts[1]:
+                raise ReportExportError(
+                    "invalid_report_contract",
+                    "Table artifact filename is not canonical.",
+                )
+            try:
+                t_df = _read_public_csv_for_verification(raw_bytes, csv_name)
+            except (OSError, ValueError, KeyError, TypeError, pd.errors.ParserError):
+                raise ReportExportError(
+                    "artifact_checksum_mismatch",
+                    f"Immutable public table {rel_path} failed CSV parsing.",
+                ) from None
+            _validate_dataframe_payload(
+                t_df,
+                bucket=TABLES_DIRNAME,
+                forbidden_values=forbidden_values,
+                normalized_table_name=csv_name,
+            )
+            _validate_step05_public_table_semantics(
+                csv_name, t_df, validated_summary=validated_summary
+            )
+            loaded_tables_by_cf[csv_name.casefold()] = t_df
+            available_table_files.append(csv_name)
+        elif kind == "manual_review":
+            if (
+                len(parts) != 2
+                or parts[0] != MANUAL_REVIEW_DIRNAME
+                or sensitivity != "local_only_sensitive"
+            ):
+                raise ReportExportError(
+                    "invalid_report_contract",
+                    "Manual-review artifact entry violates canonical location or sensitivity.",
+                )
+            csv_name = validate_table_name(
+                parts[1],
+                bucket=MANUAL_REVIEW_DIRNAME,
+                forbidden_values=forbidden_values,
+            )
+            if csv_name != parts[1]:
+                raise ReportExportError(
+                    "invalid_report_contract",
+                    "Manual-review artifact filename is not canonical.",
+                )
+            try:
+                mr_df = pd.read_csv(
+                    BytesIO(raw_bytes),
+                    keep_default_na=False,
+                    na_values=[""],
+                    float_precision="round_trip",
+                )
+            except (OSError, ValueError, KeyError, TypeError, pd.errors.ParserError):
+                raise ReportExportError(
+                    "artifact_checksum_mismatch",
+                    f"Immutable manual_review table {rel_path} failed CSV parsing.",
+                ) from None
+            _validate_dataframe_payload(mr_df, bucket=MANUAL_REVIEW_DIRNAME)
+            loaded_review_by_cf[csv_name.casefold()] = mr_df
+        else:
+            raise ReportExportError(
+                "invalid_report_contract",
+                "immutable_artifacts contains an unsupported artifact kind.",
+            )
+
+        synthetic_items.append(
+            ManifestArtifactItem(
+                relative_path=rel_path,
+                sha256=_sha256_bytes(raw_bytes),
+                bytes=len(raw_bytes),
+                kind=kind,
+                sensitivity=sensitivity,
+            )
+        )
+        staged_payloads.append((rel_path, raw_bytes, kind, sensitivity))
+
+    # Thêm placeholder report để kiểm định đầy đủ tập file bắt buộc trước khi ghi đĩa.
+    placeholder_md = b"# precheck\n"
+    synthetic_items.append(
+        ManifestArtifactItem(
+            relative_path=REPORT_MARKDOWN_FILENAME,
+            sha256=_sha256_bytes(placeholder_md),
+            bytes=len(placeholder_md),
+            kind="report",
+            sensitivity="public_aggregate",
+        )
+    )
+    precheck_manifest = EdaOutputManifest(
+        eda_schema_version=validated_summary.eda_schema_version,
+        run_id=validated_summary.run_id,
+        technical_status=validated_summary.technical_status,
+        review_status=validated_summary.review_status,
+        input_fingerprints=validated_summary.input_fingerprints,
+        config_snapshot_sha256=validated_meta.config_snapshot_sha256,
+        resource_fingerprints=build_manifest_resource_fingerprints(
+            validated_summary.module_executions, forbidden_values=forbidden_values
+        ),
+        artifacts=sorted(synthetic_items, key=lambda item: item.relative_path),
+    )
+    _validate_manifest_artifact_completeness(
+        precheck_manifest, validated_summary, require_full_bundle=True
+    )
+    _validate_step05_cross_table_semantics(loaded_tables_by_cf)
+    _validate_step06_audio_semantics(validated_summary, loaded_tables_by_cf)
+    _validate_step07_asr_semantics(validated_summary, loaded_tables_by_cf)
+    _validate_step07_manual_review_semantics(validated_summary, loaded_review_by_cf)
+    _validate_step08_topic_semantics(validated_summary, loaded_tables_by_cf)
+    _validate_step08_manual_review_semantics(
+        validated_summary, loaded_tables_by_cf, loaded_review_by_cf
+    )
+    return staged_payloads, available_table_files
+
+
+def publish_eda_outputs(
+    summary: EdaSummaryReport,
+    tables: Mapping[str, pd.DataFrame],
+    manual_review_tables: Mapping[str, pd.DataFrame],
+    markdown_report: str | None,
+    run_metadata: RunMetadata,
+    output_dir: Path | str,
+    *,
+    force_overwrite: bool = False,
+    repo_root: Path | str | None = None,
+    table_schemas: Mapping[str, PublicTableSchema] | None = None,
+    forbidden_source_values: Collection[str] | None = None,
+    figure_renderer: Callable[[Path], list[GeneratedFigure]] | None = None,
+    markdown_builder: Callable[[Sequence[GeneratedFigure], Collection[str]], str]
+    | None = None,
+    immutable_artifacts: Mapping[
+        str,
+        tuple[
+            bytes,
+            Literal[
+                "summary", "metadata", "table", "figure", "report", "manual_review"
+            ],
+            Literal["public_aggregate", "local_only_sensitive"],
+        ],
+    ]
+    | None = None,
+    allow_preserved_review_status: bool = False,
+    rendered_figures_out: list[GeneratedFigure] | None = None,
+    is_trial_input: bool | None = None,
+) -> EdaOutputManifest:
+    """Xuất nguyên tử bộ kết quả `full` hoặc `report_only` (`technical_status='complete'`)."""
+    trial_flag = (
+        bool(summary.is_trial_input)
+        if (is_trial_input is None and isinstance(summary, EdaSummaryReport))
+        else bool(is_trial_input)
+    )
+    resolved_target = validate_full_output_dir(
+        output_dir, repo_root=repo_root, is_trial_input=trial_flag
+    )
+    if forbidden_source_values is not None and (
+        not isinstance(forbidden_source_values, Collection)
+        or isinstance(forbidden_source_values, (str, bytes, bytearray))
+    ):
+        raise ReportExportError(
+            "invalid_report_contract",
+            "forbidden_source_values must be a collection of strings, not a bare string.",
+        )
+
+    validated_summary, validated_meta = _validate_full_report_consistency(
+        summary,
+        run_metadata,
+        forbidden_values=forbidden_source_values,
+        allow_preserved_review_status=allow_preserved_review_status,
+    )
+    if validated_summary.is_trial_input != trial_flag:
+        resolved_target = validate_full_output_dir(
+            output_dir,
+            repo_root=repo_root,
+            is_trial_input=validated_summary.is_trial_input,
+        )
+
+    resource_fps = build_manifest_resource_fingerprints(
+        validated_summary.module_executions,
+        forbidden_values=forbidden_source_values,
+    )
+
+    staged_payloads: list[
+        tuple[
+            str,
+            bytes,
+            Literal[
+                "summary", "metadata", "table", "figure", "report", "manual_review"
+            ],
+            Literal["public_aggregate", "local_only_sensitive"],
+        ]
+    ] = []
+    available_table_files: list[str] = []
+
+    if immutable_artifacts is not None:
+        # Chế độ report_only: kiểm tra toàn bộ immutable_artifacts trước mọi thao tác tạo staging/ghi đĩa.
+        if not validated_summary.safe_config.export_markdown:
+            raise ReportExportError(
+                "markdown_export_disabled_in_config",
+                "Cannot republish report_only bundle when export_markdown=False.",
+            )
+        staged_payloads, available_table_files = _validate_immutable_artifacts_prewrite(
+            immutable_artifacts,
+            validated_summary=validated_summary,
+            validated_meta=validated_meta,
+            forbidden_values=forbidden_source_values,
+        )
+    else:
+        if not isinstance(tables, Mapping) or not isinstance(
+            manual_review_tables, Mapping
+        ):
+            raise ReportExportError(
+                "invalid_table_payload",
+                "tables and manual_review_tables must be mappings from table names to DataFrames.",
+            )
+        seen_rel_paths_cf: set[str] = set()
+        normalized_tables_by_cf: dict[str, str] = {}
+        ordered_public_tables: list[tuple[str, str, str]] = []
+        for raw_name in sorted(tables, key=lambda item: str(item)):
+            csv_name = validate_table_name(
+                raw_name,
+                bucket=TABLES_DIRNAME,
+                forbidden_values=forbidden_source_values,
+            )
+            rel_path = f"{TABLES_DIRNAME}/{csv_name}"
+            if rel_path.casefold() in seen_rel_paths_cf:
+                raise ReportExportError(
+                    "duplicate_table_name",
+                    "Duplicate normalized table name detected in tables.",
+                )
+            seen_rel_paths_cf.add(rel_path.casefold())
+            normalized_tables_by_cf[csv_name.casefold()] = csv_name
+            ordered_public_tables.append((raw_name, csv_name, rel_path))
+
+        bound_table_schemas = normalize_and_bind_table_schemas(
+            table_schemas,
+            normalized_tables_by_cf=normalized_tables_by_cf,
+            forbidden_values=forbidden_source_values,
+        )
+
+        raw_tables_by_cf: dict[str, pd.DataFrame] = {}
+        for raw_name, csv_name, rel_path in ordered_public_tables:
+            csv_bytes = _validate_dataframe_payload(
+                tables[raw_name],
+                bucket=TABLES_DIRNAME,
+                table_schema=bound_table_schemas.get(csv_name),
+                forbidden_values=forbidden_source_values,
+                normalized_table_name=csv_name,
+            )
+            _validate_step05_public_table_semantics(
+                csv_name,
+                tables[raw_name],
+                validated_summary=validated_summary,
+            )
+            raw_tables_by_cf[csv_name.casefold()] = tables[raw_name]
+            if validated_summary.safe_config.export_csv_tables:
+                available_table_files.append(csv_name)
+                staged_payloads.append(
+                    (rel_path, csv_bytes, "table", "public_aggregate")
+                )
+
+        _validate_required_step05_tables_presence(
+            validated_summary, normalized_tables_by_cf, bound_table_schemas
+        )
+        _validate_step05_cross_table_semantics(raw_tables_by_cf)
+        _validate_required_step06_tables_presence(
+            validated_summary, normalized_tables_by_cf
+        )
+        _validate_step06_audio_semantics(validated_summary, raw_tables_by_cf)
+
+        normalized_review_by_cf: dict[str, str] = {}
+        raw_review_tables_by_cf: dict[str, pd.DataFrame] = {}
+        for raw_name in sorted(manual_review_tables, key=lambda item: str(item)):
+            csv_name = validate_table_name(
+                raw_name,
+                bucket=MANUAL_REVIEW_DIRNAME,
+                forbidden_values=forbidden_source_values,
+            )
+            rel_path = f"{MANUAL_REVIEW_DIRNAME}/{csv_name}"
+            if rel_path.casefold() in seen_rel_paths_cf:
+                raise ReportExportError(
+                    "duplicate_table_name",
+                    "Duplicate normalized table name detected in manual_review_tables.",
+                )
+            seen_rel_paths_cf.add(rel_path.casefold())
+            df = manual_review_tables[raw_name]
+            csv_bytes = _validate_dataframe_payload(df, bucket=MANUAL_REVIEW_DIRNAME)
+            normalized_review_by_cf[csv_name.casefold()] = csv_name
+            raw_review_tables_by_cf[csv_name.casefold()] = df
+            if (
+                validated_summary.safe_config.export_manual_review_bundles
+                and len(df) > 0
+            ):
+                staged_payloads.append(
+                    (rel_path, csv_bytes, "manual_review", "local_only_sensitive")
+                )
+
+        _validate_required_step07_tables_presence(
+            validated_summary, normalized_tables_by_cf, normalized_review_by_cf
+        )
+        _validate_step07_asr_semantics(validated_summary, raw_tables_by_cf)
+        _validate_step07_manual_review_semantics(
+            validated_summary, raw_review_tables_by_cf
+        )
+        _validate_required_step08_tables_presence(
+            validated_summary, normalized_tables_by_cf, normalized_review_by_cf
+        )
+        _validate_step08_topic_semantics(validated_summary, raw_tables_by_cf)
+        _validate_step08_manual_review_semantics(
+            validated_summary, raw_tables_by_cf, raw_review_tables_by_cf
+        )
+
+        summary_bytes = _serialize_json_bytes(validated_summary.model_dump(mode="json"))
+        staged_payloads.append(
+            (SUMMARY_FILENAME, summary_bytes, "summary", "public_aggregate")
+        )
+        metadata_bytes = _serialize_json_bytes(validated_meta.model_dump(mode="json"))
+        staged_payloads.append(
+            (RUN_METADATA_FILENAME, metadata_bytes, "metadata", "public_aggregate")
+        )
+
+    if (
+        markdown_report is not None
+        and not validated_summary.safe_config.export_markdown
+    ):
+        raise ReportExportError(
+            "invalid_markdown_report",
+            "markdown_report must be None when export_markdown=False.",
+        )
+    if (
+        markdown_report is None
+        and markdown_builder is None
+        and validated_summary.safe_config.export_markdown
+    ):
+        raise ReportExportError(
+            "invalid_markdown_report",
+            "Full report requires markdown_report or markdown_builder when export_markdown=True.",
+        )
+    if markdown_report is not None:
+        _validate_markdown_public_safety(
+            markdown_report, forbidden_values=forbidden_source_values
+        )
+
+    initial_state = _inspect_existing_target(
+        resolved_target,
+        force_overwrite=force_overwrite,
+        check_overwrite_policy=True,
+    )
+
+    try:
+        resolved_target.parent.mkdir(parents=True, exist_ok=True)
+        staging_dir = Path(
+            tempfile.mkdtemp(
+                prefix=f".{resolved_target.name}.staging.",
+                dir=str(resolved_target.parent),
+            )
+        )
+    except OSError:
+        raise ReportExportError(
+            "staging_creation_failed",
+            "Could not create staging directory for full report export.",
+        ) from None
+
+    staged_figures: list[GeneratedFigure] = []
+    try:
+        artifact_items: list[ManifestArtifactItem] = []
+        for rel_path, payload, kind, sensitivity in staged_payloads:
+            dest_file = staging_dir / PurePosixPath(rel_path)
+            size_bytes, sha256_hex = _atomic_write_bytes(dest_file, payload)
+            artifact_items.append(
+                ManifestArtifactItem(
+                    relative_path=rel_path,
+                    sha256=sha256_hex,
+                    bytes=size_bytes,
+                    kind=kind,
+                    sensitivity=sensitivity,
+                )
+            )
+
+        if figure_renderer is not None:
+            figures_stage_dir = staging_dir / FIGURES_DIRNAME
+            staged_figures = list(figure_renderer(figures_stage_dir))
+            seen_fig_names: set[str] = set()
+            for fig in staged_figures:
+                if (
+                    fig.filename in seen_fig_names
+                    or fig.filename not in CANONICAL_FIGURE_FILENAMES
+                ):
+                    raise ReportExportError(
+                        "invalid_figure_artifact",
+                        "Figure renderer emitted an invalid or duplicate figure filename.",
+                    )
+                seen_fig_names.add(fig.filename)
+                fig_path = figures_stage_dir / fig.filename
+                fig_bytes = fig_path.read_bytes()
+                _validate_png_bytes(fig_bytes, f"{FIGURES_DIRNAME}/{fig.filename}")
+                artifact_items.append(
+                    ManifestArtifactItem(
+                        relative_path=f"{FIGURES_DIRNAME}/{fig.filename}",
+                        sha256=_sha256_bytes(fig_bytes),
+                        bytes=len(fig_bytes),
+                        kind="figure",
+                        sensitivity="public_aggregate",
+                    )
+                )
+
+        if validated_summary.safe_config.export_markdown:
+            final_md = (
+                markdown_builder(staged_figures, available_table_files)
+                if markdown_builder is not None
+                else str(markdown_report)
+            )
+            _validate_markdown_public_safety(
+                final_md, forbidden_values=forbidden_source_values
+            )
+            md_bytes = final_md.encode("utf-8")
+            md_size, md_sha = _atomic_write_bytes(
+                staging_dir / REPORT_MARKDOWN_FILENAME, md_bytes
+            )
+            artifact_items.append(
+                ManifestArtifactItem(
+                    relative_path=REPORT_MARKDOWN_FILENAME,
+                    sha256=md_sha,
+                    bytes=md_size,
+                    kind="report",
+                    sensitivity="public_aggregate",
+                )
+            )
+
+        manifest = _validate_stage_and_write_manifest(
+            staging_dir=staging_dir,
+            validated_summary=validated_summary,
+            validated_meta=validated_meta,
+            resource_fps=resource_fps,
+            artifact_items=artifact_items,
+        )
+        _validate_manifest_artifact_completeness(
+            manifest, validated_summary, require_full_bundle=True
+        )
+    except KeyboardInterrupt:
+        _safe_rmtree(staging_dir)
+        raise
+    except VisualizationError as exc:
+        _safe_rmtree(staging_dir)
+        raise ReportExportError(exc.error_code, exc.message) from None
+    except ReportExportError:
+        _safe_rmtree(staging_dir)
+        raise
+    except (OSError, RuntimeError, ValueError, TypeError, ValidationError):
+        _safe_rmtree(staging_dir)
+        raise ReportExportError(
+            "atomic_write_failed",
+            "Failed while staging full report artifacts; existing target output was not modified.",
+        ) from None
+
+    _handoff_staging_to_target(
+        staging_dir=staging_dir,
+        resolved_target=resolved_target,
+        initial_state=initial_state,
+        revalidate_target=lambda: validate_full_output_dir(
+            output_dir,
+            repo_root=repo_root,
+            is_trial_input=validated_summary.is_trial_input,
+        ),
+        force_overwrite=force_overwrite,
+        label="full report",
+    )
+
+    if rendered_figures_out is not None:
+        published_figs_dir = resolved_target / FIGURES_DIRNAME
+        rendered_figures_out.clear()
+        rendered_figures_out.extend(
+            fig.with_published_dir(published_figs_dir) for fig in staged_figures
+        )
+    return manifest
+
+
+@dataclass(frozen=True)
+class _VerifiedArtifactBundleSnapshot:
+    """Ảnh chụp nguồn đã đọc & xác minh Lớp 1 đúng một lần từ đĩa (tránh đọc lại/trộn phiên bản)."""
+
+    manifest: EdaOutputManifest
+    summary: EdaSummaryReport
+    run_metadata: RunMetadata
+    artifacts_by_path: dict[
+        str,
+        tuple[
+            bytes,
+            Literal[
+                "summary", "metadata", "table", "figure", "report", "manual_review"
+            ],
+            Literal["public_aggregate", "local_only_sensitive"],
+        ],
+    ]
+    loaded_tables_by_cf: dict[str, pd.DataFrame]
+    loaded_review_by_cf: dict[str, pd.DataFrame]
+
+
+def _verify_snapshot_forbidden_values_in_memory(
+    snapshot: _VerifiedArtifactBundleSnapshot,
+    forbidden_source_values: Collection[str] | None,
+) -> None:
+    """R5: đối chiếu rò rỉ dữ liệu nguồn trên snapshot đã đọc trong RAM (0 lần đọc lại đĩa)."""
+    if not forbidden_source_values:
+        return
+    _validate_full_report_consistency(
+        snapshot.summary,
+        snapshot.run_metadata,
+        forbidden_values=forbidden_source_values,
+        allow_preserved_review_status=True,
+    )
+    expected_res_fps = build_manifest_resource_fingerprints(
+        snapshot.summary.module_executions,
+        forbidden_values=forbidden_source_values,
+    )
+    if dict(snapshot.manifest.resource_fingerprints) != expected_res_fps:
+        raise ReportExportError(
+            "metadata_summary_mismatch",
+            "Manifest resource_fingerprints disagree with module_executions records.",
+        )
+    for rel_file, (raw_data, kind, _) in snapshot.artifacts_by_path.items():
+        if kind == "report":
+            _validate_markdown_public_safety(
+                raw_data.decode("utf-8"), forbidden_values=forbidden_source_values
+            )
+        elif kind == "table":
+            csv_name = PurePosixPath(rel_file).name
+            df = snapshot.loaded_tables_by_cf[csv_name.casefold()]
+            _validate_dataframe_payload(
+                df,
+                bucket=TABLES_DIRNAME,
+                forbidden_values=forbidden_source_values,
+                normalized_table_name=csv_name,
+            )
+
+
+def _load_and_verify_manifest_bundle_snapshot(
+    manifest_path: Path,
+    *,
+    repo_root: Path | str | None = None,
+    forbidden_source_values: Collection[str] | None = None,
+) -> _VerifiedArtifactBundleSnapshot:
+    """Lớp 1: đọc đĩa đúng một lần và xác minh trọn bộ artifact đầu ra (`technical_status='complete'`)."""
+    raw_manifest_path = Path(manifest_path)
+    source_dir = raw_manifest_path.parent
+    if raw_manifest_path.name != MANIFEST_FILENAME:
+        raise ReportExportError(
+            "incomplete_manifest",
+            "manifest_path must point directly to eda_manifest.json.",
+        )
+    if repo_root is not None:
+        source_dir = validate_source_artifacts_dir(source_dir, repo_root=repo_root)
+    else:
+        if _is_reparse_or_link(source_dir) or not source_dir.is_dir():
+            raise ReportExportError(
+                "incomplete_manifest",
+                "Artifact directory is missing or unsafe.",
+            )
+        source_dir = _resolve_path(source_dir)
+
+    disk_manifest_path = source_dir / MANIFEST_FILENAME
+    if _is_reparse_or_link(disk_manifest_path) or not disk_manifest_path.is_file():
+        raise ReportExportError(
+            "incomplete_manifest",
+            "eda_manifest.json is missing or not a regular file.",
+        )
+
+    try:
+        manifest_bytes = disk_manifest_path.read_bytes()
+        manifest = EdaOutputManifest.model_validate_json(manifest_bytes.decode("utf-8"))
+    except (OSError, ValidationError, ValueError, UnicodeDecodeError):
+        raise ReportExportError(
+            "incomplete_manifest",
+            "eda_manifest.json could not be parsed or failed schema validation.",
+        ) from None
+
+    if manifest.technical_status != TechnicalStatus.COMPLETE:
+        raise ReportExportError(
+            "incomplete_manifest",
+            "Only complete EDA bundles (technical_status='complete') are eligible for verification/reuse.",
+        )
+    if manifest.review_status == ReviewStatus.RERUN_REQUIRED:
+        raise ReportExportError(
+            "incomplete_manifest",
+            "Artifact bundle is marked review_status='rerun_required' and cannot be reused.",
+        )
+
+    expected_exact: dict[str, ManifestArtifactItem] = {}
+    expected_by_cf: set[str] = set()
+    allowed_dirs: set[str] = {""}
+    for item in manifest.artifacts:
+        rel_cf = item.relative_path.casefold()
+        if rel_cf == MANIFEST_FILENAME.casefold() or rel_cf in expected_by_cf:
+            raise ReportExportError(
+                "incomplete_manifest",
+                "Manifest contains self-reference or duplicate/case-colliding artifact entries.",
+            )
+        expected_by_cf.add(rel_cf)
+        expected_exact[item.relative_path] = item
+        parts = PurePosixPath(item.relative_path).parts
+        for depth in range(1, len(parts)):
+            allowed_dirs.add("/".join(parts[:depth]))
+
+    actual_bytes_map: dict[
+        str,
+        tuple[
+            bytes,
+            Literal[
+                "summary", "metadata", "table", "figure", "report", "manual_review"
+            ],
+            Literal["public_aggregate", "local_only_sensitive"],
+        ],
+    ] = {}
+    seen_disk_files: set[str] = set()
+    try:
+        for current_root, dir_names, file_names in os.walk(
+            source_dir, followlinks=False, onerror=_raise_walk_error
+        ):
+            cur = Path(current_root)
+            rel_dir = (
+                "" if cur == source_dir else cur.relative_to(source_dir).as_posix()
+            )
+            for d_name in dir_names:
+                d_path = cur / d_name
+                if _is_reparse_or_link(d_path):
+                    raise ReportExportError(
+                        "incomplete_manifest",
+                        "Artifact directory contains a symlinked subdirectory.",
+                    )
+                sub_rel = f"{rel_dir}/{d_name}" if rel_dir else d_name
+                if sub_rel not in allowed_dirs:
+                    raise ReportExportError(
+                        "incomplete_manifest",
+                        "Artifact directory contains unmanaged subdirectories.",
+                    )
+            for f_name in file_names:
+                f_path = cur / f_name
+                st_file = os.lstat(f_path)
+                if _is_reparse_or_link(f_path) or not stat.S_ISREG(st_file.st_mode):
+                    raise ReportExportError(
+                        "incomplete_manifest",
+                        "Artifact directory contains a symlink or non-regular file.",
+                    )
+                rel_file = f"{rel_dir}/{f_name}" if rel_dir else f_name
+                if rel_file == MANIFEST_FILENAME:
+                    continue
+                if rel_file not in expected_exact:
+                    raise ReportExportError(
+                        "artifact_checksum_mismatch",
+                        "Artifact directory contains an unmanaged extra file not listed in manifest.",
+                    )
+                item = expected_exact[rel_file]
+                raw_data = f_path.read_bytes()
+                if (
+                    len(raw_data) != item.bytes
+                    or _sha256_bytes(raw_data) != item.sha256.lower()
+                ):
+                    raise ReportExportError(
+                        "artifact_checksum_mismatch",
+                        f"Artifact {rel_file} failed byte size or SHA-256 verification.",
+                    )
+                seen_disk_files.add(rel_file)
+                actual_bytes_map[rel_file] = (raw_data, item.kind, item.sensitivity)
+    except ReportExportError:
+        raise
+    except OSError:
+        raise ReportExportError(
+            "artifact_checksum_mismatch",
+            "Failed reading artifact files during Layer 1 integrity verification.",
+        ) from None
+
+    if len(seen_disk_files) != len(expected_exact):
+        raise ReportExportError(
+            "artifact_checksum_mismatch",
+            "One or more manifest-declared artifact files are missing from disk.",
+        )
+
+    if (
+        SUMMARY_FILENAME not in actual_bytes_map
+        or RUN_METADATA_FILENAME not in actual_bytes_map
+    ):
+        raise ReportExportError(
+            "incomplete_manifest",
+            "Artifact bundle is missing eda_summary.json or run_metadata.json.",
+        )
+
+    try:
+        loaded_summary = EdaSummaryReport.model_validate_json(
+            actual_bytes_map[SUMMARY_FILENAME][0].decode("utf-8")
+        )
+        loaded_meta = RunMetadata.model_validate_json(
+            actual_bytes_map[RUN_METADATA_FILENAME][0].decode("utf-8")
+        )
+    except (ValidationError, ValueError, UnicodeDecodeError):
+        raise ReportExportError(
+            "incomplete_manifest",
+            "eda_summary.json or run_metadata.json failed schema validation.",
+        ) from None
+
+    validated_summary, validated_meta = _validate_full_report_consistency(
+        loaded_summary,
+        loaded_meta,
+        forbidden_values=forbidden_source_values,
+        allow_preserved_review_status=True,
+    )
+
+    if (
+        manifest.run_id != validated_summary.run_id
+        or manifest.eda_schema_version != validated_summary.eda_schema_version
+        or manifest.technical_status != validated_summary.technical_status
+        or manifest.review_status != validated_summary.review_status
+        or manifest.input_fingerprints != validated_summary.input_fingerprints
+        or manifest.config_snapshot_sha256 != validated_meta.config_snapshot_sha256
+    ):
+        raise ReportExportError(
+            "metadata_summary_mismatch",
+            "Manifest metadata disagrees with eda_summary.json or run_metadata.json.",
+        )
+
+    expected_res_fps = build_manifest_resource_fingerprints(
+        validated_summary.module_executions,
+        forbidden_values=forbidden_source_values,
+    )
+    if dict(manifest.resource_fingerprints) != expected_res_fps:
+        raise ReportExportError(
+            "metadata_summary_mismatch",
+            "Manifest resource_fingerprints disagree with module_executions records.",
+        )
+
+    _validate_manifest_artifact_completeness(
+        manifest, validated_summary, require_full_bundle=True
+    )
+
+    loaded_tables_by_cf: dict[str, pd.DataFrame] = {}
+    loaded_review_by_cf: dict[str, pd.DataFrame] = {}
+    for rel_file, (raw_data, kind, _) in actual_bytes_map.items():
+        if kind == "figure":
+            _validate_png_bytes(raw_data, rel_file)
+        elif kind == "report":
+            try:
+                _validate_markdown_public_safety(
+                    raw_data.decode("utf-8"), forbidden_values=forbidden_source_values
+                )
+            except UnicodeDecodeError:
+                raise ReportExportError(
+                    "artifact_checksum_mismatch",
+                    "Markdown report is not valid UTF-8.",
+                ) from None
+        elif kind == "table":
+            try:
+                csv_name = PurePosixPath(rel_file).name
+                df = _read_public_csv_for_verification(raw_data, csv_name)
+                _validate_dataframe_payload(
+                    df,
+                    bucket=TABLES_DIRNAME,
+                    forbidden_values=forbidden_source_values,
+                    normalized_table_name=csv_name,
+                )
+                _validate_step05_public_table_semantics(
+                    csv_name, df, validated_summary=validated_summary
+                )
+                loaded_tables_by_cf[csv_name.casefold()] = df
+            except ReportExportError:
+                raise
+            except (OSError, ValueError, KeyError, TypeError, pd.errors.ParserError):
+                raise ReportExportError(
+                    "artifact_checksum_mismatch",
+                    f"Public CSV table {rel_file} failed integrity parsing.",
+                ) from None
+        elif kind == "manual_review":
+            try:
+                csv_name = PurePosixPath(rel_file).name
+                mr_df = pd.read_csv(
+                    BytesIO(raw_data),
+                    keep_default_na=False,
+                    na_values=[""],
+                    float_precision="round_trip",
+                )
+                _validate_dataframe_payload(mr_df, bucket=MANUAL_REVIEW_DIRNAME)
+                loaded_review_by_cf[csv_name.casefold()] = mr_df
+            except ReportExportError:
+                raise
+            except (OSError, ValueError, KeyError, TypeError, pd.errors.ParserError):
+                raise ReportExportError(
+                    "artifact_checksum_mismatch",
+                    f"Manual-review CSV table {rel_file} failed integrity parsing.",
+                ) from None
+
+    _validate_step05_cross_table_semantics(loaded_tables_by_cf)
+    _validate_step06_audio_semantics(validated_summary, loaded_tables_by_cf)
+    _validate_step07_asr_semantics(validated_summary, loaded_tables_by_cf)
+    _validate_step07_manual_review_semantics(validated_summary, loaded_review_by_cf)
+    _validate_step08_topic_semantics(validated_summary, loaded_tables_by_cf)
+    _validate_step08_manual_review_semantics(
+        validated_summary, loaded_tables_by_cf, loaded_review_by_cf
+    )
+
+    return _VerifiedArtifactBundleSnapshot(
+        manifest=manifest,
+        summary=validated_summary,
+        run_metadata=validated_meta,
+        artifacts_by_path=actual_bytes_map,
+        loaded_tables_by_cf=loaded_tables_by_cf,
+        loaded_review_by_cf=loaded_review_by_cf,
+    )
+
+
+def _load_and_verify_manifest_bundle_layer1(
+    manifest_path: Path,
+    *,
+    repo_root: Path | str | None = None,
+    forbidden_source_values: Collection[str] | None = None,
+) -> tuple[
+    EdaOutputManifest,
+    EdaSummaryReport,
+    RunMetadata,
+    dict[
+        str,
+        tuple[
+            bytes,
+            Literal[
+                "summary", "metadata", "table", "figure", "report", "manual_review"
+            ],
+            Literal["public_aggregate", "local_only_sensitive"],
+        ],
+    ],
+]:
+    snap = _load_and_verify_manifest_bundle_snapshot(
+        manifest_path,
+        repo_root=repo_root,
+        forbidden_source_values=forbidden_source_values,
+    )
+    return snap.manifest, snap.summary, snap.run_metadata, snap.artifacts_by_path
+
+
+def _check_reuse_layers_2_to_4(
+    manifest: EdaOutputManifest,
+    *,
+    expected_input_sha256: str | None = None,
+    expected_input_fingerprints: InputFingerprints | None = None,
+    expected_config_sha256: str | None = None,
+    expected_resource_fingerprints: Mapping[str, str] | None = None,
+) -> None:
+    """Thực thi Lớp 2 (Input), Lớp 3 (Config) và Lớp 4 (Live Resources)."""
+    # Lớp 2: Đầu vào Phase 02
+    if (
+        expected_input_fingerprints is not None
+        and manifest.input_fingerprints != expected_input_fingerprints
+    ):
+        raise ReportExportError(
+            "input_checksum_mismatch",
+            "Layer 2 failed: current Phase 02 InputFingerprints differ from verified artifact bundle.",
+        )
+    if (
+        expected_input_sha256 is not None
+        and manifest.input_fingerprints.processed_records_sha256.lower()
+        != expected_input_sha256.strip().lower()
+    ):
+        raise ReportExportError(
+            "input_checksum_mismatch",
+            "Layer 2 failed: processed_records_sha256 differs from verified artifact bundle.",
+        )
+
+    # Lớp 3: Cấu hình phân tích chuẩn tắc
+    if (
+        expected_config_sha256 is not None
+        and manifest.config_snapshot_sha256.lower()
+        != expected_config_sha256.strip().lower()
+    ):
+        raise ReportExportError(
+            "config_mismatch",
+            "Layer 3 failed: config_snapshot_sha256 differs from verified artifact bundle.",
+        )
+
+    # Lớp 4: Tài nguyên thực tế tính lại trực tiếp
+    if expected_resource_fingerprints is not None:
+        expected_norm = {
+            str(k): str(v).lower() for k, v in expected_resource_fingerprints.items()
+        }
+        actual_norm = {
+            str(k): str(v).lower() for k, v in manifest.resource_fingerprints.items()
+        }
+        if actual_norm != expected_norm:
+            raise ReportExportError(
+                "resource_fingerprint_mismatch",
+                "Layer 4 failed: live resource_fingerprints keys or SHA-256 digests differ from artifact bundle.",
+            )
+
+
+def verify_eda_outputs(
+    manifest_path: Path | str,
+    *,
+    expected_input_sha256: str | None = None,
+    expected_config_sha256: str | None = None,
+    expected_resource_fingerprints: Mapping[str, str] | None = None,
+    expected_input_fingerprints: InputFingerprints | None = None,
+    repo_root: Path | str | None = None,
+    forbidden_source_values: Collection[str] | None = None,
+) -> EdaOutputManifest:
+    """Xác minh bộ kết quả EDA `complete` (Lớp 1 nội bộ và các lớp expected nếu truyền)."""
+    manifest, _, _, _ = _load_and_verify_manifest_bundle_layer1(
+        Path(manifest_path),
+        repo_root=repo_root,
+        forbidden_source_values=forbidden_source_values,
+    )
+    _check_reuse_layers_2_to_4(
+        manifest,
+        expected_input_sha256=expected_input_sha256,
+        expected_input_fingerprints=expected_input_fingerprints,
+        expected_config_sha256=expected_config_sha256,
+        expected_resource_fingerprints=expected_resource_fingerprints,
+    )
+    return manifest
+
+
+def can_reuse_artifacts(
+    manifest_or_dir: Path | str,
+    *,
+    expected_input_fingerprints: InputFingerprints,
+    expected_config_sha256: str,
+    expected_resource_fingerprints: Mapping[str, str],
+    expected_safe_config: SafeAnalysisConfigSnapshot | None = None,
+    repo_root: Path | str | None = None,
+    forbidden_source_values: Collection[str] | None = None,
+    raise_on_mismatch: bool = False,
+    _preloaded_snapshot: _VerifiedArtifactBundleSnapshot | None = None,
+) -> bool:
+    """Quyết định tái sử dụng 4 lớp (dùng chung cho API và CLI `--report-only`, không đọc đĩa lặp)."""
+    target_path = Path(manifest_or_dir)
+    manifest_path = (
+        target_path
+        if target_path.name == MANIFEST_FILENAME
+        else target_path / MANIFEST_FILENAME
+    )
+    try:
+        if _preloaded_snapshot is not None:
+            snap = _preloaded_snapshot
+            _verify_snapshot_forbidden_values_in_memory(snap, forbidden_source_values)
+        else:
+            snap = _load_and_verify_manifest_bundle_snapshot(
+                manifest_path,
+                repo_root=repo_root,
+                forbidden_source_values=forbidden_source_values,
+            )
+        _check_reuse_layers_2_to_4(
+            snap.manifest,
+            expected_input_fingerprints=expected_input_fingerprints,
+            expected_config_sha256=expected_config_sha256,
+            expected_resource_fingerprints=expected_resource_fingerprints,
+        )
+        if (
+            expected_safe_config is not None
+            and snap.summary.safe_config != expected_safe_config
+        ):
+            raise ReportExportError(
+                "config_mismatch",
+                "Layer 3 failed: SafeAnalysisConfigSnapshot differs from artifact bundle.",
+            )
+        return True
+    except ReportExportError:
+        if raise_on_mismatch:
+            raise
+        return False

@@ -614,9 +614,17 @@ def test_cli_step01_help_validate_config_and_error_exit_codes(
     assert "[VALIDATE-CONFIG]" in captured.out
     assert not (tmp_repo / "artifacts" / "reports" / "eda_v1").exists()
 
-    # 0 mode, 2 mode đồng thời và cờ --modules chưa hỗ trợ đều phải trả về exit code 2
-    assert cli_eda.main(["--config", str(base_cfg)], repo_root=tmp_repo) == 2
-    capsys.readouterr()
+    # Gọi CLI trống phải trả về exit code 2 trước I/O (empty_cli_invocation)
+    assert cli_eda.main([], repo_root=tmp_repo) == 2
+    empty_cap = capsys.readouterr()
+    assert "empty_cli_invocation" in empty_cap.err
+    assert not (tmp_repo / "artifacts" / "reports" / "eda_v1").exists()
+
+    # Step 09: --config tường minh không kèm mode khác sẽ chạy full; khi thiếu data/ trả 1 (missing_input_file)
+    assert cli_eda.main(["--config", str(base_cfg)], repo_root=tmp_repo) == 1
+    missing_cap = capsys.readouterr()
+    assert "missing_input_file" in missing_cap.err
+    assert not (tmp_repo / "artifacts" / "reports" / "eda_v1").exists()
     assert (
         cli_eda.main(
             ["--config", str(base_cfg), "--validate-config", "--dry-run"],
@@ -923,3 +931,32 @@ def test_rev02_config_expected_digests_validation(tmp_repo: Path) -> None:
                 cli_overrides={"token_analysis": bad_token_cfg},
                 repo_root=tmp_repo,
             )
+
+
+def test_rev01_r1_auxiliary_flags_without_explicit_mode_rejected_before_io(
+    tmp_repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """R1: cờ bổ trợ đứng riêng (như --force-overwrite) bị chặn exit 2 trước loader/runner/publisher."""
+    shutil.rmtree(tmp_repo / "data")
+
+    def _forbid(*args: object, **kwargs: object) -> None:
+        raise AssertionError(
+            "CLI must reject auxiliary flags without explicit execution intent before any I/O."
+        )
+
+    monkeypatch.setattr(cli_eda, "load_verified_corpus", _forbid)
+    monkeypatch.setattr(cli_eda, "run_eda_pipeline", _forbid)
+
+    for aux_argv in (
+        ["--force-overwrite"],
+        ["--output-dir", "artifacts/reports/only_out"],
+        ["--allow-trial-input"],
+        ["--topic-stopwords-file", "configs/sw.txt"],
+    ):
+        rc = cli_eda.main(aux_argv, repo_root=tmp_repo)
+        cap = capsys.readouterr()
+        assert rc == 2, f"Expected exit 2 for {aux_argv}, got {rc}: {cap.err}"
+        assert "missing_explicit_execution_mode" in cap.err
+        assert not (tmp_repo / "artifacts" / "reports" / "eda_v1").exists()

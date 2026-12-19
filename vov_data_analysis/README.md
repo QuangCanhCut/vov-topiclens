@@ -1,7 +1,7 @@
 # VOV Exploratory Data Analysis (`vov_data_analysis`)
 
-**Trạng thái:** Đang ở **Step 08 · Revision 01 (`topic_discovery`, tích hợp đủ `7/7` module hoạt động cùng `corpus_stats`, `transcript_stats`, `token_analysis`, `audio_stats`, `dedup_audit` và `asr_analysis`)** trên **dữ liệu tổng hợp (synthetic), offline** — Giai đoạn 03 của [VOV-TopicLens](../README.md). **Chưa chạy trên kho dữ liệu thật `2.611` bản ghi** và chưa tự nghiệm thu Step 08 (đang chờ review kỹ thuật độc lập cho Revision 01; Step 07 Revision 01 đã được nghiệm thu kỹ thuật).
-- Các bước **Step 09–10** (`visualization.py`, full report + tái sử dụng 4 lớp, `--report-only`, 4 notebook và chạy EDA cục bộ trên dữ liệu thật) **chưa triển khai**.
+**Trạng thái:** Đã triển khai **Step 09 (`visualization.py`, báo cáo Markdown tiếng Việt `eda_report.md`, xuất nguyên tử `full`/`partial`, kiểm tra tái sử dụng 4 lớp & CLI `--report-only`)** trên nền **7/7 module hoạt động** (`corpus_stats`, `transcript_stats`, `token_analysis`, `audio_stats`, `dedup_audit`, `asr_analysis`, `topic_discovery`) — Giai đoạn 03 của [VOV-TopicLens](../README.md). **Chỉ mới kiểm thử trên dữ liệu tổng hợp (synthetic), offline; chưa chạy EDA chính thức trên kho dữ liệu VOV thật `2.611` bản ghi và đang chờ nghiệm thu Step 09.**
+- **Step 10** (4 Jupyter notebooks và chạy EDA cục bộ chính thức trên dữ liệu thật) **chưa triển khai**.
 - **Trạng thái Decision Gates:**
   - **Decision Gate 1:** Đã đóng do thay đổi phạm vi (`N/A — chủ dự án loại nhãn chuyên mục cũ khỏi phạm vi, chưa khảo sát nguồn`). Không đọc/probe `manifest.jsonl`, không dùng `existing_category`.
   - **Decision Gate 2 (Step 03 — `dedup_audit`):** `pending` (kiểm toán cụm `duplicate_cluster_id` trước khi chia tập Phase 05).
@@ -33,9 +33,10 @@
 | `vov_data_analysis/audio_stats.py` | Hoàn thiện Step 06 (Rev 01) | Kiểm tra đường dẫn an toàn trước I/O (cô lập vòng symlink từng tệp), đọc `mutagen` (ưu tiên) và fallback `ffprobe` JSON một lần gọi (`codec_type=audio`, chọn audio stream đầu tiên, không đoán container hỗn hợp, giải mã `bytes` UTF-8 an toàn), tách `mutagen_unavailable` khỏi fallback, tính `S`/`WPM`/`CPS`, tương quan Pearson/Spearman, ngoại lệ Tukey, `long_sparse_review` và xuất 2 CSV + `AudioStatsResult`. |
 | `vov_data_analysis/asr_analysis.py` | Hoàn thiện Step 07 (Rev 01) | Phân tích 4 chỉ số cặp kế thừa từ Phase 02 (`pair_char_similarity`, `pair_cer_proxy`, `pair_wer_proxy`, `pair_length_ratio = len(original)/len(edited)`), 5 tầng CER proxy cố định, cờ cực đoan `length_below_min`/`length_above_max`/`length_extreme` + phần giao từng tầng, hiệu có dấu `original - edited` (`median` của các hiệu), khai phá template đầu/cuối bằng trie ẩn nội dung + tra cứu nội bộ `lookup_template_candidates_local`, lấy mẫu phân tầng làm mù (`random_seed`, trung hòa công thức CSV) và xuất 2 CSV công khai + 1 phiếu `manual_review/`. |
 | `vov_data_analysis/topic_discovery.py` | **Mới — Step 08 (Rev 01)** | Khám phá chủ đề không giám sát ở cấp đại diện cụm (Decision Gate 4, RQ1): chọn 1 đại diện/cụm khớp eligibility Step 04, làm sạch tiếng Việt `NFC` + stopword tối thiểu có phiên bản + tài nguyên `.txt` đã duyệt dưới `configs/` (nạp 1 lần/run thành `TopicResourceSnapshot` bất biến kèm SHA-256 trên bytes gốc, hỗ trợ UTF-8 BOM, lazy `pyvi`), học 1 ma trận TF-IDF thưa CSR chung, đánh giá K-Means & NMF (`init="nndsvda"`, xử lý không hội tụ cả ở seed stability với `nmf_stability_nonconvergence`), Hungarian `linear_sum_assignment`, trích đoạn bán phần `<= 75%` (`[SHORT_TEXT_REDACTED]` cho văn bản quá ngắn, trần cứng 400), kiểm định ngữ pháp từ khóa vectorizer và đối chiếu độc lập toàn bộ DataFrame cuối với chính nghiệm đã fit trong RAM (`taxonomy_frozen=False`). |
-| `vov_data_analysis/pipeline.py` | **Step 02–08 (Rev 01)** | Đăng ký đủ 7/7 module hoạt động theo thứ tự chuẩn (gồm `topic_discovery`), nạp `TopicResourceSnapshot` đúng 1 lần/lượt chạy (không cache toàn cục) rồi chia sẻ cho runner và bộ đối soát corpus/fingerprint, đối soát bằng chứng nội bộ qua biên runner không fit lại mô hình, chặn `--topic-stopwords-file`/`--topic-templates-file` khi không chạy `topic_discovery`, cô lập config/DataFrame và bọc mã lỗi an toàn. |
-| `vov_data_analysis/report.py` | **Cập nhật Step 08 (Rev 01)** | Bổ sung hợp đồng `_CANONICAL_PUBLIC_TABLE_SPECS` cho `topic_model_selection.csv` và `topic_top_keywords.csv`, kiểm định bất biến `n_fit` khả thi chung trên JSON-only (`export_csv_tables=false`), kiểm định completeness suy ra từ JSON trên manual-only (`export_manual_review_bundles=true`), khóa ngữ pháp từ khóa TF-IDF & chống công thức trên cả `keyword` lẫn `excerpt`, khóa chặn `term_no <= tfidf_max_features`, đồng nhất `status`/`diagnostic_code` theo từng nhánh và yêu cầu Silhouette hữu hạn hai chiều trước khi ghi manifest. |
-| `scripts/run_eda.py` | **Step 02–08** | CLI mỏng (`allow_abbrev=False`): `--validate-config`, `--verify-inputs`, `--dry-run`, `--modules` (đã nối đủ 7/7 module), `--force-overwrite`, `--topic-stopwords-file`, `--topic-templates-file`, ánh xạ mã thoát `0`/`1`/`2`/`130`. |
+| `vov_data_analysis/visualization.py` | **Mới — Step 09** | Sinh 8 biểu đồ PNG `300 DPI` (`Agg`, `DejaVu Sans`, ghi nguyên tử `.tmp` → `os.replace`, đóng figure trong `finally`, không metadata đường dẫn/PII) từ payload số đã kiểm định trong RAM. |
+| `vov_data_analysis/pipeline.py` | **Cập nhật Step 09** | Hỗ trợ đủ 4 chế độ `dry_run`, `partial`, `full`, `report_only`; chuẩn bị dữ liệu số trong RAM cho 8 biểu đồ (lượt đếm bổ sung giới hạn cho encoder exact ưu tiên của hình 04, băm luồng nội dung audio đủ điều kiện cho `full`); tính lại trực tiếp Lớp 4 khi tái sử dụng. |
+| `vov_data_analysis/report.py` | **Cập nhật Step 09** | Sinh `eda_report.md` tiếng Việt UTF-8 (chặn dữ liệu nguồn/đường dẫn máy), xuất nguyên tử `full` (`publish_eda_outputs`, dùng chung lõi TOCTOU/rollback với `publish_partial_outputs`), xác minh toàn diện 4 lớp (`verify_eda_outputs`, `can_reuse_artifacts`) và kiểm tra completeness danh mục artifact. |
+| `scripts/run_eda.py` | **Cập nhật Step 09** | CLI mỏng (`allow_abbrev=False`): `--validate-config`, `--verify-inputs`, `--dry-run`, `--modules` (partial), `--config ...` (full), `--report-only --from-artifacts <src> [--output-dir <dst>]`, `--force-overwrite`, `--topic-stopwords-file`, `--topic-templates-file`, bảo vệ gọi CLI trống và mã thoát `0`/`1`/`2`/`130`. |
 | `configs/analysis.example.yaml` | Cập nhật Step 05 v2 | Cấu hình mẫu (`seed: 42`, `tfidf.enabled=true`, `qwen3_8b.enabled=false`, PhoBERT 256/`pyvi`, BamiBERT 2048/`none`, `lightweight_whitespace_1_5x.enabled=false`; đã loại `xlm_roberta_base`). |
 | `schemas/eda_report.schema.json` | Sinh tự động Step 05 v2 | JSON Schema Draft 2020-12 của `EdaSummaryReport` (`1.1.0`). |
 
@@ -333,6 +334,82 @@ New-Item -ItemType Directory -Path $base -Force | Out-Null
 
 - `artifacts/reports/` và `configs/analysis.local.yaml` bị `.gitignore` loại trừ; tuyệt đối không đưa dữ liệu VOV thật, từ khóa chưa rà soát PII hoặc trích đoạn transcript lên Git.
 - Chưa triển khai Step 09–10 (`visualization.py`, `verify_eda_outputs`, full report/Markdown, `--report-only`, 4 notebooks) và chưa chạy trên dữ liệu VOV thật.
+
+---
+
+---
+
+## 10. Trực quan hóa, Báo cáo Đầy đủ & Tái sử dụng 4 lớp (Step 09)
+
+> **Lưu ý:** Các lệnh PowerShell dưới đây chỉ mang tính **minh họa vận hành** — **chưa** chạy trên dữ liệu VOV thật trong phiên triển khai Step 09 (chỉ chạy kiểm thử trên fixture synthetic cô lập trong `tmp_repo`).
+
+### 10.1. Ví dụ lệnh PowerShell tại thư mục gốc `VOV-TopicLens/`
+
+```powershell
+$py = ".\.venv\Scripts\python.exe"
+
+# 1. Dry-run (chỉ kiểm định cấu hình & đầu vào Phase 02, không chạy runner hay ghi đĩa)
+& $py scripts/run_eda.py --config configs/analysis.example.yaml --local-config configs/analysis.local.yaml --dry-run
+
+# 2. Chạy đầy đủ (full) — điều phối 7 module hoạt động, 8 hình PNG, Markdown & JSON
+& $py scripts/run_eda.py --config configs/analysis.example.yaml --local-config configs/analysis.local.yaml --output-dir artifacts/reports/eda_v1
+
+# 3. Chạy từng phần (partial) — luôn mang technical_status="partial" và bị chặn khỏi eda_v1
+& $py scripts/run_eda.py --config configs/analysis.example.yaml --modules corpus_stats dedup_audit --output-dir artifacts/reports/eda_partial_check
+
+# 4. Dựng lại báo cáo từ kết quả complete đã xác minh đủ 4 lớp (--report-only)
+#    Mặc định đích là thư mục anh em `<tên_nguồn>_report` (ví dụ artifacts/reports/eda_v1_report).
+& $py scripts/run_eda.py --config configs/analysis.example.yaml --local-config configs/analysis.local.yaml --report-only --from-artifacts artifacts/reports/eda_v1
+
+# 5. Chỉ định đích tường minh cho --report-only (cấm trùng hoặc lồng nhau với nguồn kể cả --force-overwrite)
+& $py scripts/run_eda.py --config configs/analysis.example.yaml --local-config configs/analysis.local.yaml --report-only --from-artifacts artifacts/reports/eda_v1 --output-dir artifacts/reports/eda_v1_rebuilt
+```
+
+Gọi CLI trống (`& $py scripts/run_eda.py` không truyền cờ nào) bị từ chối sớm với mã thoát `2` (`empty_cli_invocation`). Chỉ truyền cờ bổ trợ như `--force-overwrite`, `--output-dir`, `--allow-trial-input` đứng riêng hoặc cờ tài nguyên mà không có yêu cầu chạy tường minh (`--config <yaml>`, `--local-config <yaml>`, `--allow-trial-input --output-dir <dir>`, hoặc một cờ chế độ) cũng bị từ chối sớm trước I/O với mã thoát `2` (`missing_explicit_execution_mode`).
+
+### 10.2. Cấu trúc thư mục đầu ra `full`
+
+```text
+artifacts/reports/<run_tag>/
+├── eda_summary.json             # Báo cáo tổng hợp chuẩn hóa (khớp schemas/eda_report.schema.json)
+├── eda_report.md                # Báo cáo Markdown tiếng Việt UTF-8 (công khai an toàn)
+├── run_metadata.json            # Siêu dữ liệu tái lập, seed, UTC timestamps, config_snapshot_sha256
+├── eda_manifest.json            # Kích thước byte & SHA-256 của mọi tệp (ghi cuối cùng, không tự băm)
+├── tables/*.csv                 # Bảng tổng hợp công khai (khi export_csv_tables=true)
+├── figures/                     # 8 biểu đồ PNG 300 DPI (DejaVu Sans, Agg)
+│   ├── 01_modality_coverage.png
+│   ├── 02_quality_flags_and_cooccurrence.png
+│   ├── 03_transcript_length_distribution.png
+│   ├── 04_token_overflow_comparison.png
+│   ├── 05_audio_duration_and_correlation.png
+│   ├── 06_dedup_cluster_and_similarity.png
+│   ├── 07_asr_divergence_distribution.png
+│   └── 08_topic_k_selection_and_sizes.png
+└── manual_review/*.csv          # Gói rà soát cục bộ (chỉ khi export_manual_review_bundles=true)
+```
+
+### 10.3. Điều kiện kiểm tra tái sử dụng 4 lớp (`verify_eda_outputs` & `can_reuse_artifacts`)
+
+| Lớp | Nội dung xác minh | Mã lỗi khi sai lệch |
+| --- | --- | --- |
+| **1. Đầu ra** | Nguồn `complete`, `review_status != rerun_required`, khớp chéo `run_id`/`version`/`InputFingerprints`/`safe_config`/`module_executions`/`resource_fingerprints`, kiểm tra đủ danh mục tệp kỳ vọng (cấm xóa cả tệp lẫn dòng manifest), giải mã PNG, schema bảng CSV và SHA-256 từng byte. | `incomplete_manifest`, `artifact_checksum_mismatch`, `metadata_summary_mismatch` |
+| **2. Đầu vào** | Nạp & kiểm chứng lại Phase 02 qua `load_verified_corpus()`, so sánh toàn bộ 7 trường `InputFingerprints`. | `input_checksum_mismatch` hoặc mã lỗi gốc `InputIntegrityError` |
+| **3. Cấu hình** | So sánh `SafeAnalysisConfigSnapshot` và `config_snapshot_sha256` chuẩn tắc (`paths.output_dir` được loại khỏi snapshot nên đổi `--output-dir` không làm hỏng lớp 3). | `config_mismatch` |
+| **4. Tài nguyên** | Tính lại trực tiếp từ tài nguyên đang có trên đĩa/môi trường (`token_analysis`: TF-IDF/local tokenizers/`from pyvi import ViTokenizer`/Qwen; `transcript_stats`: `pyvi_runtime` nếu có model dùng `pyvi`; `topic_discovery`: stopwords/templates/segmentation; `audio_stats`: `probe_runtime` + `probe_metadata_digest` từ `audio_summary.csv` qua parser `float_precision="round_trip"` + băm luồng `eligible_audio_content_sha256` không probe lại audio). Với module/nhánh `skipped` do thiếu tài nguyên, xác minh lại điều kiện khả dụng thực tế (module chủ động tắt không phụ thuộc backend). Khi `audio_stats` hoàn tất nhưng `export_csv_tables=false`, từ chối tái sử dụng bằng `insufficient_reuse_evidence` do thiếu bảng bằng chứng `audio_summary.csv`. | `resource_fingerprint_mismatch`, `insufficient_reuse_evidence` |
+
+### 10.4. Mã lỗi thường gặp & Cách khắc phục
+
+| Mã lỗi | Mã thoát CLI | Nguyên nhân & Cách xử lý |
+| --- | --- | --- |
+| `empty_cli_invocation` / `missing_explicit_execution_mode` / `conflicting_modes` / `missing_from_artifacts` | `2` | Sai tổ hợp cờ CLI hoặc truyền cờ bổ trợ (như `--force-overwrite`) đứng riêng; truyền đúng một chế độ hợp lệ hoặc `--config <yaml>`. |
+| `source_target_overlap` | `2` | Nguồn và đích `--report-only` trùng hoặc lồng nhau; chọn thư mục anh em khác (hoặc bỏ `--output-dir` để dùng `<tên_nguồn>_report`). |
+| `reserved_official_output_dir_for_trial` | `2` | Dữ liệu `is_trial_input=True` không được ghi vào `artifacts/reports/eda_v1/`; chỉ định thư mục thử nghiệm riêng. |
+| `json_export_required` / `markdown_export_disabled_in_config` | `2` | Tắt `export_json` (bắt buộc cho mọi lượt ghi) hoặc tắt `export_markdown` khi chạy `--report-only`. |
+| `incomplete_manifest` / `artifact_checksum_mismatch` | `1` | Bộ nguồn không phải `complete`, bị sửa đổi hoặc thiếu tệp; chạy lại lượt `full` mới vào thư mục sạch. |
+| `insufficient_reuse_evidence` | `1` | Nguồn thiếu bảng bằng chứng cần cho Lớp 4 (ví dụ `audio_stats` hoàn tất khi `export_csv_tables=false` nên không có `audio_summary.csv`) hoặc lý do `skipped` không thể xác minh lại; cần chạy lại `full` với `export_csv_tables=true`. |
+| `input_checksum_mismatch` / `config_mismatch` / `resource_fingerprint_mismatch` | `1` | Dữ liệu Phase 02, cấu hình snapshot hoặc tài nguyên (tokenizer/stopwords/templates/audio/runtime hoặc backend nay đã khả dụng cho module từng `skipped`) đã thay đổi; phải chạy lại `full` thay vì `--report-only`. |
+| `output_already_accepted` | `1` | Đích đã chứa bộ kết quả hợp lệ; chọn thư mục mới hoặc thêm `--force-overwrite` (không bỏ qua kiểm định 4 lớp). |
+| `rollback_failed` | `1` | Ghi lỗi và OS chặn cả bước khôi phục bản cũ; giữ nguyên thư mục `.backup.*` để khôi phục thủ công. |
 
 ---
 
