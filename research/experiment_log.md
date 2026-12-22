@@ -172,4 +172,64 @@ Bộ kiểm thử E2E đã lấp đầy các khoảng trống về schema thô t
 
 ---
 
+## [EXP-2026-004] Chạy EDA Chính thức Giai đoạn 03 trên Toàn bộ Kho Dữ liệu Cục bộ (`eda_v1`, kèm Hotfix Revision 01)
+
+- **Ngày thực hiện:** 2026-12-20 *(run UTC timestamp: `2026-12-19T23:25:55.734017+00:00` → `2026-12-19T23:45:36.227293+00:00`; wall duration CLI: `1266.9s`)*
+- **Giai đoạn:** Giai đoạn 03 (`vov_data_analysis` — Step 10B Official Local EDA Run + Hotfix Revision 01)
+- **Người thực hiện / Agent:** Coding Agent + Kiểm định Tự động CLI / `nbclient` (offline, chờ con người rà soát Step 10C)
+- **Git Branch & Commit:** `feat/phase-03-data-analysis` @ `dcf3f537c7a4abae85dffa6cfb5406fcb54cf255` *(working tree đang có Hotfix Revision 01 chưa commit trên đúng 2 tệp: `vov_data_analysis/report.py` SHA-256 `c35ef11c0f49b595355e87bf031570b1b1fdea8bdd5394f91795cce950229399`, `tests/analysis/test_visualization_and_report.py` SHA-256 `640ca39b5654e075760b6b22a16f09dbc0a2bc02eee9fbfcd59ccb0380cab641`)*
+
+### Mục tiêu (Objective)
+Thực thi một lượt EDA đầy đủ chính thức (`technical_status = complete`, 7 module hoạt động + 1 bản ghi tương thích `category_audit = skipped`) trên snapshot Phase 02 (`2.611` bản ghi, `EXP-2026-003`) với đủ 4 phương pháp phân tích đầu vào (`TF-IDF + Linear SVM`, `PhoBERT-base-v2`, `BamiBERT`, `Qwen3-8B`), kiểm định đủ 4 lớp qua `--report-only` sang đích phụ `artifacts/reports/eda_v1_report/`, thực thi 4 notebook trong RAM (`nbclient`) và kiểm tra tự động 8 biểu đồ PNG `300 DPI` để bàn giao cho Human Review (Step 10C).
+
+### Phiên bản Dữ liệu, Cấu hình & Tài nguyên (100% offline khi xử lý VOV)
+- **Đầu vào Phase 02 (bất biến trước/sau chạy, `is_trial_input = false`, `phase02_schema_version = "1.0.0"`, `phase02_from_interim = true`):**
+  - `data/processed/preprocessing_summary.json`: SHA-256 `410590c0d54ed840357abda281e9959093d506e5c7ec84c5bd17512e052b108b`
+  - `data/processed/records_v1.jsonl` (`2.611` bản ghi, `2.521` cụm, `77` cụm nhiều thành viên, `119` cặp nội cụm): SHA-256 `17261c7e9a44295d209d997b5131bb5f7991b8966ec8f96a359740b46d88dce3`
+  - `data/interim/records_interim.meta.json`: SHA-256 `1f9887715aa51555895288d8a661c623811ee29d2e7893205711c5146453f111`
+  - Tham số Phase 02 kế thừa: `existing_category_enabled = false`, `near_dup_lsh_threshold = 0.75`, `near_dup_verify_ratio = 0.85`, `shingle_size = 5`, `num_perm = 128`, `strip_punctuation_for_near_dedup = true`.
+- **Cấu hình EDA:** `configs/analysis.example.yaml` + `configs/analysis.local.yaml` (git-ignored); `seed = 42`; `allow_network_download = false`; `config_snapshot_sha256 = e864fc50eab9131aa04ee2161840884e899bb7873c0c9b923c51a8b4a62d9560`; `comparison_thresholds = [256, 512, 1024, 2048, 4096]`, `overlap_tokens = 64`; `dedup_audit.inter_scan_mode = exact_full`, `review_lower_ratio = 0.75`; `topic_discovery.k_values = [6, 8, 10, 12, 14, 16]`, `stability_seeds = [42, 43, 44]`, `stability_matching = hungarian`; không dùng tệp stopwords/templates tùy chỉnh.
+- **Môi trường & Gói chính:** Python `3.13.2` (`.venv/` gốc), `18` logical CPUs, `15.50 GB` RAM (chạy tuần tự, 1 luồng `OMP/OPENBLAS/MKL_NUM_THREADS=1`, không GPU), `transformers 4.57.6`, `tokenizers 0.22.2`, `pyvi 0.1.1`, `sentencepiece 0.2.3`, `huggingface-hub 0.36.2`, `mutagen 1.48.1` (`ffprobe` chưa cài trên `PATH`), `scikit-learn 1.10.0`, `scipy 1.18.1`, `pandas 2.3.3`, `numpy 2.5.5`, `matplotlib 3.11.2`, `nbclient 0.11.0`, `nbformat 5.11.1`, `ipykernel 7.4.0`.
+- **Tokenizer cục bộ (chỉ tệp tokenizer, không trọng số, `auto_map=false`, `trust_remote_code=false`):**
+  - `phobert_base_v2` (`vinai/phobert-base-v2`, tải thủ công & đối chiếu offline tại rev `5fa53c5412ff8eaa68ac485d9ed891a35441e83d`, `pyvi`, `M=256`): core digest `68486c91ad64764733767b61f3ca3ef1d7a100aa36d3e602e33a9234163b3104`.
+  - `bamibert` (`Qualcomm-AI-Research/BamiBERT`, rev `57bc1340debbe4e348ec549047a763caebe4a977`, `word_segmentation="none"`, `M=2048`): core digest `46f48962f88fd30a91c9dfe445f0adab95a5b461131ba06e22ad4c5321578241`.
+  - `qwen3_8b` (`Qwen/Qwen3-8B`, rev `b968826d9c46dd6066d109eabc6255188de91218`, `native_context=32768`, `reserved_output_tokens=64`, `enable_thinking=false`).
+
+### Lệnh Tái lập Chính thức (Chế độ Offline)
+```powershell
+$env:HF_HUB_OFFLINE = "1"; $env:TRANSFORMERS_OFFLINE = "1"; $env:HF_HUB_DISABLE_TELEMETRY = "1"; $env:MPLBACKEND = "Agg"
+$env:OMP_NUM_THREADS = "1"; $env:OPENBLAS_NUM_THREADS = "1"; $env:MKL_NUM_THREADS = "1"
+.\.venv\Scripts\python.exe scripts/run_eda.py --config configs/analysis.example.yaml --local-config configs/analysis.local.yaml --output-dir artifacts/reports/eda_v1
+.\.venv\Scripts\python.exe scripts/run_eda.py --config configs/analysis.example.yaml --local-config configs/analysis.local.yaml --report-only --from-artifacts artifacts/reports/eda_v1 --output-dir artifacts/reports/eda_v1_report
+```
+
+### Trạng thái Artifact & Kết quả Tổng hợp (Đã xác minh 4 lớp)
+- **Run ID:** `run_20261219T232555Z_180e3037` | `technical_status = "complete"` | `review_status = "pending_human_review"` | `is_trial_input = false` | Cảnh báo: `["ffprobe_not_available_on_path"]`.
+- **Gói artifact `artifacts/reports/eda_v1/` (`33` tệp, `4.853.094` bytes, `eda_manifest.json` SHA-256 `f7821279220ee745b38e5f55da14491622457db891cf57c4e006fdf441bfb0ab`):** `17` CSV công khai (`tables/`), `8` PNG `300 DPI` (`figures/`), `5` CSV nội bộ (`manual_review/`), `eda_summary.json`, `run_metadata.json`, `eda_report.md` (`21.725` bytes).
+- **Kiểm tra dựng lại `--report-only` (`artifacts/reports/eda_v1_report/`):** exit `0` (`51.46s`), `33` tệp, `eda_manifest.json` SHA-256 `86fd1f873155a8a231ea04b399fdf0754673cabc99b9b69481fdf4ed345d071f`, `resource_fingerprints` khớp tuyệt đối `eda_v1/`.
+- **Kiểm thử & notebook:** `pytest tests/preprocessing/ tests/analysis/` (trước hotfix, mặc định & `--import-mode=importlib`): `583 passed, 13 skipped, 0 failed`. Sau Hotfix Revision 01: `test_visualization_and_report.py` (`31 passed, 1 skipped`), `test_pipeline_and_cli.py` (`21 passed`), `test_notebook_hygiene.py` (`36 passed` trước & sau chạy RAM), `tests/analysis/` (`328 passed, 7 skipped, 0 failed`). Cả 4 notebook chạy sạch trong RAM (`nbclient`, `allow_errors=False`, `BUNDLE_READY=True`, `0` lỗi, SHA-256 tệp `.ipynb` bất biến).
+- **Bảng tóm tắt chỉ số chính (7 module hoạt động `completed`; `category_audit` `skipped` / `excluded_by_project_scope`):**
+
+| Nhánh / Module | Thời lượng (s) | Kết quả đo tổng hợp |
+| --- | ---: | --- |
+| `corpus_stats` | `0.0362` | `2.611` bản ghi / `2.521` cụm; `both_usable=2.563` (`2.110` có audio, `453` không audio), `original_only=42` (`35/7`), `edited_only=6` (`6/0`), `neither_usable=0`; `10/28` cờ hoạt động; hợp bất thường duy nhất `13` (`too_short=12`, `high_non_vn=2`) khớp `quality_anomaly_review.csv=13`; eligibility: `eda_usable=2.611`, `topic_discovery_clusters=2.512`, `paired_asr_robustness=2.563`, `audio_multimodal_candidates=2.151`, `gold_silver_pool_clusters=2.521`. |
+| `transcript_stats` | `72.3737` | `cluster_rep/preferred` (`n=2.521`): ký tự `p50=2.059`, `p95=25.311`, `p99=42.600,4`, `max=90.362`; từ whitespace `p50=469`, `p95=5.838`, `max=20.670`; từ `pyvi` `p50=367`, `p95=4.647`, `max=16.366`; `outlier_record_count=226`. |
+| `token_analysis` (**Gate 3 `pending`**) | `206.1472` | `priority_models_exact_ready=true`, `encoder_comparison_aligned=true`, `gate3_ready_for_decision=true`. Trên `cluster_rep/preferred` (`n=2.521`, `n_zero=0`): **PhoBERT-base-v2** (`M=256, pyvi`): `total=2.727.411` content tokens, `p50=385`, `p95=4.868`, `max=17.240`, tràn `>256`: `1.383/2.521` (`54,86%`), `chunks`: `total=15.120`, `mean=5,9976`, `p50=2`, `p95=26`, `max=91`. **BamiBERT** (`M=2048, none`): `total=3.452.445` content tokens, `p50=496`, `p95=6.065`, `max=21.646`, tràn `>2048`: `566/2.521` (`22,45%`), `chunks`: `total=3.539`, `mean=1,4038`, `p50=1`, `p95=4`, `max=11`. **TF-IDF** (`U+G`, `n=2.521`): `U=3.302.749`, `G=3.300.229`, `F=6.602.978`, `n_zero_feature_docs=1` (`0,04%`). **Qwen3-8B** (`H=32768, A=64, enable_thinking=false`): `raw` `p50=552`, `p95=6.671`, `max=23.835`; `zero_shot_proxy_v1` `oh=53`, `max=23.888`, `0/2.521` tràn (`headroom_min=8.816`); `few_shot_proxy_v1` `oh=110`, `max=23.945`, `0/2.521` tràn (`headroom_min=8.759`). Estimator `disabled_in_config`. |
+| `audio_stats` | `27.4468` | `E=2.151`, `S=2.063` (`95,91%`), lỗi `88` (`m4a: 86 mutagen_missing_info`, `mp3: 2 mutagen_corrupt_header`), `missing_or_ineligible=460`, `fallback_ffprobe=0`, `invalid_duration=0`; thời lượng `p50=197,56s`, `p95=1.766,16s`, `max=7.051,91s`; `WPM` (`n=2.057`) `p50=196,97`; tương quan (`n=2.057`): `char` Pearson `r=0,9611` / Spearman `ρ=0,9736`, `word` Pearson `r=0,9618` / Spearman `ρ=0,9741` (`p=0.0`); `outlier_count=250`, `long_sparse_review=14`. |
+| `dedup_audit` (**Gate 2 `pending`**) | `752.5760` | `tau_verify=0.85`, `lsh=0.75`, `lower=0.75`; `77` cụm nhiều thành viên, `119` cặp nội cụm, **`1` cụm nghi chaining**, `14` cụm bắt buộc (`56` cặp) + `15` cặp `exact` size-2 (`71` dòng `dedup_mandatory_clusters.csv`). Quét liên cụm `exact_full` (`coverage=100%`, `2.532` biến thể / `2.521` cụm): `3.204.234` cặp lý thuyết, cắt nhánh Indel `2.556.553`, thực tính `647.681`, dải `[0.75, 0.85)` = **`11` cặp** (`11/11` trong mẫu), nghi bỏ sót `>=0.85` = **`4` cặp** (`4/4` trong mẫu). |
+| `asr_analysis` (`RQ5`, rà soát độc lập) | `2.3638` | `P=2.563` cặp (`is_screening_signal_only=true`); 5 tầng CER proxy: `clean_or_near_exact=2.228` (`86,93%`), `minor_asr_or_edits=211` (`8,23%`), `moderate_divergence=78` (`3,04%`), `heavy_divergence=20` (`0,78%`), `extreme_or_rewrite=26` (`1,01%`); cực đoan độ dài `10` (`<0.5`: `1`, `>2.0`: `9`, cả 10 giao với `extreme_or_rewrite`); `cer_proxy`: `p50=0,0`, `p90=0,0382`, `p95=0,0976`, `p99=0,4903`, `max=29.205,0`; `wer_proxy`: `p50=0,0`, `p95=0,1884`, `max=6.735,0`; hiệu median `original - edited` cho lặp từ và non-VN đều `0,0`; `template_candidate_count=0`; `asr_divergence_samples.csv=80` dòng. |
+| `topic_discovery` (**Gate 4 `pending`**) | `84.0394` | `2.521` cụm vào, **`2.512` dùng**, `9` loại (`below_min_char_length=9`, `empty_after_template_removal=0`, `no_usable_text=0`), `zero_vector_count=0`, `n_fit=2.512`, `K=[6,8,10,12,14,16]` (`0` K skip), `taxonomy_frozen=false`. K-Means Silhouette (`-0.0023`..`0.0062`), Stability Hungarian (`0.4438`..`0.5445`). NMF Frobenius (`45.2339`..`43.8057`), Stability (`0.6383`..`1.0000`, `1.0` ở `K=6,8`). Nối 5 khóa 1–1 (`topic_top_keywords.csv` ↔ `manual_review/topic_representatives.csv` `keyword`): **`1.980/1.980` khớp**, `660` dòng `representative`. |
+
+### Hạn chế (Limitations)
+1. `review_status = "pending_human_review"`; **Decision Gates 2, 3, 4 giữ `pending`** (chưa có biên bản duyệt của con người; **Gate 1 = `N/A`**).
+2. `ffprobe` chưa cài trên `PATH`, khiến `86` tệp `.m4a` (`mutagen_missing_info`) và `2` tệp `.mp3` (`mutagen_corrupt_header`) chưa có cơ chế fallback đọc metadata.
+3. Kiểm tra 8 biểu đồ PNG hiện mới dừng ở mức **tự động bằng máy** (chữ ký PNG, kích thước, `300 DPI`, SHA-256, phương sai pixel, metadata an toàn); **chưa mở xem bằng mắt người** để đánh giá thẩm mỹ/cắt nhãn tiếng Việt.
+4. `Hotfix Revision 01` đang ở trạng thái working tree chưa commit (cần người dùng rà soát diff `vov_data_analysis/report.py` và `tests/analysis/test_visualization_and_report.py` trước khi commit); `ruff format --check` toàn repo còn 1 cảnh báo định dạng có từ trước trong khối mã Markdown của `vov_data_analysis/docs/architecture.md` (59 tệp Python đã chuẩn).
+5. **Conceptual leakage:** Khám phá chủ đề trên toàn bộ `2.512` cụm chỉ dùng tham khảo vĩ mô khi thiết kế taxonomy Phase 04; không chuyển cụm/từ khóa thành nhãn hay đặc trưng cho Phase 05–07. Số đếm token và proxy Qwen3-8B chưa phản ánh F1, độ chính xác hay độ trễ suy luận CPU; `CER/WER proxy` chỉ là tín hiệu sàng lọc, không phải accuracy của engine ASR.
+
+### Kết luận (Conclusion)
+**Đạt toàn bộ tiêu chí kỹ thuật Step 10B** (`technical_status = "complete"`, kiểm định 4 lớp `--report-only` đạt, 4 notebook chạy sạch trong RAM, 8 PNG hợp lệ bằng máy). **Dừng chờ chủ dự án nghiệm thu Hotfix Revision 01 và tiến hành Human Review (Step 10C)**; chưa chốt Gates 2–4 và chưa chuyển sang Phase 04.
+
+---
+
 [Quay lại README gốc của VOV-TopicLens](../README.md)

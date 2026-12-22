@@ -8236,6 +8236,63 @@ def _fmt_dist_row(label: str, unit: str, dist: DistributionSummary | None) -> st
     )
 
 
+_MD_REPORT_ONLY_PROVENANCE_PREFIX = (
+    "- Chế độ xuất: **`report_only`** — dựng lại nội dung Markdown "
+    "từ bộ kết quả đã xác minh 4 lớp (nguồn `run_id = "
+)
+_MD_REPORT_ONLY_PROVENANCE_SUFFIX = (
+    "`); không chạy lại 7 module phân tích, không fit lại mô hình, "
+    "không probe lại audio và không vẽ lại biểu đồ."
+)
+_MD_STATIC_REPORT_ONLY_LINE = (
+    "- Chế độ xuất: **`report_only`** — dựng lại nội dung Markdown "
+    "từ bộ kết quả đã xác minh 4 lớp; không chạy lại 7 module phân tích, "
+    "không fit lại mô hình, không probe lại audio và không vẽ lại biểu đồ."
+)
+_MD_STATIC_ASR_DISCLAIMER_LINE = (
+    "*Diễn giải thận trọng:* CER/WER proxy **không phải** tỷ lệ lỗi của engine ASR đã xác minh vì "
+    "`edited` có thể chứa biên tập nội dung/viết lại."
+)
+_MD_STATIC_PHASE05_LEAKAGE_LINE = (
+    "- **Phase 05 (`vov_dataset`) / Chống rò rỉ:** dùng `duplicate_cluster_id` làm **khóa nhóm (group key)** "
+    "để tránh một cụm trải trên nhiều tập train/val/test — **không** nhầm lẫn với biến phân tầng (**stratification**)."
+)
+_MD_STATIC_THREAT_CONCEPTUAL_LEAKAGE_LINE = (
+    "- Khám phá chủ đề trên toàn tập cụm có thể tạo *conceptual leakage* nhẹ "
+    "nếu dùng trực tiếp cho thiết kế luật trên `Gold Test`."
+)
+_MD_STATIC_THREAT_REPORT_ONLY_LINE = (
+    "- Chế độ `--report-only` chỉ tái sử dụng kết quả đã xác minh đủ 4 lớp "
+    "(Đầu ra, Đầu vào Phase 02, Cấu hình snapshot và Tài nguyên thực tế gồm hash luồng audio đủ điều kiện)."
+)
+
+# Chỉ miễn trừ đúng các dòng văn bản tĩnh tin cậy (khớp từng byte) sinh từ hằng số đơn nguồn;
+# mọi dòng khác hoặc khe động trong mẫu dòng có tham số đều tiếp tục được quét nghiêm ngặt.
+_CANONICAL_MARKDOWN_STATIC_LINES: frozenset[str] = frozenset(
+    {
+        _MD_STATIC_REPORT_ONLY_LINE,
+        _MD_STATIC_ASR_DISCLAIMER_LINE,
+        _MD_STATIC_PHASE05_LEAKAGE_LINE,
+        _MD_STATIC_THREAT_CONCEPTUAL_LEAKAGE_LINE,
+        _MD_STATIC_THREAT_REPORT_ONLY_LINE,
+    }
+)
+_MD_STATIC_REUSED_FIGURE_DESCRIPTION = (
+    "Tái sử dụng nguyên vẹn từ bộ kết quả đã xác minh 4 lớp."
+)
+_CANONICAL_MARKDOWN_TEMPLATE_LINE_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(
+        rf"\A{re.escape(_MD_REPORT_ONLY_PROVENANCE_PREFIX)}"
+        r"(?P<source_run_id>[^`]+)"
+        rf"{re.escape(_MD_REPORT_ONLY_PROVENANCE_SUFFIX)}\Z"
+    ),
+    re.compile(
+        r"\A\*\*Biểu đồ:\*\* \[(?P<fig_name>[^\]]+)\]\(figures/(?P<fig_target>[^)]+)\) — "
+        rf"{re.escape(_MD_STATIC_REUSED_FIGURE_DESCRIPTION)}\Z"
+    ),
+)
+
+
 def _validate_markdown_public_safety(
     markdown_text: str,
     *,
@@ -8259,7 +8316,38 @@ def _validate_markdown_public_safety(
             "Markdown report contained a disallowed machine path or URL pattern.",
         )
     forbidden_cf = _normalize_forbidden_values(forbidden_values)
-    if forbidden_cf and _contains_forbidden_source_value(markdown_text, forbidden_cf):
+    if not forbidden_cf:
+        return
+    untrusted_fragments: list[str] = []
+    for line in markdown_text.splitlines():
+        if line in _CANONICAL_MARKDOWN_STATIC_LINES:
+            continue
+        matched_template = False
+        for pattern in _CANONICAL_MARKDOWN_TEMPLATE_LINE_PATTERNS:
+            match = pattern.fullmatch(line)
+            if match is not None:
+                matched_template = True
+                for group_val in match.groups():
+                    if not group_val:
+                        continue
+                    if _contains_forbidden_source_value(group_val, forbidden_cf):
+                        raise ReportExportError(
+                            "source_data_leak_detected",
+                            "Markdown report matched protected source data and was blocked.",
+                        )
+                    untrusted_fragments.append(group_val)
+                break
+        if matched_template:
+            continue
+        if _contains_forbidden_source_value(line, forbidden_cf):
+            raise ReportExportError(
+                "source_data_leak_detected",
+                "Markdown report matched protected source data and was blocked.",
+            )
+        untrusted_fragments.append(line)
+    if len(untrusted_fragments) >= 2 and _contains_forbidden_source_value(
+        "\n".join(untrusted_fragments), forbidden_cf
+    ):
         raise ReportExportError(
             "source_data_leak_detected",
             "Markdown report matched protected source data and was blocked.",
@@ -8839,15 +8927,12 @@ def build_eda_markdown_report(
         )
         lines.append("")
     if mode_label == "report_only":
-        prov_note = (
-            f" từ bộ kết quả đã xác minh 4 lớp (nguồn `run_id = {source_run_id}`)"
-            if source_run_id
-            else " từ bộ kết quả đã xác minh 4 lớp"
-        )
-        lines.append(
-            f"- Chế độ xuất: **`report_only`** — dựng lại nội dung Markdown{prov_note}; "
-            "không chạy lại 7 module phân tích, không fit lại mô hình, không probe lại audio và không vẽ lại biểu đồ."
-        )
+        if source_run_id:
+            lines.append(
+                f"{_MD_REPORT_ONLY_PROVENANCE_PREFIX}{source_run_id}{_MD_REPORT_ONLY_PROVENANCE_SUFFIX}"
+            )
+        else:
+            lines.append(_MD_STATIC_REPORT_ONLY_LINE)
     else:
         lines.append(
             "- Chế độ xuất: **`full`** — điều phối toàn tuyến 7 module hoạt động + "
@@ -9344,10 +9429,7 @@ def build_eda_markdown_report(
         lines.append(_table_links(_EXPECTED_TABLES_BY_MODULE["asr_analysis"]))
         lines.append("")
         lines.extend(_fig_block("07_asr_divergence_distribution.png"))
-        lines.append(
-            "*Diễn giải thận trọng:* CER/WER proxy **không phải** tỷ lệ lỗi của engine ASR đã xác minh vì "
-            "`edited` có thể chứa biên tập nội dung/viết lại."
-        )
+        lines.append(_MD_STATIC_ASR_DISCLAIMER_LINE)
         lines.append("")
 
     # 4.7 Topic Discovery
@@ -9519,9 +9601,7 @@ def build_eda_markdown_report(
     lines.append(
         "- **Phase 04 (`vov_taxonomy`) / RQ1:** dùng danh sách cụm & từ khóa khám phá để đề xuất `primary_topic` tách biệt `content_type`, `UNKNOWN` và `INSUFFICIENT_INFORMATION`; không đóng băng taxonomy tại Phase 03."
     )
-    lines.append(
-        "- **Phase 05 (`vov_dataset`) / Chống rò rỉ:** dùng `duplicate_cluster_id` làm **khóa nhóm (group key)** để tránh một cụm trải trên nhiều tập train/val/test — **không** nhầm lẫn với biến phân tầng (**stratification**)."
-    )
+    lines.append(_MD_STATIC_PHASE05_LEAKAGE_LINE)
     lines.append(
         "- **Phase 06 (`vov_teacher`) / RQ2–RQ3:** tham khảo riêng nhánh `qwen3_8b` (ngân sách prompt proxy) tách biệt khỏi giới hạn encoder."
     )
@@ -9539,15 +9619,11 @@ def build_eda_markdown_report(
     lines.append(
         "- Các tham số `[PRELIMINARY / EXPERIMENTAL]` chưa được hiệu chỉnh cố định nếu chạy trên dữ liệu thử/synthetic."
     )
-    lines.append(
-        "- Khám phá chủ đề trên toàn tập cụm có thể tạo *conceptual leakage* nhẹ nếu dùng trực tiếp cho thiết kế luật trên `Gold Test`."
-    )
+    lines.append(_MD_STATIC_THREAT_CONCEPTUAL_LEAKAGE_LINE)
     lines.append(
         "- `CER/WER proxy` đo sai khác giữa `original` và `edited` nên bao gồm cả chỉnh sửa biên tập tự nhiên lẫn lỗi nhận dạng âm thanh."
     )
-    lines.append(
-        "- Chế độ `--report-only` chỉ tái sử dụng kết quả đã xác minh đủ 4 lớp (Đầu ra, Đầu vào Phase 02, Cấu hình snapshot và Tài nguyên thực tế gồm hash luồng audio đủ điều kiện)."
-    )
+    lines.append(_MD_STATIC_THREAT_REPORT_ONLY_LINE)
     lines.append("")
 
     # 8. Danh mục đầu ra

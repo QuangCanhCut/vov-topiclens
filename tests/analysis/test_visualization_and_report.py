@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import shutil
 import stat
@@ -38,6 +39,7 @@ from vov_data_analysis.schemas import (
     ReviewStatus,
     RunMetadata,
     TechnicalStatus,
+    compute_config_snapshot_sha256,
 )
 from vov_data_preprocessing.schemas import QualityFlag
 
@@ -2608,3 +2610,356 @@ def test_rev01_r8_markdown_trial_warning_absent_files_and_gate3_chunk_stats(
             assert "Đọc `topic_model_selection.csv`" not in md
         else:
             assert "topic_model_selection.csv" in md
+
+
+def _build_hotfix_rev01_synthetic_inputs(
+    tmp_repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    publish_phase02_outputs: Callable[..., dict[str, Path]],
+    *,
+    output_dir: str = "artifacts/reports/hotfix_rev01_src",
+    title_override: str = "Test",
+    extra_title_override: str | None = "Minh",
+) -> tuple[
+    EdaSummaryReport,
+    RunMetadata,
+    dict[str, pd.DataFrame],
+    dict[str, pd.DataFrame],
+    list[str],
+    Path,
+    Path,
+    Any,
+]:
+    """Dựng bộ summary/metadata/tables synthetic 100% để kiểm thử Hotfix Revision 01."""
+    from tests.analysis.test_pipeline_and_cli import (
+        _build_rich_step09_records,
+        _copy_distinct_mock_tokenizers,
+        _install_offline_tokenizer_shims,
+        _write_step09_full_local_yaml,
+    )
+
+    _copy_distinct_mock_tokenizers(tmp_repo)
+    _install_offline_tokenizer_shims(monkeypatch)
+    records = _build_rich_step09_records(tmp_repo)
+    records[0] = records[0].model_copy(update={"title": title_override})
+    if extra_title_override is not None and len(records) > 1:
+        records[1] = records[1].model_copy(update={"title": extra_title_override})
+    publish_phase02_outputs(tmp_repo, records, from_interim=True)
+    base_cfg_path = tmp_repo / "configs" / "analysis.example.yaml"
+    local_cfg_path = _write_step09_full_local_yaml(tmp_repo, output_dir=output_dir)
+    cfg = load_analysis_config(
+        base_cfg_path, local_config_path=local_cfg_path, repo_root=tmp_repo
+    )
+    res = pipeline_mod.run_eda_pipeline(cfg, repo_root=tmp_repo)
+    assert res.output_dir is not None
+    summary = EdaSummaryReport.model_validate_json(
+        (res.output_dir / "eda_summary.json").read_text(encoding="utf-8")
+    )
+    run_meta = RunMetadata.model_validate_json(
+        (res.output_dir / "run_metadata.json").read_text(encoding="utf-8")
+    )
+    forbidden = list(
+        pipeline_mod._extract_forbidden_source_values(
+            pipeline_mod.load_verified_corpus(cfg, repo_root=tmp_repo)
+        )
+    )
+    return summary, run_meta, {}, {}, forbidden, base_cfg_path, local_cfg_path, res
+
+
+def test_hotfix_rev01_static_markdown_lines_allow_benign_4char_titles_and_full_roundtrip(
+    tmp_repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    publish_phase02_outputs: Callable[..., dict[str, Path]],
+) -> None:
+    """Hotfix Rev 01 (scenarios 1, 2, 8): title 4 ký tự trùng văn bản tĩnh không gây false positive."""
+    from tests.analysis.test_pipeline_and_cli import (
+        _build_rich_step09_records,
+        _copy_distinct_mock_tokenizers,
+        _install_offline_tokenizer_shims,
+        _write_step09_full_local_yaml,
+    )
+
+    _copy_distinct_mock_tokenizers(tmp_repo)
+    _install_offline_tokenizer_shims(monkeypatch)
+    records = _build_rich_step09_records(tmp_repo)
+    # Hai tiêu đề synthetic 4 ký tự trùng từ nằm trong khung Markdown tĩnh (Gold Test / train/val/test / xác minh).
+    records[0] = records[0].model_copy(update={"title": "Test"})
+    records[1] = records[1].model_copy(update={"title": "Minh"})
+    publish_phase02_outputs(tmp_repo, records, from_interim=True)
+    base_cfg_path = tmp_repo / "configs" / "analysis.example.yaml"
+    local_cfg_path = _write_step09_full_local_yaml(
+        tmp_repo, output_dir="artifacts/reports/hotfix_rev01_full"
+    )
+    cfg = load_analysis_config(
+        base_cfg_path, local_config_path=local_cfg_path, repo_root=tmp_repo
+    )
+    corpus = pipeline_mod.load_verified_corpus(cfg, repo_root=tmp_repo)
+    forbidden = pipeline_mod._extract_forbidden_source_values(corpus)
+
+    # Full run phải xuất thành công cả eda_report.md và vượt qua verify_eda_outputs.
+    full_res = pipeline_mod.run_eda_pipeline(cfg, repo_root=tmp_repo)
+    assert full_res.output_dir is not None
+    assert full_res.technical_status is TechnicalStatus.COMPLETE
+    manifest = report_mod.verify_eda_outputs(
+        full_res.output_dir / "eda_manifest.json",
+        expected_input_fingerprints=corpus.input_fingerprints,
+        expected_config_sha256=compute_config_snapshot_sha256(cfg.to_safe_snapshot()),
+        repo_root=tmp_repo,
+        forbidden_source_values=forbidden,
+    )
+    assert manifest.technical_status is TechnicalStatus.COMPLETE
+
+    # Report-only run cũng phải dựng lại và xác minh nhất quán với cùng forbidden_values.
+    rebuilt_dir = tmp_repo / "artifacts" / "reports" / "hotfix_rev01_report_only"
+    ro_res = pipeline_mod.run_eda_pipeline(
+        cfg,
+        report_only=True,
+        from_artifacts=str(full_res.output_dir),
+        output_dir=str(rebuilt_dir),
+        repo_root=tmp_repo,
+    )
+    assert ro_res.output_dir == rebuilt_dir
+    ro_manifest = report_mod.verify_eda_outputs(
+        rebuilt_dir / "eda_manifest.json",
+        expected_input_fingerprints=corpus.input_fingerprints,
+        expected_config_sha256=compute_config_snapshot_sha256(cfg.to_safe_snapshot()),
+        repo_root=tmp_repo,
+        forbidden_source_values=forbidden,
+    )
+    assert ro_manifest.technical_status is TechnicalStatus.COMPLETE
+    assert (
+        report_mod.can_reuse_artifacts(
+            full_res.output_dir / "eda_manifest.json",
+            expected_input_fingerprints=corpus.input_fingerprints,
+            expected_config_sha256=compute_config_snapshot_sha256(
+                cfg.to_safe_snapshot()
+            ),
+            expected_resource_fingerprints=dict(manifest.resource_fingerprints),
+            repo_root=tmp_repo,
+            forbidden_source_values=forbidden,
+            raise_on_mismatch=True,
+        )
+        is True
+    )
+
+
+def test_hotfix_rev01_dynamic_slots_still_block_4char_title_and_static_word_leaks(
+    tmp_repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    publish_phase02_outputs: Callable[..., dict[str, Path]],
+) -> None:
+    """Hotfix Rev 01 (scenarios 3, 4, 6): khe động chứa title 4 ký tự trùng từ tĩnh vẫn bị chặn."""
+    from vov_data_analysis.visualization import GeneratedFigure
+
+    summary, run_meta, _, _, forbidden, _, _, res = (
+        _build_hotfix_rev01_synthetic_inputs(
+            tmp_repo,
+            monkeypatch,
+            publish_phase02_outputs,
+            output_dir="artifacts/reports/hotfix_rev01_dyn",
+            title_override="Test",
+            extra_title_override="Minh",
+        )
+    )
+    # 1. source_run_id trong dòng report_only (không phân biệt hoa/thường và chuỗi con)
+    for bad_run_id in ("run_test_01", "RUN_TEST_01", "x_minh_y"):
+        with pytest.raises(ReportExportError) as exc_info:
+            report_mod.build_eda_markdown_report(
+                summary,
+                run_meta,
+                mode_label="report_only",
+                source_run_id=bad_run_id,
+                forbidden_values=forbidden,
+            )
+        assert exc_info.value.error_code == "source_data_leak_detected"
+
+    # 2. supplementary_notes (khe động)
+    with pytest.raises(ReportExportError) as exc_info:
+        report_mod.build_eda_markdown_report(
+            summary,
+            run_meta,
+            supplementary_notes={"fig04_extra_counting_cost": "ghi chu TEST noi bo"},
+            forbidden_values=forbidden,
+        )
+    assert exc_info.value.error_code == "source_data_leak_detected"
+
+    # 3. figure_skip_reasons (khe động)
+    with pytest.raises(ReportExportError) as exc_info:
+        report_mod.build_eda_markdown_report(
+            summary,
+            run_meta,
+            figure_skip_reasons={"01_modality_coverage.png": "ly do minh hoa"},
+            forbidden_values=forbidden,
+        )
+    assert exc_info.value.error_code == "source_data_leak_detected"
+
+    # 4. GeneratedFigure.description / title (khe động)
+    bad_fig = GeneratedFigure(
+        filename="01_modality_coverage.png",
+        path=res.output_dir / "figures" / "01_modality_coverage.png",
+        description="Bieu do chua prefix_test_suffix",
+        source_module="corpus_stats",
+        title="Hinh 01",
+    )
+    with pytest.raises(ReportExportError) as exc_info:
+        report_mod.build_eda_markdown_report(
+            summary,
+            run_meta,
+            generated_figures=[bad_fig],
+            forbidden_values=forbidden,
+        )
+    assert exc_info.value.error_code == "source_data_leak_detected"
+
+    # 5. summary.warnings (khe động)
+    bad_summary = summary.model_copy(
+        update={"warnings": [*summary.warnings, "warn_TEST_flag"]}
+    )
+    with pytest.raises(ReportExportError) as exc_info:
+        report_mod.build_eda_markdown_report(
+            bad_summary,
+            run_meta,
+            forbidden_values=forbidden,
+        )
+    assert exc_info.value.error_code == "source_data_leak_detected"
+
+
+def test_hotfix_rev01_blocks_all_source_fields_paths_urls_and_tampered_static_lines() -> (
+    None
+):
+    """Hotfix Rev 01 (scenarios 5, 6, 7, 9): chặn mọi trường nguồn, hoa/thường, URL/path và sửa dòng tĩnh."""
+    forbidden = [
+        "rec_aaaaaaaaaaaaaaaaaaaaaaaa",
+        "aaaaaaaaaaaaaaaaaaaaaaaa",
+        "Noi dung goc ASR synthetic rat dai",
+        "Ban bien tap synthetic rat dai",
+        "Tieu de bi mat synthetic",
+        "Test",
+        "Minh",
+    ]
+    # Kiểm tra từng trường nguồn & không phân biệt hoa/thường / chuỗi con
+    for leaked in (
+        "Dong thuong chua rec_aaaaaaaaaaaaaaaaaaaaaaaa o giua.",
+        "Dong thuong chua AAAAAAAAAAAAAAAAAAAAAAAA hoa.",
+        "Dong thuong chua noi dung goc asr synthetic rat dai.",
+        "Dong thuong chua BAN BIEN TAP SYNTHETIC RAT DAI.",
+        "Dong thuong chua tieu de bi mat synthetic.",
+        "Dong tinh bi chinh sua: Gold Test va train/val/test co them ghi chu.",
+        "- Các ngưỡng heuristic trong báo cáo này đều được đánh dấu Test.",
+    ):
+        with pytest.raises(ReportExportError) as exc_info:
+            report_mod._validate_markdown_public_safety(
+                f"# Bao cao\n\n{leaked}\n", forbidden_values=forbidden
+            )
+        assert exc_info.value.error_code == "source_data_leak_detected"
+
+    # Kiểm tra đường dẫn máy & URL nội bộ vẫn bị chặn
+    for bad_path_or_url in (
+        "Duong dan C:\\Users\\alice\\secret.txt bi lo.",
+        "Dia chi http://127.0.0.1:8080/internal bi lo.",
+    ):
+        with pytest.raises(ReportExportError) as exc_info:
+            report_mod._validate_markdown_public_safety(
+                f"# Bao cao\n\n{bad_path_or_url}\n", forbidden_values=forbidden
+            )
+        assert exc_info.value.error_code == "source_data_leak_detected"
+
+    # Kiểm tra rò rỉ đa dòng trải qua 2 dòng không phải dòng tĩnh chuẩn
+    with pytest.raises(ReportExportError) as exc_info:
+        report_mod._validate_markdown_public_safety(
+            "Dong 1 noi dung goc asr\nsynthetic rat dai\n",
+            forbidden_values=["noi dung goc asr\nsynthetic rat dai"],
+        )
+    assert exc_info.value.error_code == "source_data_leak_detected"
+
+
+def test_hotfix_rev01_tampered_report_on_disk_and_atomic_rollback_on_leak(
+    tmp_repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    publish_phase02_outputs: Callable[..., dict[str, Path]],
+) -> None:
+    """Hotfix Rev 01 (scenarios 9, 10): phát hiện sửa eda_report.md và bảo toàn nguyên tử khi lỗi."""
+    from tests.analysis.test_pipeline_and_cli import (
+        _build_rich_step09_records,
+        _copy_distinct_mock_tokenizers,
+        _install_offline_tokenizer_shims,
+        _write_step09_full_local_yaml,
+    )
+
+    _copy_distinct_mock_tokenizers(tmp_repo)
+    _install_offline_tokenizer_shims(monkeypatch)
+    records = _build_rich_step09_records(tmp_repo)
+    records[0] = records[0].model_copy(update={"title": "Test"})
+    publish_phase02_outputs(tmp_repo, records, from_interim=True)
+    base_cfg_path = tmp_repo / "configs" / "analysis.example.yaml"
+    local_cfg_path = _write_step09_full_local_yaml(
+        tmp_repo, output_dir="artifacts/reports/hotfix_rev01_atomic"
+    )
+    cfg = load_analysis_config(
+        base_cfg_path, local_config_path=local_cfg_path, repo_root=tmp_repo
+    )
+    corpus = pipeline_mod.load_verified_corpus(cfg, repo_root=tmp_repo)
+    forbidden = pipeline_mod._extract_forbidden_source_values(corpus)
+    res = pipeline_mod.run_eda_pipeline(cfg, repo_root=tmp_repo)
+    assert res.output_dir is not None
+
+    # 1. Cố tình sửa eda_report.md (kể cả cập nhật lại checksum trong manifest) để chèn dữ liệu nguồn -> bị chặn!
+    tampered_dir = tmp_repo / "artifacts" / "reports" / "hotfix_rev01_tampered"
+    shutil.copytree(res.output_dir, tampered_dir)
+    md_path = tampered_dir / "eda_report.md"
+    new_md_bytes = (md_path.read_text(encoding="utf-8") + "\nDong chen Test\n").encode(
+        "utf-8"
+    )
+    md_path.write_bytes(new_md_bytes)
+    man_path = tampered_dir / "eda_manifest.json"
+    man_data = json.loads(man_path.read_text(encoding="utf-8"))
+    for art in man_data["artifacts"]:
+        if art["relative_path"] == "eda_report.md":
+            art["bytes"] = len(new_md_bytes)
+            art["sha256"] = hashlib.sha256(new_md_bytes).hexdigest()
+    man_path.write_text(json.dumps(man_data, ensure_ascii=False), encoding="utf-8")
+    with pytest.raises(ReportExportError) as exc_info:
+        report_mod.verify_eda_outputs(
+            man_path,
+            expected_input_fingerprints=corpus.input_fingerprints,
+            expected_config_sha256=compute_config_snapshot_sha256(
+                cfg.to_safe_snapshot()
+            ),
+            repo_root=tmp_repo,
+            forbidden_source_values=forbidden,
+        )
+    assert exc_info.value.error_code == "source_data_leak_detected"
+
+    # 2. Khi publish_eda_outputs thất bại vì leak ở báo cáo mới, bản cũ vẫn còn nguyên và không sót staging.
+    orig_manifest_bytes = (res.output_dir / "eda_manifest.json").read_bytes()
+    orig_summary = EdaSummaryReport.model_validate_json(
+        (res.output_dir / "eda_summary.json").read_text(encoding="utf-8")
+    )
+    orig_meta = RunMetadata.model_validate_json(
+        (res.output_dir / "run_metadata.json").read_text(encoding="utf-8")
+    )
+    new_safe_cfg = orig_summary.safe_config.model_copy(
+        update={"export_csv_tables": False, "export_manual_review_bundles": False}
+    )
+    orig_summary_no_csv = orig_summary.model_copy(update={"safe_config": new_safe_cfg})
+    orig_meta_no_csv = orig_meta.model_copy(
+        update={
+            "safe_config": new_safe_cfg,
+            "config_snapshot_sha256": compute_config_snapshot_sha256(new_safe_cfg),
+        }
+    )
+    with pytest.raises(ReportExportError) as exc_info:
+        report_mod.publish_eda_outputs(
+            orig_summary_no_csv,
+            {},
+            {},
+            "# Bao cao\n\nDong ro ri Test\n",
+            orig_meta_no_csv,
+            res.output_dir,
+            force_overwrite=True,
+            repo_root=tmp_repo,
+            forbidden_source_values=forbidden,
+        )
+    assert exc_info.value.error_code == "source_data_leak_detected"
+    assert (res.output_dir / "eda_manifest.json").read_bytes() == orig_manifest_bytes
+    leftover_staging = list((tmp_repo / "artifacts" / "reports").glob("*.staging.*"))
+    assert leftover_staging == []
