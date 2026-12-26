@@ -75,6 +75,8 @@ storage_state.json
 *token*
 !/vov_data_analysis/token_analysis.py
 !/tests/analysis/test_token_analysis.py
+!/vov_data_analysis/reports/step_10c3_token_chunking_review.md
+!/vov_data_analysis/reports/VOV_Step10C3_Token_Chunking_Gate3.html
 *secret*
 *credential*
 *.pem
